@@ -1,0 +1,7 @@
+{
+  "parent": "reverser_addon:block/speedmeter_ping",
+  "textures": {
+    "0": "reverser_addon:block/speedmeter_ping_black",
+    "particle": "reverser_addon:block/speedmeter_ping_black"
+  }
+}

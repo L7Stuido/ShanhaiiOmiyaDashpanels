@@ -1,0 +1,20 @@
+{
+  "variants": {
+    "facing=east,shape=center": {"model": "reverser_addon:block/transparent_wall_panel_7x3", "y": 90},
+    "facing=east,shape=left": {"model": "reverser_addon:block/transparent_wall_panel_7x3", "y": 90},
+    "facing=east,shape=right": {"model": "reverser_addon:block/transparent_wall_panel_7x3", "y": 90},
+    "facing=east,shape=single": {"model": "reverser_addon:block/transparent_wall_panel_7x3", "y": 90},
+    "facing=north,shape=center": {"model": "reverser_addon:block/transparent_wall_panel_7x3"},
+    "facing=north,shape=left": {"model": "reverser_addon:block/transparent_wall_panel_7x3"},
+    "facing=north,shape=right": {"model": "reverser_addon:block/transparent_wall_panel_7x3"},
+    "facing=north,shape=single": {"model": "reverser_addon:block/transparent_wall_panel_7x3"},
+    "facing=south,shape=center": {"model": "reverser_addon:block/transparent_wall_panel_7x3", "y": 180},
+    "facing=south,shape=left": {"model": "reverser_addon:block/transparent_wall_panel_7x3", "y": 180},
+    "facing=south,shape=right": {"model": "reverser_addon:block/transparent_wall_panel_7x3", "y": 180},
+    "facing=south,shape=single": {"model": "reverser_addon:block/transparent_wall_panel_7x3", "y": 180},
+    "facing=west,shape=center": {"model": "reverser_addon:block/transparent_wall_panel_7x3", "y": 270},
+    "facing=west,shape=left": {"model": "reverser_addon:block/transparent_wall_panel_7x3", "y": 270},
+    "facing=west,shape=right": {"model": "reverser_addon:block/transparent_wall_panel_7x3", "y": 270},
+    "facing=west,shape=single": {"model": "reverser_addon:block/transparent_wall_panel_7x3", "y": 270}
+  }
+}

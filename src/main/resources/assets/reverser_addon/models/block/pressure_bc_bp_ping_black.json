@@ -1,0 +1,7 @@
+{
+  "parent": "reverser_addon:block/pressure_bc_bp_ping",
+  "textures": {
+    "0": "reverser_addon:block/pressure_bc_bp_ping_black",
+    "particle": "reverser_addon:block/pressure_bc_bp_ping_black"
+  }
+}

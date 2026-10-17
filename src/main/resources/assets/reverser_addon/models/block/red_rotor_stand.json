@@ -1,0 +1,92 @@
+{
+    "format_version":  "1.9.0",
+    "credit":  "Made with Blockbench",
+    "texture_size":  [
+                         64,
+                         64
+                     ],
+    "textures":  {
+                     "0":  "reverser_addon:block/red_rotor_base",
+                     "particle":  "reverser_addon:block/red_rotor_base"
+                 },
+    "elements":  [
+                     {
+                         "name":  "底座",
+                         "from":  [
+                                      0,
+                                      0,
+                                      0
+                                  ],
+                         "to":  [
+                                    4,
+                                    1,
+                                    4
+                                ],
+                         "rotation":  {
+                                          "angle":  0,
+                                          "axis":  "y",
+                                          "origin":  [
+                                                         1,
+                                                         0,
+                                                         1
+                                                     ]
+                                      },
+                         "faces":  {
+                                       "north":  {
+                                                     "uv":  [
+                                                                11,
+                                                                10,
+                                                                15,
+                                                                11
+                                                            ],
+                                                     "texture":  "#0"
+                                                 },
+                                       "east":  {
+                                                    "uv":  [
+                                                               11,
+                                                               11,
+                                                               15,
+                                                               12
+                                                           ],
+                                                    "texture":  "#0"
+                                                },
+                                       "south":  {
+                                                     "uv":  [
+                                                                12,
+                                                                0,
+                                                                16,
+                                                                1
+                                                            ],
+                                                     "texture":  "#0"
+                                                 },
+                                       "west":  {
+                                                    "uv":  [
+                                                               12,
+                                                               1,
+                                                               16,
+                                                               2
+                                                           ],
+                                                    "texture":  "#0"
+                                                },
+                                       "up":  {
+                                                  "uv":  [
+                                                             4,
+                                                             4,
+                                                             0,
+                                                             0
+                                                         ],
+                                                  "texture":  "#0"
+                                              },
+                                       "down":  {
+                                                    "uv":  [
+                                                               4,
+                                                               4,
+                                                               0,
+                                                               8
+                                                           ],
+                                                    "texture":  "#0"
+                                                }
+                                   }
+                     }
+                 ]
+}

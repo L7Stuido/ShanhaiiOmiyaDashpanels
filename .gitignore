@@ -1,0 +1,21 @@
+# Gradle caches and local dependency copies
+/.gradle*/
+
+# Generated builds and archived releases (kept on disk)
+/build/
+/build-*/
+/release/
+/versions/
+
+# Extracted third-party sources from previous investigations
+/--only=*/
+
+# Local runtime and editor state
+/run/
+/runs/
+/logs/
+/.idea/
+*.iml
+*.log
+Thumbs.db
+.DS_Store

@@ -1,0 +1,75 @@
+modLoader="javafml"
+loaderVersion="[1,)"
+license="MIT"
+
+[[mods]]
+modId="reverser_addon"
+version="1.1.48"
+displayName="RailwayDashpanels-SORR"
+logoFile="logo.png"
+authors="Shanhaii"
+description='''
+Adds Dashpanels controls and extensible instrument data inputs.
+'''
+
+[[mixins]]
+config="shanhaii_omiya_dashpanels.mixins.json"
+
+[[mixins]]
+config="drive_float.mixins.json"
+
+[[dependencies.reverser_addon]]
+    modId="neoforge"
+    type="required"
+    versionRange="[21.1.247,)"
+    ordering="NONE"
+    side="BOTH"
+
+[[dependencies.reverser_addon]]
+    modId="minecraft"
+    type="required"
+    versionRange="[1.21.1]"
+    ordering="NONE"
+    side="BOTH"
+
+[[dependencies.reverser_addon]]
+    modId="dashpanels"
+    type="required"
+    versionRange="[2.1,)"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.reverser_addon]]
+    modId="create"
+    type="required"
+    versionRange="[6.0.0,)"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.reverser_addon]]
+    modId="sable"
+    type="required"
+    versionRange="[2.0.3,)"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.reverser_addon]]
+    modId="drivebysable"
+    type="required"
+    versionRange="[1.3.0,)"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.reverser_addon]]
+    modId="simulated"
+    type="optional"
+    versionRange="[1.3.0,)"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.reverser_addon]]
+    modId="aeronautics"
+    type="optional"
+    versionRange="[1.3.0,)"
+    ordering="AFTER"
+    side="BOTH"

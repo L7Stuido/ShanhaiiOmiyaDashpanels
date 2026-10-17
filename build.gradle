@@ -1,0 +1,95 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.141'
+}
+
+version = mod_version
+group = mod_group_id
+
+base {
+    archivesName = mod_id
+}
+
+repositories {
+    maven {
+        url "https://maven.squiddev.cc"
+        content {
+            includeGroup("cc.tweaked")
+        }
+    }
+    exclusiveContent {
+        forRepository {
+            maven { url = "https://maven.ryanhcode.dev/releases" }
+        }
+        filter {
+            includeGroup("dev.ryanhcode.sable-companion")
+        }
+    }
+    maven {
+        name = 'BlameJared'
+        url = 'https://maven.blamejared.com'
+    }
+    maven { url = "https://maven.ithundxr.dev/hidden" }
+    maven { url = "https://maven.ithundxr.dev/snapshots" }
+    maven { url = "https://maven.createmod.net" }
+    maven { url = "https://api.modrinth.com/maven" }
+}
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+neoForge {
+    version = neo_version
+
+    parchment {
+        mappingsVersion = parchment_mappings_version
+        minecraftVersion = parchment_minecraft_version
+    }
+
+    mods {
+        "${mod_id}" {
+            sourceSet(sourceSets.main)
+        }
+    }
+}
+
+def privateSableJars = rootDir.parentFile.parentFile.listFiles()
+        .findAll { it.isDirectory() && it.name.startsWith('sable') }
+        .collectMany { folder ->
+            folder.listFiles().findAll { file ->
+                file.name == 'drivebysable-r1.3.0-beta-blueprint-test.jar'
+                        || file.name == 'sable-neoforge-1.21.1-2.0.3.jar'
+            }
+        }
+
+// Local verification can use copied artifacts when the source workspace is read-protected.
+def localDeps = file('.gradle-tmp/deps')
+def localDrive = new File(localDeps, 'drivebysable.jar')
+def localSable = new File(localDeps, 'sable.jar')
+if (localDrive.isFile() && localSable.isFile()) {
+    privateSableJars = [localDrive, localSable]
+}
+
+if (privateSableJars.size() != 2) {
+    throw new GradleException("Expected private DriveBySable and Sable JARs under the sable* folder")
+}
+
+dependencies {
+    implementation("maven.modrinth:dashpanels:2.1+neoforge1.21.1")
+    // Kept compile-only: Create is a required runtime dependency declared in neoforge.mods.toml.
+    compileOnly(files("C:/Users/Administrator/.gradle/caches/modules-2/files-2.1/com.simibubi.create/create-1.21.1/6.0.10-280/92471e8fc5ed4e3c2279001d77ebcec6fd38bcab/create-1.21.1-6.0.10-280-slim.jar"))
+    compileOnly(files("C:/Users/Administrator/.gradle/caches/modules-2/files-2.1/net.createmod.ponder/ponder-neoforge/1.0.82+mc1.21.1/b10a04f40b9d6d33c346fb38df33f10f7e51b713/ponder-neoforge-1.0.82+mc1.21.1.jar"))
+    compileOnly(files("C:/Users/Administrator/.gradle/caches/modules-2/files-2.1/dev.engine-room.flywheel/flywheel-neoforge-1.21.1/1.0.6/a943872ad0bdd4458d818d8d7dc123fb250eb744/flywheel-neoforge-1.0.6.jar","C:/Users/Administrator/.gradle/caches/modules-2/files-2.1/dev.engine-room.flywheel/flywheel-neoforge-api-1.21.1/1.0.6/78de23fcd1796061b2ffe9b8a98d38c2a0e56b3f/flywheel-neoforge-api-1.21.1-1.0.6.jar"))
+    compileOnly(files(privateSableJars))
+    compileOnly("dev.ryanhcode.sable-companion:sable-companion-common-${minecraft_version}:${sable_companion_version}")
+    compileOnly("cc.tweaked:cc-tweaked-$minecraft_version-common-api:$computercraft_tweaked_version")
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+tasks.named('jar') {
+    archiveFileName = "ShanhaiiOmiyaDashpanels-${mod_version}+neoforge${minecraft_version}.jar"
+}
+
+

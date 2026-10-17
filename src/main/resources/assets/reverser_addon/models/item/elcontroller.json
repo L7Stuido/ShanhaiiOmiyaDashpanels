@@ -1,0 +1,12 @@
+{
+  "parent": "reverser_addon:block/elcontroller",
+  "display": {
+    "gui": {
+      "rotation": [30, 225, 0],
+      "scale": [0.35, 0.35, 0.35]
+    },
+    "ground": {
+      "scale": [0.25, 0.25, 0.25]
+    }
+  }
+}

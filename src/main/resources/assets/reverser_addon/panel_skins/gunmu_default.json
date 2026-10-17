@@ -1,0 +1,7 @@
+{
+  "single": "reverser_addon:block/gunmu_default/single",
+  "left": "reverser_addon:block/gunmu_default/left",
+  "center": "reverser_addon:block/gunmu_default/center",
+  "right": "reverser_addon:block/gunmu_default/right",
+  "author": "Shanhaii"
+}

@@ -1,0 +1,32 @@
+{
+	"format_version": "1.21.6",
+	"credit": "Made with Blockbench",
+	"textures": {
+		"1": "reverser_addon:block/ats_stop_button",
+		"particle": "reverser_addon:block/ats_stop_base"
+	},
+	"elements": [
+		{
+			"from": [0.625, 0.625, 0],
+			"to": [1.375, 1.375, 0.55],
+			"rotation": {"angle": 0, "axis": "y", "origin": [-0.125, 0.125, 0]},
+			"faces": {
+				"north": {"uv": [0, 0, 1, 1], "texture": "#1"},
+				"east": {"uv": [0, 1, 1, 2], "texture": "#1"},
+				"south": {"uv": [1, 0, 2, 1], "texture": "#1"},
+				"west": {"uv": [1, 1, 2, 2], "texture": "#1"},
+				"up": {"uv": [1, 3, 0, 2], "texture": "#1"},
+				"down": {"uv": [3, 0, 2, 1], "texture": "#1"}
+			}
+		}
+	],
+	"groups": [
+		{
+			"name": "button",
+			"origin": [-0.125, 0.125, 0],
+			"scope": 0,
+			"color": 0,
+			"children": [0]
+		}
+	]
+}

@@ -1,0 +1,38 @@
+pluginManagement {
+    repositories {
+        mavenLocal()
+        gradlePluginPortal()
+        maven { url = 'https://maven.neoforged.net/releases' }
+    }
+}
+
+dependencyResolutionManagement {
+    repositories {
+        mavenLocal()
+        maven { url = 'https://maven.neoforged.net/releases' }
+        maven {
+            url = "https://maven.squiddev.cc"
+            content {
+                includeGroup("cc.tweaked")
+            }
+        }
+        exclusiveContent {
+            forRepository {
+                maven { url = "https://maven.ryanhcode.dev/releases" }
+            }
+            filter {
+                includeGroup("dev.ryanhcode.sable-companion")
+            }
+        }
+        maven {
+            name = 'BlameJared'
+            url = 'https://maven.blamejared.com'
+        }
+        maven { url = "https://maven.ithundxr.dev/hidden" }
+        maven { url = "https://maven.ithundxr.dev/snapshots" }
+        maven { url = "https://maven.createmod.net" }
+        maven { url = "https://api.modrinth.com/maven" }
+    }
+}
+
+rootProject.name = 'ShanhaiiOmiyaDashpanels'

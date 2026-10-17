@@ -1,0 +1,39 @@
+{
+	"format_version": "1.21.6",
+	"credit": "Made with Blockbench",
+	"textures": {
+		"1": "reverser_addon:block/mr_indicator_glow_white",
+		"particle": "reverser_addon:block/mr_indicator_base"
+	},
+	"elements": [
+		{
+			"from": [0.125, 0.25, 0.05],
+			"to": [0.875, 1.75, 0.25],
+			"faces": {
+				"north": {"uv": [0, 0, 1, 2], "texture": "#1"},
+				"east": {"uv": [1, 0, 2, 2], "texture": "#1"},
+				"south": {"uv": [0, 2, 1, 4], "texture": "#1"},
+				"west": {"uv": [2, 0, 3, 2], "texture": "#1"},
+				"up": {"uv": [2, 3, 1, 2], "texture": "#1"},
+				"down": {"uv": [3, 2, 2, 3], "texture": "#1"}
+			}
+		}
+	],
+	"groups": [
+		{
+			"name": "base",
+			"origin": [1, 1, 0.275],
+			"scope": 0,
+			"color": 0,
+			"children": [
+				{
+					"name": "glow",
+					"origin": [0, 0, 0],
+					"scope": 0,
+					"color": 0,
+					"children": [0]
+				}
+			]
+		}
+	]
+}

@@ -1,0 +1,2075 @@
+{
+  "throttle_start": {
+    "sounds": [
+      "reverser_addon:throttle_start"
+    ]
+  },
+  "throttle_switch": {
+    "sounds": [
+      "reverser_addon:throttle_switch"
+    ]
+  },
+  "throttle_stop": {
+    "sounds": [
+      "reverser_addon:throttle_stop"
+    ]
+  },
+  "reverser_input": {
+    "sounds": [
+      "reverser_addon:reverser_input"
+    ]
+  },
+  "reverser_change": {
+    "sounds": [
+      "reverser_addon:reverser_change"
+    ]
+  },
+  "soundbox/001": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/001",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/002": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/002",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/003": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/003",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/004": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/004",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/005": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/005",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/006": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/006",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/007": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/007",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/008": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/008",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/009": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/009",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/010": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/010",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/011": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/011",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/012": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/012",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/013": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/013",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/014": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/014",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/015": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/015",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/016": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/016",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/017": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/017",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/018": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/018",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/019": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/019",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/020": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/020",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/021": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/021",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/022": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/022",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/023": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/023",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/024": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/024",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/025": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/025",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/026": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/026",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/027": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/027",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/028": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/028",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/029": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/029",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/030": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/030",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/031": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/031",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/032": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/032",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/033": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/033",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/034": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/034",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/035": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/035",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/036": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/036",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/037": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/037",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/038": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/038",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/039": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/039",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/040": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/040",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/041": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/041",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/042": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/042",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/043": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/043",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/044": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/044",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/045": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/045",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/046": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/046",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/047": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/047",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/048": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/048",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/049": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/049",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/050": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/050",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/051": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/051",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/052": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/052",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/053": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/053",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/054": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/054",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/055": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/055",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/056": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/056",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/057": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/057",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/058": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/058",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/059": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/059",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/060": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/060",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/061": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/061",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/062": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/062",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/063": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/063",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/064": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/064",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/065": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/065",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/066": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/066",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/067": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/067",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/068": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/068",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/069": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/069",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/070": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/070",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/071": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/071",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/072": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/072",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/073": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/073",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/074": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/074",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/075": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/075",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/076": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/076",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/077": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/077",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/078": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/078",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/079": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/079",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/080": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/080",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/081": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/081",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/082": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/082",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/083": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/083",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/084": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/084",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/085": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/085",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/086": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/086",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/087": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/087",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/088": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/088",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/089": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/089",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/090": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/090",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/091": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/091",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/092": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/092",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/093": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/093",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/094": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/094",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/095": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/095",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/096": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/096",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/097": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/097",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/098": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/098",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/099": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/099",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/100": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/100",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/101": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/101",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/102": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/102",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/103": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/103",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/104": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/104",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/105": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/105",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/106": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/106",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/107": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/107",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/108": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/108",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/109": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/109",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/110": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/110",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/111": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/111",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/112": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/112",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/113": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/113",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/114": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/114",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/115": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/115",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/116": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/116",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/117": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/117",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/118": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/118",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/119": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/119",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/120": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/120",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/121": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/121",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/122": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/122",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/123": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/123",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/124": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/124",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/125": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/125",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/126": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/126",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/127": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/127",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/128": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/128",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/129": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/129",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/130": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/130",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/131": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/131",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/132": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/132",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/133": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/133",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/134": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/134",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/135": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/135",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/136": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/136",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/137": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/137",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/138": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/138",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/139": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/139",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/140": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/140",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/141": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/141",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/142": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/142",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/143": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/143",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/144": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/144",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/145": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/145",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/146": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/146",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/147": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/147",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/148": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/148",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/149": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/149",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/150": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/150",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/151": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/151",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/152": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/152",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/153": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/153",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/154": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/154",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/155": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/155",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/156": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/156",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/157": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/157",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/158": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/158",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/159": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/159",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/160": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/160",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/161": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/161",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/162": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/162",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/163": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/163",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/164": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/164",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/165": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/165",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/166": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/166",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/167": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/167",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/168": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/168",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/169": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/169",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/170": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/170",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/171": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/171",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/172": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/172",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/173": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/173",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/174": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/174",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/175": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/175",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/176": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/176",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/177": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/177",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/178": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/178",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/179": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/179",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/180": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/180",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/181": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/181",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/182": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/182",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/183": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/183",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/184": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/184",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/185": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/185",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/186": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/186",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/187": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/187",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/188": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/188",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/189": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/189",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/190": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/190",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/191": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/191",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/192": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/192",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/193": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/193",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/194": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/194",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/195": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/195",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/196": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/196",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/197": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/197",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/198": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/198",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/199": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/199",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/200": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/200",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/201": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/201",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/202": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/202",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/203": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/203",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/204": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/204",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/205": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/205",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/206": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/206",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/207": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/207",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/208": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/208",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/209": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/209",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/210": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/210",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/211": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/211",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/212": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/212",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/213": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/213",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/214": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/214",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/215": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/215",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/216": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/216",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/217": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/217",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/218": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/218",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/219": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/219",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/220": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/220",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/221": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/221",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/222": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/222",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/223": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/223",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/224": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/224",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/225": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/225",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/226": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/226",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/227": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/227",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/228": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/228",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/229": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/229",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/230": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/230",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/231": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/231",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/232": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/232",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/233": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/233",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/234": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/234",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/235": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/235",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/236": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/236",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/237": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/237",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/238": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/238",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/239": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/239",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/240": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/240",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/241": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/241",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/242": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/242",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/243": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/243",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/244": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/244",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/245": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/245",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/246": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/246",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/247": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/247",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/248": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/248",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/249": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/249",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/250": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/250",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/251": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/251",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/252": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/252",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/253": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/253",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/254": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/254",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/255": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/255",
+        "stream": true
+      }
+    ]
+  },
+  "soundbox/256": {
+    "sounds": [
+      {
+        "name": "reverser_addon:soundbox/256",
+        "stream": true
+      }
+    ]
+  }
+}

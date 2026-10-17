@@ -1,0 +1,14 @@
+{
+  "required": false,
+  "package": "com.shanhaii.dashpanels.reverser.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "plugin": "com.shanhaii.dashpanels.reverser.mixin.DriveFloatMixinPlugin",
+  "mixins": [
+    "MixinFloatCableNetworkManager",
+    "MixinDashPanelBidirectionalIo",
+    "MixinFloatDashPanelSink",
+    "MixinFloatElectricGaugeSource",
+    "MixinFloatVelocitySensorSource"
+  ],
+  "injectors": { "defaultRequire": 0 }
+}

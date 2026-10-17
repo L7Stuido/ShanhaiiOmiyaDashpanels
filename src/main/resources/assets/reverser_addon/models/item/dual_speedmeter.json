@@ -1,0 +1,9 @@
+{
+  "parent": "reverser_addon:block/speedmeter_base",
+  "display": {
+    "gui": {
+      "rotation": [30, 135, 0],
+      "scale": [1.4, 1.4, 1.4]
+    }
+  }
+}

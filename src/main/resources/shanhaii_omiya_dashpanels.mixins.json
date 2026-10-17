@@ -1,0 +1,35 @@
+{
+  "required": true,
+  "package": "com.shanhaii.dashpanels.reverser.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "MixinSubLevelAssemblyHelper",
+    "MixinBaseBlockEntity",
+    "MixinAbstractPanelBlock",
+    "MixinAbstractPanelBlockEntity",
+    "MixinDefaultModuleUpdatePacket",
+    "MixinSelectedModulePacket",
+    "MixinPlaceModulePacket",
+    "MixinConfigureModulePacket",
+    "MixinConfigureStrippedCablePacket",
+    "MixinSetPanelSkinPacket",
+    "MixinPanelLinkSaveEntriesPacket",
+    "MixinModuleBindings",
+    "MixinInstrumentMappings",
+    "MixinFloatReadings",
+    "MixinFloatPanelTick",
+    "MixinModuleTransform"
+  ],
+  "client": [
+    "MixinFancySubLevelRenderDispatcher",
+    "MixinAbstractPanelRenderer",
+    "MixinModuleConfigScreenLivePreview",
+    "MixinPanelModulesHitHandler",
+    "MixinModuleConfigScreenOpener",
+    "MixinClientSkin",
+    "MixinClientPacketListener"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

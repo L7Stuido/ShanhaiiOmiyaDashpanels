@@ -1,0 +1,16 @@
+{
+  "parent": "block/block",
+  "ambientocclusion": false,
+  "automatic_culling": false,
+  "emissive_ambient": false,
+  "flip_v": true,
+  "loader": "neoforge:obj",
+  "model": "reverser_addon:models/block/elcontroller/elcontroller.obj",
+  "mtl_override": "reverser_addon:models/block/elcontroller/elcontroller.mtl",
+  "shade_quads": true,
+  "render_type": "cutout",
+  "textures": {
+    "0": "reverser_addon:block/elcontroller",
+    "particle": "reverser_addon:block/elcontroller"
+  }
+}

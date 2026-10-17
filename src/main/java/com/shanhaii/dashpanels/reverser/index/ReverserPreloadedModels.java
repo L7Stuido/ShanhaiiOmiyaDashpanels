@@ -1,0 +1,87 @@
+package com.shanhaii.dashpanels.reverser.index;
+
+import com.shanhaii.dashpanels.reverser.ReverserAddon;
+import moth.boxxed.panels.util.PreLoadedModel;
+
+public class ReverserPreloadedModels {
+    public static final PreLoadedModel
+            REVERSER_BASE = regular("reverser_base"),
+            REVERSER_CONTROLLER = regular("reverser_controller"),
+            MULTIVALVE_BASE = regular("multivalve_base"),
+            MULTIVALVE_CONTROLLER = regular("multivalve_controller"),
+            SINGLEVALVE_BASE = regular("singlevalve_base"),
+            SINGLEVALVE_CONTROLLER = regular("singlevalve_controller"),
+            THROTTLE_BASE = regular("throttle_base"),
+            THROTTLE_CONTROLLER = regular("throttle_controller"),
+            THROTTLE_LOCKER = regular("throttle_locker"),
+            SPEEDMETER_BASE = regular("speedmeter_base"),
+            SPEEDMETER_BASE_GLOW = regular("speedmeter_base_glow"),
+            SPEEDMETER_PING = regular("speedmeter_ping"),
+            SPEEDMETER_PING_BLACK = regular("speedmeter_ping_black"),
+            PRESSURE_BC_BP_BASE = regular("pressure_bc_bp_base"),
+            PRESSURE_BC_BP_TEXT = regular("pressure_bc_bp_text"),
+            PRESSURE_BC_BP_GLOW = regular("pressure_bc_bp_glow"),
+            PRESSURE_BC_BP_PING = regular("pressure_bc_bp_ping"),
+            PRESSURE_BC_BP_PING_BLACK = regular("pressure_bc_bp_ping_black"),
+            PRESSURE_MR_AUI_BASE = regular("pressure_mr_aui_base"),
+            PRESSURE_MR_AUI_TEXT = regular("pressure_mr_aui_text"),
+            PRESSURE_MR_AUI_GLOW = regular("pressure_mr_aui_glow"),
+            PRESSURE_MR_AUI_PING = regular("pressure_mr_aui_ping"),
+            PRESSURE_MR_AUI_PING_BLACK = regular("pressure_mr_aui_ping_black"),
+            VA_INDICATOR_BASE = regular("va_indicator_base"),
+            VA_INDICATOR_GLOW = regular("va_indicator_glow"),
+            VA_INDICATOR_VPING = regular("va_indicator_vping"),
+            VA_INDICATOR_APING = regular("va_indicator_aping"),
+            VV_INDICATOR_BASE = regular("vv_indicator_base"),
+            VV_INDICATOR_GLOW = regular("vv_indicator_glow"),
+            VV_INDICATOR_VPING = regular("vv_indicator_vping"),
+            VV_INDICATOR_APING = regular("vv_indicator_aping"),
+            AA_INDICATOR_BASE = regular("aa_indicator_base"),
+            AA_INDICATOR_GLOW = regular("aa_indicator_glow"),
+            AA_INDICATOR_VPING = regular("aa_indicator_vping"),
+            AA_INDICATOR_APING = regular("aa_indicator_aping"),
+            BRAKEPISTON_BASE = regular("brakepiston_base"),
+            BRAKEPISTON_GEAR = regular("brakepiston_gear"),
+            BRAKEPISTON_VALVE = regular("brakepiston_valve"),
+            MR_INDICATOR_BASE = regular("mr_indicator_base"),
+            MR_INDICATOR_GLOW = regular("mr_indicator_glow"),
+            MR_INDICATOR_GLOW_WHITE = regular("mr_indicator_glow_white"),
+            ROUND_RED_LIGHTS = regular("roundredlights"),
+            ROUND_WHITE_LIGHTS = regular("roundwhitelights"),
+            BLACKSWITCH_BASE = regular("blackswitch_base"),
+            BLACKSWITCH_SWITCH = regular("blackswitch_switch"),
+            BD_INDICATOR_BASE = regular("bd_indicator_base"),
+            BP_INDICATOR_BASE = regular("bp_indicator_base"),
+            DC_INDICATOR_BASE = regular("dc_indicator_base"),
+            EB_INDICATOR_BASE = regular("eb_indicator_base"),
+            FD_INDICATOR_BASE = regular("fd_indicator_base"),
+            HB_INDICATOR_BASE = regular("hb_indicator_base"),
+            AC_INDICATOR_BASE = regular("ac_indicator_base"),
+            BC_INDICATOR_BASE = regular("bc_indicator_base"),
+            SOUNDBOX_BASE = regular("soundbox_base"),
+            SOUNDBOX_BUTTON_001 = regular("soundbox_button_001"),
+            SOUNDBOX_BUTTON_002 = regular("soundbox_button_002"),
+            SOUNDBOX_BUTTON_003 = regular("soundbox_button_003"),
+            SOUNDBOX_BUTTON_004 = regular("soundbox_button_004"),
+            ELECTRIC_CONTROLLER_BASE = regular("electric_controller_base"),
+            ELECTRIC_CONTROLLER_HANDLE = regular("electric_controller_handle"),
+            ATS_CONFIRM_BASE = regular("ats_confirm_base"),
+            ATS_CONFIRM_BUTTON = regular("ats_confirm_button"),
+            ATS_STOP_BASE = regular("ats_stop_base"),
+            ATS_STOP_BUTTON = regular("ats_stop_button"),
+            RED_ROTOR_BASE = regular("red_rotor_base"),
+            RED_ROTOR_STAND = regular("red_rotor_stand"),
+            RED_ROTOR_SHADE = regular("red_rotor_shade"),
+            RED_ROTOR_CORE = regular("red_rotor_core"),
+            RED_ROTOR_BEAM = regular("red_rotor_beam"),
+            M_CONTROLLER_BASE = regular("m_controller_base"),
+            M_BRAKE_HANDLE = regular("m_brake_handle"),
+            M_THROTTLE_HANDLE = regular("m_throttle_handle");
+
+    private static PreLoadedModel regular(String name) {
+        return PreLoadedModel.create(ReverserAddon.path("block/" + name));
+    }
+
+    public static void init() {
+    }
+}

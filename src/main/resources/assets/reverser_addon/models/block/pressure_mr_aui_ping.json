@@ -1,0 +1,87 @@
+{
+  "format_version": "1.21.6",
+  "credit": "Made with Blockbench",
+  "textures": {
+    "0": "reverser_addon:block/pressure_mr_aui_ping",
+    "particle": "reverser_addon:block/pressure_mr_aui_ping"
+  },
+  "elements": [
+    {
+      "from": [
+        0.975,
+        0.45,
+        0.25
+      ],
+      "to": [
+        1.025,
+        0.875,
+        0.275
+      ],
+      "rotation": {
+        "angle": -45.0,
+        "axis": "z",
+        "origin": [
+          1.0,
+          1.0,
+          0.25
+        ]
+      },
+      "faces": {
+        "north": {
+          "uv": [
+            0.0,
+            0.0,
+            1.0,
+            1.0
+          ],
+          "texture": "#0"
+        },
+        "east": {
+          "uv": [
+            0.0,
+            1.0,
+            1.0,
+            2.0
+          ],
+          "texture": "#0"
+        },
+        "south": {
+          "uv": [
+            1.0,
+            0.0,
+            2.0,
+            1.0
+          ],
+          "texture": "#0"
+        },
+        "west": {
+          "uv": [
+            1.0,
+            1.0,
+            2.0,
+            2.0
+          ],
+          "texture": "#0"
+        },
+        "up": {
+          "uv": [
+            1.0,
+            3.0,
+            0.0,
+            2.0
+          ],
+          "texture": "#0"
+        },
+        "down": {
+          "uv": [
+            3.0,
+            0.0,
+            2.0,
+            1.0
+          ],
+          "texture": "#0"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "parent": "dashpanels:block/control_panel/left",
+  "textures": {
+    "1": "reverser_addon:block/gunmu_transparent",
+    "particle": "reverser_addon:block/gunmu_transparent"
+  }
+}
