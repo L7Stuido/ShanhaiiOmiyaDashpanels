@@ -47,7 +47,7 @@ public class OmiyaSignalBlockEntity extends BlockEntity {
         if (!(level0 instanceof ServerLevel level)) return;
         if (level.getGameTime() % 2 != 0) return;
         String source=be.effectiveSource();
-        var indication=SignalRuntimeAccess.provider().indication(source);
+        var indication=SignalRuntimeAccess.provider().indication(source,pos);
         if(source.startsWith("m;")){
             try{
                 BlockPos target=BlockPos.of(Long.parseLong(source.substring(2)));

@@ -365,6 +365,8 @@ public class DispatchSavedData extends SavedData {
             });
             tag.put("Switches", switchTags);
             if (!routesNeedingGeometry.contains(route.id())) tag.put("CrossingEdges", strings(route.crossingEdges()));
+            if(route.origin()!=null)tag.put("OriginHead",route.origin().save());
+            if(route.terminal()!=null)tag.put("TerminalHead",route.terminal().save());
             tag.put("Headings",strings(route.headings()));
             tag.putString("CouplingTarget",route.couplingTarget());
             tag.put("PathEdges", strings(route.pathEdgeIds()));
@@ -553,7 +555,7 @@ public class DispatchSavedData extends SavedData {
                 tag.getLong("Tick"),
                 tag.getLong("ReleaseAt"),
                 tag.getString("Train"), Set.copyOf(stringList(tag.getList("CrossingEdges", Tag.TAG_STRING))),
-                tag.getString("CouplingTarget"), stringList(tag.getList("Headings", Tag.TAG_STRING))
+                tag.getString("CouplingTarget"), stringList(tag.getList("Headings", Tag.TAG_STRING)),jp.omiyalab.omiyasignals.model.SignalPoint.read(tag.getCompound("OriginHead")),jp.omiyalab.omiyasignals.model.SignalPoint.read(tag.getCompound("TerminalHead"))
             ));
         }
 

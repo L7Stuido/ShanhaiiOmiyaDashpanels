@@ -1,0 +1,44 @@
+package com.shanhaii.couplingsmoke;
+import com.simibubi.create.Create;
+import com.simibubi.create.content.trains.graph.*;
+import com.simibubi.create.content.trains.track.TrackMaterial;
+import jp.omiyalab.omiyasignals.data.DispatchSavedData;
+import net.minecraft.gametest.framework.*;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.gametest.*;
+@GameTestHolder("yard_browser_trial") @PrefixGameTestTemplate(false)
+public class YardBrowserTrial {
+    @GameTest(template="empty",timeoutTicks=9000) public static void live_web_editor(GameTestHelper h){
+        var g=new TrackGraph(); TrackNode[] nodes=new TrackNode[4];
+        int[][] coords={{120,100},{160,100},{220,100},{220,140}};
+        for(int i=0;i<4;i++){
+            var n=new TrackNode(new TrackNodeLocation(coords[i][0],64,coords[i][1]).in(h.getLevel()),TrackGraph.nextNodeId(),new Vec3(0,1,0));
+            nodes[i]=n;g.addNode(n);
+        }
+        for(int[] pair:new int[][]{{0,1},{1,2},{1,3}}){
+            var a=nodes[pair[0]];var b=nodes[pair[1]];
+            g.putConnection(a,b,new TrackEdge(a,b,null,TrackMaterial.ANDESITE));g.putConnection(b,a,new TrackEdge(b,a,null,TrackMaterial.ANDESITE));
+        }
+        Create.RAILWAYS.trackNetworks.put(g.id,g);
+        var data=DispatchSavedData.get(h.getLevel().getServer());
+        var entry=new jp.omiyalab.omiyasignals.model.StationApproach(java.util.UUID.randomUUID(),"入口","up",jp.omiyalab.omiyasignals.rail.RailIds.edge(nodes[0],nodes[1]));
+        var track=new jp.omiyalab.omiyasignals.model.StationTrack(java.util.UUID.randomUUID(),"1道",java.util.List.of(jp.omiyalab.omiyasignals.rail.RailIds.edge(nodes[1],nodes[2])),"");
+        var zone=data.putStation(new jp.omiyalab.omiyasignals.model.StationZone(java.util.UUID.randomUUID(),"browser-yard","#00aabb","","minecraft:overworld",java.util.List.of(),0,0,500,500,java.util.List.of(entry),java.util.List.of(track)));
+        long[] ids=new long[3];
+        for(int i=0;i<3;i++){
+            int part=i==0?0:1;
+            var a=nodes[part].getLocation().getLocation();var b=nodes[part+1].getLocation().getLocation();
+            var at=net.minecraft.core.BlockPos.containing(a.lerp(b,i==2?.8:.3).add(0,1,2));
+            h.getLevel().setChunkForced(at.getX()>>4,at.getZ()>>4,true);
+            h.getLevel().setBlockAndUpdate(at,jp.omiyalab.omiyasignals.block.OmiyaBlocks.OMIYA_SIGNAL.get().defaultBlockState());
+            var be=(jp.omiyalab.omiyasignals.block.OmiyaSignalBlockEntity)h.getLevel().getBlockEntity(at);
+            be.configure(new jp.omiyalab.omiyasignals.block.SignalSettings("b",0,0,0,0,false,
+                    (i==0?"r;"+zone.id()+";"+entry.id():"d;"+zone.id()+";"+track.id())+";*",false,"X"+i));
+            ids[i]=at.asLong();
+        }
+        System.out.println("YARD_BROWSER_READY");
+        h.succeedWhen(()->{try {Thread.sleep(20);}catch(InterruptedException e){throw new RuntimeException(e);}
+           h.assertTrue(data.layouts().containsKey(zone.id()) && data.routesForStation(zone.id()).stream().anyMatch(r->r.origin()!=null && r.terminal()!=null &&
+             r.origin().block().equals(Long.toString(ids[0])) && r.terminal().block().equals(Long.toString(ids[2]))),"waiting for diagram save and route registration");});
+    }
+}

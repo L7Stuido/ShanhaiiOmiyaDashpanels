@@ -37,18 +37,80 @@ final class SimurailConsist {
         List<SubLevel> bodies,
         List<AtsResponderBlockEntity> responders,
         AtsResponderBlockEntity identity,
-        boolean reverse
+        boolean reverse,
+        java.util.Map<SubLevel, Set<SubLevel>> neighbors
     ) {}
 
     static Snapshot of(SubLevel seedBody, AtsResponderBlockEntity seedResponder) {
-        List<PhysicsBogeyBlockEntity> bogeys = walkBogeys(seedBody, seedResponder);
-        PhysicsBogeyGroup group = findGroup(seedBody, seedResponder);
-        List<SubLevel> bodies = bodiesOf(bogeys, seedBody);
+        var trainline = seedBody.getLevel() instanceof net.minecraft.server.level.ServerLevel level
+                ? com.shanhaii.dashpanels.reverser.content.TrainControlNetwork.trainlineConnections(level)
+                : java.util.Map.<String,Set<String>>of();
+        var container = dev.ryanhcode.sable.api.sublevel.SubLevelContainer.getContainer(seedBody.getLevel());
+        var neighbors = new java.util.LinkedHashMap<SubLevel, Set<SubLevel>>();
+        var wheels = new java.util.LinkedHashMap<SubLevel, List<PhysicsBogeyBlockEntity>>();
+        var pending = new ArrayDeque<SubLevel>();
+        pending.add(seedBody);
+        while (!pending.isEmpty()) {
+            var body = pending.removeFirst();
+            if (wheels.containsKey(body)) continue;
+            var local = bogeysOn(body);
+            wheels.put(body, local);
+            var peers = neighbors.computeIfAbsent(body, ignored -> new LinkedHashSet<>());
+            for (var bogey : local) {
+                for (var connected : neighbors(bogey)) {
+                    var peer = Sable.HELPER.getContaining(connected);
+                    if (peer != null && peer != body && !peer.isRemoved()) peers.add(peer);
+                }
+                // SimuRail stores a mechanically connected group's wheels in train order.
+                var mechanical = bogey.getGroup();
+                if (mechanical == null || mechanical.bogeys == null) continue;
+                var ordered = mechanical.bogeys;
+                int index = ordered.indexOf(bogey);
+                if (index < 0) continue;
+                for (int j = Math.max(0,index-1); j <= Math.min(ordered.size()-1,index+1); j++) {
+                    var peer = Sable.HELPER.getContaining(ordered.get(j));
+                    if (peer != null && peer != body && !peer.isRemoved()) peers.add(peer);
+                }
+            }
+            for (String peer : trainline.getOrDefault("body:"+body.getUniqueId(), Set.of())) {
+                if (container == null || !peer.startsWith("body:")) continue;
+                var other = container.getSubLevel(UUID.fromString(peer.substring(5)));
+                if (other != null && !other.isRemoved() && other != body) peers.add(other);
+            }
+            for (var peer : peers) {
+                neighbors.computeIfAbsent(peer, ignored -> new LinkedHashSet<>()).add(body);
+                if (!wheels.containsKey(peer)) pending.add(peer);
+            }
+        }
+        var first = wheels.keySet().stream().min(Comparator
+                .comparing((SubLevel body) -> neighbors.get(body).size() > 1)
+                .thenComparing(SubLevel::getUniqueId)).orElse(seedBody);
+        var bodies = new ArrayList<SubLevel>();
+        var bogeys = new ArrayList<PhysicsBogeyBlockEntity>();
+        var visited = new LinkedHashSet<SubLevel>();
+        pending.add(first);
+        while (!pending.isEmpty()) {
+            var body = pending.removeFirst();
+            if (!visited.add(body)) continue;
+            bodies.add(body);
+            bogeys.addAll(wheels.get(body));
+            neighbors.get(body).stream().filter(peer -> !visited.contains(peer))
+                    .sorted(Comparator.comparing(SubLevel::getUniqueId)).forEach(pending::add);
+        }
+        var group = findGroup(first,seedResponder);
         String consistId = consistId(bodies);
         UUID owner = UUID.nameUUIDFromBytes(("omiyasignals:" + consistId).getBytes(StandardCharsets.UTF_8));
         List<AtsResponderBlockEntity> responders = respondersOn(bodies);
+        // Every sampling cab must select the same head, including the receivers in the rear.
+        var master=responders.stream().filter(r->com.shanhaii.omiyadashpanels.operations.ControllerTrainIdentity.isPanelIdentity(r) && r.active())
+                .min(Comparator.comparingLong(r->r.getBlockPos().asLong())).orElse(null);
         HeadChoice head = chooseHead(bogeys, group, bodies, responders, seedResponder);
-        return new Snapshot(consistId, owner, group, bogeys, bodies, responders, head.responder(), head.reverse());
+        var identity = master != null ? master : head.responder();
+        if (identity != null) group = findGroup(Sable.HELPER.getContaining(identity),identity);
+        boolean reverse = master != null && !bogeys.isEmpty()
+                ? distance(master, bogeyWorld(bogeys.getLast())) < distance(master, bogeyWorld(bogeys.getFirst()))
+                : head.reverse();
+        return new Snapshot(consistId, owner, group, bogeys, bodies, responders, identity, reverse, neighbors);
     }
 
     static PhysicalTrainView.PhysicalCarView car(SubLevel body, AtsResponderBlockEntity responder, PhysicsBogeyBlockEntity bogey) {
@@ -182,35 +244,6 @@ final class SimurailConsist {
         } catch (RuntimeException ignored) {
         }
         return nearest;
-    }
-
-    private static List<PhysicsBogeyBlockEntity> walkBogeys(SubLevel seed, AtsResponderBlockEntity responder) {
-        LinkedHashSet<PhysicsBogeyBlockEntity> seen = new LinkedHashSet<>();
-        ArrayDeque<PhysicsBogeyBlockEntity> queue = new ArrayDeque<>();
-        for (PhysicsBogeyBlockEntity bogey : bogeysOn(seed)) {
-            if (seen.add(bogey)) {
-                queue.add(bogey);
-            }
-        }
-        if (queue.isEmpty()) {
-            PhysicsBogeyGroup group = findGroup(seed, responder);
-            if (group != null && group.bogeys != null) {
-                for (PhysicsBogeyBlockEntity bogey : group.bogeys) {
-                    if (seen.add(bogey)) {
-                        queue.add(bogey);
-                    }
-                }
-            }
-        }
-        while (!queue.isEmpty()) {
-            PhysicsBogeyBlockEntity bogey = queue.poll();
-            for (PhysicsBogeyBlockEntity next : neighbors(bogey)) {
-                if (seen.add(next)) {
-                    queue.add(next);
-                }
-            }
-        }
-        return List.copyOf(seen);
     }
 
     private static List<PhysicsBogeyBlockEntity> bogeysOn(SubLevel body) {
@@ -361,23 +394,6 @@ final class SimurailConsist {
             }
         }
         return null;
-    }
-
-    private static List<SubLevel> bodiesOf(List<PhysicsBogeyBlockEntity> bogeys, SubLevel seed) {
-        LinkedHashSet<UUID> seen = new LinkedHashSet<>();
-        List<SubLevel> bodies = new ArrayList<>();
-        addBody(seen, bodies, seed);
-        for (PhysicsBogeyBlockEntity bogey : bogeys) {
-            addBody(seen, bodies, Sable.HELPER.getContaining(bogey));
-        }
-        return bodies;
-    }
-
-    private static void addBody(Set<UUID> seen, List<SubLevel> bodies, SubLevel body) {
-        if (body == null || body.isRemoved() || !seen.add(body.getUniqueId())) {
-            return;
-        }
-        bodies.add(body);
     }
 
     private static List<AtsResponderBlockEntity> respondersOn(List<SubLevel> bodies) {

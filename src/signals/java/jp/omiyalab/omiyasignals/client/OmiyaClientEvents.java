@@ -27,6 +27,7 @@ public final class OmiyaClientEvents {
 
     static {
         jp.omiyalab.omiyasignals.network.WaysidePackets.openClient=SignalEditor::open;
+        jp.omiyalab.omiyasignals.network.WaysidePackets.receiveCode=SignalEditor::power;
         OmiyaNetwork.webUiClientHandler = OmiyaClientEvents::openWebUi;
         OmiyaNetwork.webReply = packet -> {
             if (console != null) console.reply(packet);

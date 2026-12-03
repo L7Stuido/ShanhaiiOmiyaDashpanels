@@ -313,7 +313,11 @@ public final class AutomaticDriving {
         double limit=step.speedLimit()/3.6;
         int signalPower=signal==null?0:signal.power();
         if(signalPower>=4)limit=Math.min(limit,25/3.6);else if(signalPower>=3)limit=Math.min(limit,45/3.6);
-        double target=step.action()==RailwayOperations.Action.PASS?limit:Math.min(limit,stopSpeed(distance,speed,controller.serviceDeceleration.get()));
+        double maxBrake=controller.serviceDeceleration.get();
+        double plannedBrake=directMode?.85*maxBrake:maxBrake;
+        boolean passPoint=step.action()==RailwayOperations.Action.PASS;
+        double target=passPoint?limit:Math.min(limit,stopSpeed(distance,speed,plannedBrake));
+        double brakeDistance=distance, endSpeed=passPoint?limit:0;
         if (step.action()==RailwayOperations.Action.PASS) {
             for(int i=run.step+1;i<run.route.steps().size();i++){
                 var future=run.route.steps().get(i);
@@ -321,8 +325,9 @@ public final class AutomaticDriving {
                 if(remaining==null) remaining=plannedDistance(planned,position,future);
                 if(remaining==null || remaining<distance) break;
                 boolean pass=future.action()==RailwayOperations.Action.PASS;
-                double endSpeed=pass ? future.speedLimit()/3.6 : 0;
-                target=Math.min(target,Math.sqrt(endSpeed*endSpeed+2*controller.serviceDeceleration.get()*availableBrakingDistance(remaining,speed)));
+                double nextSpeed=pass ? future.speedLimit()/3.6 : 0;
+                double envelope=Math.sqrt(nextSpeed*nextSpeed+2*plannedBrake*availableBrakingDistance(remaining,speed));
+                if(envelope<target){target=envelope;brakeDistance=remaining;endSpeed=nextSpeed;}
                 if(!pass) break;
             }
         }
@@ -330,7 +335,10 @@ public final class AutomaticDriving {
         double error=target-speed;
         int directDirection=run.reversalTarget==null?travelDirection(reverser):run.reversalTarget;
         if(error<-.05){
-            double demand=brakingDemand(speed,target,distance,controller.serviceDeceleration.get());
+            // The curve's local speed is an instantaneous ceiling. Brake to the endpoint
+            // speed over the remaining distance, and correct an excess above the ceiling now.
+            double demand=Math.max(brakingDemand(speed,endSpeed,brakeDistance,maxBrake),
+                    Math.min(1,-error/(maxBrake*.5)));
             if(directMode)direct(controller,0,demand,directDirection);
             else {CouplingControls.command(throttle,0);commandServiceBrake(brake,Math.clamp(-error/2,.15,1),pressure);}
         } else if(error>.05){

@@ -39,26 +39,23 @@ public class SimurailIntegration implements PhysicalTrainProvider {
         List<AtsResponderBlockEntity> responders = new ArrayList<>(com.shanhaii.omiyadashpanels.operations.ControllerTrainIdentity.all());
         List<PhysicalTrainView> result = new ArrayList<>();
         Map<UUID,String> reportedNumbers=new HashMap<>();
-        Set<String> seenConsists = new LinkedHashSet<>();
+        Set<UUID> seenBodies = new LinkedHashSet<>();
         for (AtsResponderBlockEntity responder : responders) {
             if (responder == null || responder.isRemoved() || responder.getLevel() == null
                 || responder.getLevel().isClientSide() || responder.getLevel().getServer() != server) {
                 continue;
             }
             SubLevel body = Sable.HELPER.getContaining(responder);
-            if (body == null || body.isRemoved()) continue;
+            if (body == null || body.isRemoved() || seenBodies.contains(body.getUniqueId())) continue;
             SimurailConsist.Snapshot consist;
             try {
                 consist = SimurailConsist.of(body, responder);
             } catch (RuntimeException | LinkageError ignored) {
                 continue;
             }
-            if (seenConsists.contains(consist.id())) {
-                continue;
-            }
             PhysicalTrainView view = captureConsist(consist);
             if (view != null) {
-                seenConsists.add(consist.id());
+                consist.bodies().forEach(member -> seenBodies.add(member.getUniqueId()));
                 result.add(view);
                 var head=consist.identity();
                 String report="";
@@ -141,18 +138,41 @@ public class SimurailIntegration implements PhysicalTrainProvider {
 
         Set<UUID> occupied = new LinkedHashSet<>();
         Set<String> occupiedEdges = new LinkedHashSet<>();
-        List<TravellingPoint> wheelPoints = new ArrayList<>();
-        TrackGraph occupancyGraph = group == null ? null : group.getTrackGraph();
-        for (PhysicsBogeyBlockEntity bogey : bogeys) {
+        var spans = new java.util.LinkedHashMap<String,TrainOccupancy.Extent>();
+        var byBody = new java.util.LinkedHashMap<SubLevel,List<com.crystaelix.simurail.content.bogey.PhysicsBogeyBlockEntity>>();
+        for (var bogey : bogeys) {
+            byBody.computeIfAbsent(Sable.HELPER.getContaining(bogey), ignored -> new ArrayList<>()).add(bogey);
             collectOccupied(occupied, occupiedEdges, bogey.getAxle(true));
             collectOccupied(occupied, occupiedEdges, bogey.getAxle(false));
-            if (bogey.getAxle(true).getTrackPoint() != null) wheelPoints.add(bogey.getAxle(true).getTrackPoint());
-            if (bogey.getAxle(false).getTrackPoint() != null) wheelPoints.add(bogey.getAxle(false).getTrackPoint());
-            if (occupancyGraph == null) {
-                occupancyGraph = bogey.getAxle(true).getTrackGraph();
+        }
+        for (var car : byBody.entrySet()) {
+            var points = new ArrayList<TravellingPoint>();
+            TrackGraph graph = null;
+            for (var bogey : car.getValue()) {
+                for (boolean front : List.of(true,false)) {
+                    var axle = bogey.getAxle(front);
+                    points.add(axle.getTrackPoint());
+                    if (graph == null) graph = axle.getTrackGraph();
+                }
+            }
+            TrainOccupancy.extents(graph,points).forEach((id,span)->spans.merge(id,span,TrainOccupancy.Extent::union));
+            // Only bridge the nearest axles across a real mechanical or trainline link.
+            for (var peer : consist.neighbors().getOrDefault(car.getKey(),Set.of())) {
+                if (car.getKey().getUniqueId().compareTo(peer.getUniqueId()) >= 0 || !byBody.containsKey(peer)) continue;
+                TravellingPoint left=null,right=null;
+                double nearest=Double.POSITIVE_INFINITY;
+                for (var a : car.getValue()) for (var b : byBody.get(peer))
+                    for (boolean af : List.of(true,false)) for (boolean bf : List.of(true,false)) {
+                        var x=a.getAxle(af); var y=b.getAxle(bf);
+                        if(graph==null || x.getTrackGraph()!=graph || y.getTrackGraph()!=graph
+                                || x.getTrackPoint()==null || y.getTrackPoint()==null)continue;
+                        double d=SimurailConsist.axleWorld(a,af).distanceToSqr(SimurailConsist.axleWorld(b,bf));
+                        if(d<nearest){ nearest=d;left=x.getTrackPoint();right=y.getTrackPoint(); }
+                    }
+                if(left!=null)TrainOccupancy.extents(graph,List.of(left,right))
+                        .forEach((id,span)->spans.merge(id,span,TrainOccupancy.Extent::union));
             }
         }
-        var spans = TrainOccupancy.extents(occupancyGraph, wheelPoints);
         occupiedEdges.addAll(spans.keySet());
         if (responderSample != null) {
             occupiedEdges.add(responderSample.edgeId());

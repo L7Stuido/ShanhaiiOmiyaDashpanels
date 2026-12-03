@@ -79,7 +79,34 @@ public final class WaysidePackets {
         String prefix=f[0]+";"+f[1]+";"+f[2]+";";
         return Arrays.stream(f[3].split(",",-1)).allMatch(id->!id.equals("*") && keys.contains(prefix+id));
     }
+    public static java.util.function.Consumer<LampCode> receiveCode=p->{};
+    public record ReadPower(BlockPos pos,String key) implements CustomPacketPayload {
+        static final Type<ReadPower> TYPE=new Type<>(ResourceLocation.parse("omiyasignals:read_lamp"));
+        static final StreamCodec<RegistryFriendlyByteBuf,ReadPower> CODEC=StreamCodec.of(
+                (b,p)->{b.writeBlockPos(p.pos);b.writeUtf(p.key,4096);},b->new ReadPower(b.readBlockPos(),b.readUtf(4096)));
+        public Type<ReadPower> type(){return TYPE;}
+    }
+    public record LampCode(BlockPos pos,String key,int power) implements CustomPacketPayload {
+        static final Type<LampCode> TYPE=new Type<>(ResourceLocation.parse("omiyasignals:lamp_code"));
+        static final StreamCodec<RegistryFriendlyByteBuf,LampCode> CODEC=StreamCodec.of(
+                (b,p)->{b.writeBlockPos(p.pos);b.writeUtf(p.key,4096);b.writeByte(p.power);},b->new LampCode(b.readBlockPos(),b.readUtf(4096),b.readByte()));
+        public Type<LampCode> type(){return TYPE;}
+    }
     public static void register(PayloadRegistrar reg){
+        reg.playToClient(LampCode.TYPE,LampCode.CODEC,(p,c)->receiveCode.accept(p));
+        reg.playToServer(ReadPower.TYPE,ReadPower.CODEC,(p,c)->{
+            if(!(c.player() instanceof ServerPlayer player) || !mayEdit(player,p.pos) ||
+                    !(player.level().getBlockEntity(p.pos) instanceof OmiyaSignalBlockEntity be))return;
+            int code=SignalRuntimeAccess.provider().indication(p.key).power();
+            if(p.key.startsWith("m;")){
+                code=9;
+                try {
+                    BlockPos at=BlockPos.of(Long.parseLong(p.key.substring(2)));
+                    if(at.distSqr(p.pos)<=4096 && player.level().hasChunkAt(at) && player.level().getBlockEntity(at) instanceof OmiyaSignalBlockEntity target)code=target.power();
+                } catch(NumberFormatException ignored){}
+            }
+            PacketDistributor.sendToPlayer(player,new LampCode(p.pos,p.key,code));
+        });
         reg.playToClient(Choices.TYPE,Choices.CODEC,(p,c)->openClient.accept(p));
         reg.playToServer(Save.TYPE,Save.CODEC,(p,c)->{
             if(!(c.player() instanceof ServerPlayer player)||!mayEdit(player,p.pos) ||

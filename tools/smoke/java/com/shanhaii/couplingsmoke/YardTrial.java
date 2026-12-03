@@ -94,7 +94,7 @@ public class YardTrial extends ThreeStationTrial {
         for(int i=0;i<coords.length;i++){
             if(reverse)dir=-dir;
             var end=shunter.point(coords[i],dir);
-            var path=OperationalPathfinder.find(start,end,reverse,false,true,127).points();
+            var path=OperationalPathfinder.find(start,end,reverse,false,true).points();
             for(int j=0;j<path.size();j++){
                 var w=path.get(j);boolean last=j==path.size()-1;
                 var row=shunter.step(last?actions[i]:"PASS",last?names[i]:"",new OperationalPathfinder.Point(w.edgeId(),w.fromNodeId(),w.position()));

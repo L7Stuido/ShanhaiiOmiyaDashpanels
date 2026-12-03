@@ -440,14 +440,14 @@ public final class ModuleGizmoPreview {
         check(ModuleTransformGizmo.previewTransform(unrelated)==unrelated,"same type and position with different UUID receives no preview");
     }
 
-    private static void dragTranslation(int axis, double distance) throws Exception {
+    static void dragTranslation(int axis, double distance) throws Exception {
         Object f = frame(); Vec3 origin = (Vec3)get(f, "origin"), direction = ((Vec3[])get(f, "axes"))[axis];
         Object from = project(f, origin.add(direction.scale(.32)));
         Object to = project(f, origin.add(direction.scale(.32 + distance)));
         drag(from, to, axis);
     }
 
-    private static void dragRotation(int axis, double degrees) throws Exception {
+    static void dragRotation(int axis, double degrees) throws Exception {
         Object f = frame(), ring = ((Object[])get(f, "rings"))[axis];
         Vec3 origin = (Vec3)get(f, "origin"), a = (Vec3)get(ring,"a"), b = (Vec3)get(ring,"b");
         for (int i = 1; i < 64; i++) {

@@ -600,13 +600,46 @@ public class OmiyaWebServer {
         return objectWith("station", GSON.toJsonTree(saved));
     }
 
+    private jp.omiyalab.omiyasignals.model.SignalPoint routeHead(JsonObject request,String key,UUID stationId){
+        if(!request.has(key)||request.get(key).isJsonNull())return null;
+        var station=data.getStation(stationId);
+        if(station==null)throw new IllegalArgumentException("车站不存在");
+        var pos=net.minecraft.core.BlockPos.of(Long.parseLong(requiredString(request,key)));
+        var level=minecraftServer.getLevel(net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.DIMENSION,
+                net.minecraft.resources.ResourceLocation.parse(station.dimension())));
+        if(level==null || !level.hasChunkAt(pos) || !(level.getBlockEntity(pos) instanceof jp.omiyalab.omiyasignals.block.OmiyaSignalBlockEntity be)
+                || be.effectiveSource().startsWith("m;"))throw new IllegalArgumentException("所选终端或始端信号机不可用");
+        var point=snapshots.signalSections().locate(be);
+        if(point==null || !(station.contains(pos.getX()+.5,pos.getZ()+.5) || station.approaches().stream().anyMatch(a->a.edgeId().equals(point.edge())) ||
+                station.tracks().stream().anyMatch(t->t.edgeIds().contains(point.edge()))))throw new IllegalArgumentException("信号机没有绑定到本站轨道");
+        return point;
+    }
+
     private JsonObject openStationRoute(JsonObject request,boolean commit) {
         UUID stationId = uuid(requiredString(request, "stationId"), "stationId");
-        UUID approachId = uuid(requiredString(request, "approachId"), "approachId");
-        UUID trackId = uuid(requiredString(request, "trackId"), "trackId");
         try {
+            var origin=routeHead(request,"originHead",stationId);var terminal=routeHead(request,"terminalHead",stationId);
+            boolean departure=request.has("departure") && requiredBoolean(request,"departure");
+            var entryPoint=departure?terminal:origin;var trackPoint=departure?origin:terminal;
+            UUID approachId=request.has("approachId")&&!request.get("approachId").isJsonNull()?uuid(requiredString(request,"approachId"),"approachId")
+                    : entryPoint==null?null:UUID.nameUUIDFromBytes(("mast:"+entryPoint.block()).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            UUID trackId=request.has("trackId")&&!request.get("trackId").isJsonNull()?uuid(requiredString(request,"trackId"),"trackId")
+                    : trackPoint==null?null:UUID.nameUUIDFromBytes(("mast:"+trackPoint.block()).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            if(approachId==null||trackId==null)throw new IllegalArgumentException("请选择始端及终端");
+            if(origin!=null){
+                var world=minecraftServer.getLevel(net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.DIMENSION,
+                        net.minecraft.resources.ResourceLocation.parse(data.getStation(stationId).dimension())));
+                var head=(jp.omiyalab.omiyasignals.block.OmiyaSignalBlockEntity)world.getBlockEntity(net.minecraft.core.BlockPos.of(Long.parseLong(origin.block())));
+                String[] fields=head.diagramSource().split(";",-1);
+                if(fields.length==4 && (fields[0].equals("r") || fields[0].equals("d"))){
+                    UUID entry=departure?trackId:approachId, goal=departure?approachId:trackId;
+                    if(!fields[0].equals(departure?"d":"r") || !fields[1].equals(stationId.toString()) || !fields[2].equals(entry.toString())
+                            || !fields[3].equals("*") && !java.util.Arrays.asList(fields[3].split(",")).contains(goal.toString()))
+                        throw new IllegalArgumentException("始端信号机未绑定这条进路");
+                }
+            }
             List<String> expected=request.has("path")?request.getAsJsonArray("path").asList().stream().map(JsonElement::getAsString).toList():null;
-            var route = stationRoutes.prepareRoute(data, stationId, approachId, trackId, request.has("departure") && requiredBoolean(request,"departure") ? "departure" : request.has("coupling") && requiredBoolean(request,"coupling") ? "coupling" : "manual", minecraftServer.getTickCount(),expected,commit);
+            var route = stationRoutes.prepareRoute(data, stationId, approachId, trackId, request.has("departure") && requiredBoolean(request,"departure") ? "departure" : request.has("coupling") && requiredBoolean(request,"coupling") ? "coupling" : "manual", minecraftServer.getTickCount(),expected,commit,origin,terminal);
             if(!commit)return GSON.toJsonTree(route).getAsJsonObject();
             StationZone station = data.getStation(stationId);
             DispatchLog.record(data, minecraftServer, DispatchLog.ACTOR_WEBUI, "route.open", route.id().toString(),

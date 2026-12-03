@@ -132,7 +132,7 @@ public class ThreeStationTrial {
         for(int i=0;i<names.length;i++){
             if(reverse)dir=-dir;
             var end=point(zs[i],dir);
-            var path=OperationalPathfinder.find(start,end,reverse,false,true,127);
+            var path=OperationalPathfinder.find(start,end,reverse,false,true);
             for(int j=0;j<path.points().size();j++){
                 var p=path.points().get(j);boolean last=j==path.points().size()-1;
                 steps.add(step(last?actions[i]:"PASS",last?names[i]:"",new OperationalPathfinder.Point(p.edgeId(),p.fromNodeId(),p.position())));
@@ -189,7 +189,7 @@ public class ThreeStationTrial {
             var support=bp.below();parts.add(support);level.setBlockAndUpdate(support,Blocks.IRON_BLOCK.defaultBlockState());
             var box=deck.offset(0,0,4*dz);parts.add(box);level.setBlockAndUpdate(box,Blocks.BARREL.defaultBlockState());
         }
-        train=SubLevelAssemblyHelper.assembleBlocks(level,deck,parts,BoundingBox3i.from(parts));train.setName(number);RailBrakesIntegrationSmoke.retain(train);
+        train=SubLevelAssemblyHelper.assembleBlocks(level,deck,parts,BoundingBox3i.from(parts));train.setName(number);((dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer)dev.ryanhcode.sable.api.sublevel.SubLevelContainer.getContainer(level)).addForceLoadTicket(train,dev.ryanhcode.sable.api.sublevel.ticket.SubLevelLoadingTicketType.COMMAND_FORCED,net.minecraft.util.Unit.INSTANCE);
         AbstractPanelBlockEntity panel=null;
         for(var c:train.getPlot().getLoadedChunks())for(var be:c.getChunk().getBlockEntities().values())if(be instanceof AbstractPanelBlockEntity p)panel=p;
         if(panel==null)throw new IllegalStateException("cab panel was not assembled");
@@ -204,7 +204,7 @@ public class ThreeStationTrial {
         if(!bindings.bind(level,plot.north(),plot))throw new IllegalStateException("seat binding failed");
         bindings.at(plot.north()).forward=Direction.SOUTH;bindings.setDirty();
         cab.trainNumber.set(number);cab.serviceDeceleration.set(.35d);PhysicalTraction.saveSharedConfiguration(cab,new TractionSettings(true,400,30,40,20,1,.24,5),cab.vehicleParameters());
-        if(lead){CabScopeSmoke.mode(level,plot.north(2),cab,15);CouplingControls.command(reverse,1);}
+        if(lead){signalChannel(plot.north(2),"switch");CouplingControls.command(reverse,1);}
         if(hookDirection!=null){
             int dz=hookDirection.getStepZ();
             var socket=CouplingSmoke.module(panel,ReverserModules.COUPLING_SOCKET.get(),"end",12);
@@ -235,7 +235,14 @@ public class ThreeStationTrial {
         edn.lakeopossmc.drivebysable.cable.CableNetworkManager.createConnection(level,plot,air.getBlockPos(),face,brake.getName(),"");
         firstTick=level.getServer().getTickCount();lastChange=firstTick;
     }
-    void enableAutomatic(){CabScopeSmoke.channel(level,cab.getParentPos().north(3),cab,"auto_mode",15);}
+    void signalChannel(BlockPos pos,String channel){
+        var manager=edn.lakeopossmc.drivebysable.cable.CableNetworkManager.get(level);
+        edn.lakeopossmc.drivebysable.cable.CableNetworkManager.createConnection(level,pos,cab.getParentPos(),Direction.UP,
+                edn.lakeopossmc.drivebysable.cable.CableNetworkManager.WORLD_CHANNEL,cab.getName()+" - "+channel);
+        edn.lakeopossmc.drivebysable.cable.CableNetworkManager.trySetSignalAt(level,pos,edn.lakeopossmc.drivebysable.cable.CableNetworkManager.WORLD_CHANNEL,15);
+        manager.flushPendingGraphRebuild(level);
+    }
+    void enableAutomatic(){signalChannel(cab.getParentPos().north(3),"auto_mode");}
     void monitor(GameTestHelper h){
         if(run==null)run=RailwayOperations.get(level.getServer()).runs().stream().filter(r->r.trainNumber.equals("T03")).findFirst().orElse(null);
         if(run==null){

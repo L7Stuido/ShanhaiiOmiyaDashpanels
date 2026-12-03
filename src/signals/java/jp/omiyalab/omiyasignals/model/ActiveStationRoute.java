@@ -20,7 +20,7 @@ public record ActiveStationRoute(
     long changedTick,
     long releaseAtTick,
     String occupyingTrainId,
-    Set<String> crossingEdges, String couplingTarget, List<String> headings
+    Set<String> crossingEdges, String couplingTarget, List<String> headings, SignalPoint origin, SignalPoint terminal
 ) {
     public static final String PHASE_SET = "set";
     public static final String PHASE_APPROACH = "approach";
@@ -41,6 +41,14 @@ public record ActiveStationRoute(
         this(id,stationId,approachId,trackId,source,phase,switches,pathEdgeIds,pathSections,lockedSections,
                 overlapSections,changedTick,releaseAtTick,occupyingTrainId,crossings,"",List.of());
     }
+    public ActiveStationRoute(UUID id, UUID stationId, UUID approachId, UUID trackId, String source,
+            String phase, Map<String,String> switches,List<String> pathEdgeIds,Set<UUID> pathSections,
+            Set<UUID> lockedSections,Set<UUID> overlapSections,long changedTick,long releaseAtTick,String owner,
+            Set<String> crossingEdges,String couplingTarget,List<String> headings){
+        this(id,stationId,approachId,trackId,source,phase,switches,pathEdgeIds,pathSections,lockedSections,
+                overlapSections,changedTick,releaseAtTick,owner,crossingEdges,couplingTarget,headings,null,null);
+    }
+
     public boolean permits(String edge, String heading) {
         int i=pathEdgeIds.indexOf(edge);
         return i>=0 && i<headings.size() && headings.get(i).equals(heading);
@@ -62,21 +70,21 @@ public record ActiveStationRoute(
     public ActiveStationRoute withPhase(String nextPhase, long tick, String trainId) {
         return new ActiveStationRoute(
             id, stationId, approachId, trackId, source, nextPhase, switches, pathEdgeIds,
-            pathSections, lockedSections, overlapSections, tick, releaseAtTick, trainId, crossingEdges, couplingTarget, headings
+            pathSections, lockedSections, overlapSections, tick, releaseAtTick, trainId, crossingEdges, couplingTarget, headings,origin,terminal
         );
     }
 
     public ActiveStationRoute withLocked(Set<UUID> nextLocked, long tick) {
         return new ActiveStationRoute(
             id, stationId, approachId, trackId, source, phase, switches, pathEdgeIds,
-            pathSections, nextLocked, overlapSections, tick, releaseAtTick, occupyingTrainId, crossingEdges, couplingTarget, headings
+            pathSections, nextLocked, overlapSections, tick, releaseAtTick, occupyingTrainId, crossingEdges, couplingTarget, headings,origin,terminal
         );
     }
 
     public ActiveStationRoute withReleaseAt(long tick, long releaseTick) {
         return new ActiveStationRoute(
             id, stationId, approachId, trackId, source, PHASE_DELAY, switches, pathEdgeIds,
-            pathSections, lockedSections, overlapSections, tick, releaseTick, occupyingTrainId, crossingEdges, couplingTarget, headings
+            pathSections, lockedSections, overlapSections, tick, releaseTick, occupyingTrainId, crossingEdges, couplingTarget, headings,origin,terminal
         );
     }
 

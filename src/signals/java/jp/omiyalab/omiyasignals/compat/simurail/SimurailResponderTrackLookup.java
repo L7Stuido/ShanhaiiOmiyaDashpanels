@@ -162,7 +162,22 @@ final class SimurailResponderTrackLookup {
         }
         tangent = tangent.normalize();
         double speed = velocity.dot(tangent) / BLOCKS_PER_SECOND;
-        String heading = speed < -1.0e-4
+        double direction = speed;
+        if (Math.abs(speed) < 1e-4 && level instanceof net.minecraft.server.level.ServerLevel serverLevel) {
+            for (var panel : com.shanhaii.dashpanels.reverser.content.CouplingPanels.loaded(serverLevel)) {
+                if (Sable.HELPER.getContaining(panel) != body) continue;
+                for (var module : panel.getModules().values()) {
+                    if (!(module instanceof com.shanhaii.dashpanels.reverser.content.TrainControlModule cab)
+                            || cab.status()!=com.shanhaii.dashpanels.reverser.content.TrainControlModule.TRANSMITTING) continue;
+                    var axis=com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.worldForward(cab);
+                    var direct=com.shanhaii.omiyadashpanels.operations.AutomaticDriving.directCommand(cab);
+                    Integer sign=direct==null?com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.reverserSign(cab,
+                            com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.localModules(cab)):Integer.valueOf(direct.direction());
+                    if(axis!=null && sign!=null && sign!=0)direction=axis.dot(tangent.x,tangent.y,tangent.z)*sign;
+                }
+            }
+        }
+        String heading = direction < -1.0e-4
             ? RailIds.node(best.edge.node1)
             : RailIds.node(best.edge.node2);
 

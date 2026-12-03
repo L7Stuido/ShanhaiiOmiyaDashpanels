@@ -14,7 +14,7 @@ import net.minecraft.world.phys.AABB;
 public final class WaysideRenderer implements BlockEntityRenderer<OmiyaSignalBlockEntity> {
     private static final Map<String,PreLoadedModel> models=new HashMap<>();
     public static void init(){
-        for(String key:"a b c d e f g h red yellow green white panel".split(" "))
+        for(String key:"a b c d e f g h a_hanging b_hanging c_hanging d_hanging e_hanging f_hanging g_hanging h_hanging red yellow green white panel".split(" "))
             models.put(key,PreLoadedModel.create(ResourceLocation.fromNamespaceAndPath("omiyasignals","block/wayside/"+key)));
     }
     public AABB getRenderBoundingBox(OmiyaSignalBlockEntity be){return new AABB(be.getBlockPos()).inflate(3);}
@@ -23,7 +23,7 @@ public final class WaysideRenderer implements BlockEntityRenderer<OmiyaSignalBlo
         pose.pushPose();pose.translate(.5+cfg.x()/16d,cfg.y()/16d,.5+cfg.z()/16d);
         var facing=be.getBlockState().getValue(OmiyaSignalBlock.FACING);
         pose.mulPose(Axis.YP.rotationDegrees(180-facing.toYRot()-cfg.yaw()));pose.translate(-.5,0,-.5);
-        IncandescentLamps.draw(models.get(cfg.head()),pose,buffers,light,1,1,false);
+        IncandescentLamps.draw(models.get(cfg.head()+(cfg.hanging()?"_hanging":"")),pose,buffers,light,1,1,false);
         int power=be.power();
         switch(cfg.head()){
             case "a" -> lamp(pose,buffers,8,power==9?15:power==0?19:11,colour(power));
@@ -42,6 +42,23 @@ public final class WaysideRenderer implements BlockEntityRenderer<OmiyaSignalBlo
                 lamp(pose,buffers,8,3.5,"white");
             }
             case "h" -> lamp(pose,buffers,8,power==9?8:12,power==9?"red":"green");
+        }
+        if(!cfg.number().isBlank()){
+            pose.pushPose();
+            var font=net.minecraft.client.Minecraft.getInstance().font;
+            pose.translate(.5,cfg.head().matches("[gh]")?.27:.56,.26);
+            pose.mulPose(Axis.YP.rotationDegrees(180));
+            float scale=Math.min(.0125f,.58f/Math.max(1,font.width(cfg.number())));
+            pose.scale(scale,-scale,scale);
+            // Draw the face closer to the viewer than its backplate. Some pipelines
+            // batch the font background after glyphs and obscure coplanar lettering.
+            float left=-font.width(cfg.number())/2f;
+            font.drawInBatch(cfg.number(),left,-4,0x0123292e,false,pose.last().pose(),buffers,
+                    net.minecraft.client.gui.Font.DisplayMode.NORMAL,0xff23292e,light);
+            pose.translate(0,0,1);
+            font.drawInBatch(cfg.number(),left,-4,0xffffffff,false,pose.last().pose(),buffers,
+                    net.minecraft.client.gui.Font.DisplayMode.NORMAL,0,LightTexture.FULL_BRIGHT);
+            pose.popPose();
         }
         if(cfg.head().equals("f")||cfg.plate()){
             pose.pushPose();

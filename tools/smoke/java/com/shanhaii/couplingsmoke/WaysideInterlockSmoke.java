@@ -87,6 +87,49 @@ public class WaysideInterlockSmoke {
             h.succeed();
         } finally {Create.RAILWAYS.trackNetworks.remove(g.id);}
     }
+    @GameTest(template="empty",timeoutTicks=100)
+    public static void successive_directed_blocks(GameTestHelper h) {
+        var graph=new TrackGraph();
+        var nodes=new TrackNode[4];String[] edge=new String[3];
+        for(int i=0;i<4;i++){
+            nodes[i]=new TrackNode(new TrackNodeLocation(6000+40*i,80,3200).in(h.getLevel()),TrackGraph.nextNodeId(),new Vec3(0,1,0));
+            graph.addNode(nodes[i]);
+            if(i>0)edge[i-1]=connect(graph,nodes[i-1],nodes[i]);
+        }
+        Create.RAILWAYS.trackNetworks.put(graph.id,graph);
+        try {
+            var data=new DispatchSavedData();var service=new SignalSectionService();service.rebuildTopology();
+            for(int i=0;i<3;i++)service.configure(UUID.randomUUID(),"block"+i,i==0?"up":"both",
+                    List.of(RailIds.node(nodes[i]),RailIds.node(nodes[i+1])),false,data);
+            service.refresh(data,List.of());
+            var train=car("own",edge[0],nodes[1],Set.of());
+            check(power(service,train)==6,"unreserved bidirectional successor");
+            var station=UUID.randomUUID();
+            var middle=leg(station,edge[1],nodes[2],"own",null);data.applyStationRoute(middle);
+            check(power(service,train)==3,"two blocks to stop");
+            var reverse=leg(station,edge[2],nodes[2],"own",null);data.applyStationRoute(reverse);
+            check(power(service,train)==3,"opposing authority does not propagate");
+            data.releaseStationRoute(reverse.id());
+            var foreign=leg(station,edge[2],nodes[3],"other",null);data.applyStationRoute(foreign);
+            check(power(service,train)==3,"other owner's authority does not propagate");
+            data.releaseStationRoute(foreign.id());
+            var terminal=new SignalPoint("terminal",edge[2],.5,RailIds.node(nodes[3]));
+            var last=leg(station,edge[2],nodes[3],"own",terminal);data.applyStationRoute(last);
+            check(power(service,train)==0,"same direction reserved throughout");
+            var at=new PhysicalSignalSample("own",DIM,edge[2],RailIds.node(nodes[3]),0,.5);
+            check(service.signalForTrain(at).power()==9,"authority ends at exact terminal");
+            service.refresh(data,List.of(car("intruder",edge[2],nodes[3],Set.of(edge[2]))));
+            check(power(service,train)==3,"occupied successor propagates through two blocks");
+            data.releaseStationRoute(middle.id());
+            check(power(service,train)==6,"withdrawn middle route restricts approach");
+            h.succeed();
+        } finally {Create.RAILWAYS.trackNetworks.remove(graph.id);}
+    }
+    private static ActiveStationRoute leg(UUID station,String edge,TrackNode heading,String owner,SignalPoint terminal){
+        return new ActiveStationRoute(UUID.randomUUID(),station,UUID.randomUUID(),UUID.randomUUID(),"manual","set",
+                Map.of(),List.of(edge),Set.of(),Set.of(),Set.of(),0,0,owner,Set.of(),"",List.of(RailIds.node(heading)),null,terminal);
+    }
+
     private static void blocked(Runnable open,String why){
         try {open.run();} catch(StationRouteService.RouteBlocked expected){return;}
         throw new AssertionError(why);

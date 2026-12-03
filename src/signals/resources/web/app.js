@@ -763,7 +763,7 @@ function currentSelectedStation() {
 function stationLayout(segments, width, height, configuration) {
   const cfg=configuration || {lanes:{},nodes:{},straight:{}};
   const paths=new Map(), nodes=new Map(), links=[], chains=[];
-  paths.handles=new Map(); paths.lanes=new Map();
+  paths.handles=new Map(); paths.lanes=new Map();paths.continuations=[];
   const endKey=(s,f)=>f===0?s.fromNodeId:f===1?s.toNodeId:s.edgeId+"#"+f;
   for(const s of segments){
     if(s.points.length<2)continue;
@@ -836,17 +836,28 @@ function stationLayout(segments, width, height, configuration) {
     if(Number.isFinite(last)&&along-last>.2)slot+=Math.max(6,Math.min(16,Math.sqrt(along-last)*2));
     n.x=slot+(cfg.nodes[n.id]||0);n.y=(n.main||n.legs[0].chain).group.y;last=along;
   }
+  const rank=new Map(ordered.map((n,i)=>[n.id,i]));
+  for(const n of ordered){
+    for(const l of n.legs){
+      const c=l.chain,other=nodes.get(c.start===n.id?c.end:c.start);
+      if(rank.get(other.id)>=rank.get(n.id))continue;
+      const lane=c.group.y;
+      n.x=Math.max(n.x,other.x+Math.abs(other.y-lane)+Math.abs(n.y-lane)+2);
+    }
+  }
   const lines=[],all=[];
   for(const c of chains){
     const a=nodes.get(c.start),b=nodes.get(c.end),y=c.group.y,sign=b.x>=a.x?1:-1;
     let points;
     if(a===b){
-      points=[a,{x:a.x+6,y:a.y},{x:a.x+9,y:a.y+3},{x:a.x+6,y:a.y+6},{x:a.x,y:a.y+6},{x:a.x-3,y:a.y+3},a];
+      // Unfold a returning line. Matching continuation signs identify its common node.
+      const end={x:a.x+Math.max(8,Math.sqrt(c.length)*2),y};
+      points=a.y===y?[a,end]:[a,{x:a.x+Math.abs(a.y-y),y},end];
+      paths.continuations.push({from:a,to:end});
     }else{
-      const reach=Math.abs(b.x-a.x),da=Math.abs(a.y-y),db=Math.abs(b.y-y);
+      const da=Math.abs(a.y-y),db=Math.abs(b.y-y);
       points=[a];
-      if(da+db<=reach){if(da)points.push({x:a.x+sign*da,y});if(db)points.push({x:b.x-sign*db,y});}
-      else {const mid=octilinearBend(a,b);if(mid)points.push(mid);}
+      if(da)points.push({x:a.x+sign*da,y});if(db)points.push({x:b.x-sign*db,y});
       points.push(b);
     }
     lines.push({c,points});all.push(...points);
@@ -855,6 +866,7 @@ function stationLayout(segments, width, height, configuration) {
   for(const p of all){minX=Math.min(minX,p.x);maxX=Math.max(maxX,p.x);minY=Math.min(minY,p.y);maxY=Math.max(maxY,p.y);}
   const unit=Math.max(.1,Math.min((width-54)/Math.max(1,maxX-minX),(height-54)/Math.max(1,maxY-minY),28));
   const project=p=>({x:width/2+(p.x-(minX+maxX)/2)*unit,y:height/2+(p.y-(minY+maxY)/2)*unit});
+  paths.continuations=paths.continuations.map(pair=>[project(pair.from),project(pair.to)]);
   paths.unit=unit;
   for(const n of ends)if(n.legs.length>=3)paths.handles.set(n.id,{...project(n),edges:n.legs.map(l=>l.s.edgeId)});
   for(const {c,points} of lines){
@@ -864,7 +876,7 @@ function stationLayout(segments, width, height, configuration) {
       const t=(m-length[i-1])/(length[i]-length[i-1]||1);return {x:q[i-1].x+t*(q[i].x-q[i-1].x),y:q[i-1].y+t*(q[i].y-q[i-1].y)};};
     for(const {leg,forward,begin} of c.parts){
       const factor=length.at(-1)/(c.length||1),a=begin*factor,b=(begin+leg.length)*factor;
-      const part=[pos(a),...q.filter((_,i)=>length[i]>a&&length[i]<b),pos(b)];
+      const part=[pos(a),...q.filter((_,i)=>length[i]>a+1e-8&&length[i]<b-1e-8),pos(b)];
       paths.set(leg.s,forward?part:part.reverse());paths.lanes.set(leg.s,c.group.key);
     }
   }
@@ -873,7 +885,7 @@ function stationLayout(segments, width, height, configuration) {
 
 let cachedStationLayout;
 let yardStation="",yardDraft=null,yardDrag=null,yardStraight=null,yardPreview=null;
-let yardTrack=null, yardConflict=null, yardRequest=0, yardHeads=[];
+let yardOrigin=null, yardTrack=null, yardConflict=null, yardRequest=0, yardHeads=[];
 let yardZoom=1,yardPan={x:0,y:0};
 const emptyYard=()=>({revision:0,lanes:{},nodes:{},straight:{}});
 function yardHit(e){
@@ -944,24 +956,37 @@ schematicCanvas.addEventListener("pointerup",e=>{
   if(!station||!edge)return;
   const track=station.tracks.find(t=>trackEdgeIds(t).includes(edge));
   const entry=station.approaches.find(a=>a.edgeId===edge);
+  if(d.hit.head && !d.hit.head.head.repeater){
+    const head=d.hit.head.head;
+    if(yardOrigin){
+      if(yardOrigin.point.block===head.point.block){yardOrigin=null;yardPreview=null;drawStationSchematic();return;}
+      previewYardRoute(station,yardTrack||track?.id||null,yardTrack?entry?.id:state.stationRouteApproach,!!yardTrack,head);return;
+    }
+    yardOrigin=head;yardPreview=null;yardConflict=null;yardRequest++;
+    const binding=head.source.split(";");
+    state.stationRouteApproach=binding[0]==="r"?binding[2]:entry?.id||null;
+    yardTrack=binding[0]==="d"?binding[2]:state.stationRouteApproach?null:track?.id||null;
+    notify((head.number||"始端信号机")+" · 请选择终端信号机或目标股道");drawStationSchematic();return;
+  }
+  if(yardOrigin && track){previewYardRoute(station,track.id,state.stationRouteApproach);return;}
   if(entry && yardTrack){previewYardRoute(station,yardTrack,entry.id,true);return;}
   if(track && state.stationRouteApproach){previewYardRoute(station,track.id);return;}
   yardPreview=null;yardConflict=null;yardRequest++;
-  if(entry){state.stationRouteApproach=entry.id;yardTrack=null;notify(entry.name+" · 请选择接车股道");}
-  else if(track){yardTrack=track.id;state.stationRouteApproach=null;notify(track.name+" · 请选择发车出口");}
+  if(entry){yardOrigin=null;state.stationRouteApproach=entry.id;yardTrack=null;notify(entry.name+" · 请选择接车股道");}
+  else if(track){yardOrigin=null;yardTrack=track.id;state.stationRouteApproach=null;notify(track.name+" · 请选择发车出口");}
   drawStationSchematic();
 });
 schematicCanvas.addEventListener("pointercancel",()=>yardDrag=null);
-async function previewYardRoute(station,trackId,approachId=state.stationRouteApproach,departure=false){
+async function previewYardRoute(station,trackId,approachId=state.stationRouteApproach,departure=false,terminal=null){
   const seq=++yardRequest;yardConflict=null;
-  const request={stationId:station.id,approachId,trackId,departure,coupling:!departure && !!document.getElementById("couplingRoute")?.checked};
+  const request={stationId:station.id,approachId,trackId,originHead:yardOrigin?.point.block,terminalHead:terminal?.point.block,departure,coupling:!departure && !!document.getElementById("couplingRoute")?.checked};
   try{
     const route=await api("/api/v1/station-routes/preview",{method:"POST",body:JSON.stringify(request)});
     if(seq!==yardRequest || yardStation!==station.id)return;
     if(route.conflict){yardConflict=route.conflict;throw new Error(route.message);}
     yardPreview={...request,path:route.pathEdgeIds};drawStationSchematic();
     const button=document.getElementById("yardOpen");button.hidden=false;
-    button.onclick=async()=>{if(!yardPreview)return;const body={...yardPreview};yardPreview=null;yardTrack=null;state.stationRouteApproach=null;button.hidden=true;
+    button.onclick=async()=>{if(!yardPreview)return;const body={...yardPreview};yardPreview=null;yardTrack=null;yardOrigin=null;state.stationRouteApproach=null;button.hidden=true;
       await mutate("/api/v1/station-routes/open",body,"进路已开放",()=>refreshStationEditor(station.id));drawStationSchematic();};
     notify("已高亮预计经由，点击「开放」办理");
   }catch(error){if(seq!==yardRequest)return;yardPreview=null;document.getElementById("yardOpen").hidden=true;notify(error.message,true);drawStationSchematic();}
@@ -1006,7 +1031,7 @@ function drawStationSchematic() {
   }
   schematicCtx.restore();
 
-  if(yardStation!==station.id){yardStation=station.id;yardTrack=null;yardConflict=null;yardRequest++;yardDraft=null;yardPreview=null;yardStraight=null;yardDrag=null;yardZoom=1;yardPan={x:0,y:0};}
+  if(yardStation!==station.id){yardStation=station.id;yardTrack=null;yardOrigin=null;yardConflict=null;yardRequest++;yardDraft=null;yardPreview=null;yardStraight=null;yardDrag=null;yardZoom=1;yardPan={x:0,y:0};}
   document.getElementById("yardEdit").disabled=!!state.session?.readOnly;
   document.getElementById("yardEdit").textContent=yardDraft?"撤销编辑":"编辑";
   document.getElementById("yardSave").hidden=!yardDraft;
@@ -1073,6 +1098,24 @@ function drawStationSchematic() {
     schematicCtx.restore();
   }
 
+  for(const [i,pair] of layout.continuations.entries())for(const p of pair){
+    schematicCtx.fillStyle="#cadbea";schematicCtx.fillText("↔"+(i+1),p.x,p.y-5);
+  }
+  for(const section of state.live.signalSections||[]){
+    const edges=new Set(section.edgeIds);
+    schematicCtx.fillStyle=section.color||"#8095ac";
+    for(const id of section.endpointIds||[]){
+      const cut=signalCut(id);
+      for(const seg of segments){
+        if(!edges.has(seg.edgeId))continue;
+        const fraction=cut?(cut.edgeId===seg.edgeId?cut.fraction:null):
+          id===seg.fromNodeId||id===seg.toNodeId?(id===(seg.fromNodeId<seg.toNodeId?seg.fromNodeId:seg.toNodeId)?0:1):null;
+        const at=fraction!=null && yardPosition(layout,seg,fraction);
+        if(!at)continue;
+        schematicCtx.fillRect(at.x-2,at.y-5,4,10);break;
+      }
+    }
+  }
   if(yardDraft)for(const [id,n] of layout.handles){
     schematicCtx.fillStyle=yardStraight?.id===id?"#ffcc6d":"#c3ddff";schematicCtx.fillRect(n.x-3,n.y-3,6,6);
   }
@@ -1087,20 +1130,26 @@ function drawStationSchematic() {
     if(head.dimension!==station.dimension)continue;
     const fields=head.source.split(";"),entry=station.approaches.find(a=>a.id===fields[2]);
     const track=station.tracks.find(t=>t.id===fields[2]);
-    let edge=fields[0]==="s"?fields[2]:fields[0]==="r"&&station.id===fields[1]?entry?.edgeId:null;
-    const section=state.live.signalSections?.find(s=>s.id===head.source);
-    const candidates=segments.filter(s=>s.edgeId===edge||section?.edgeIds.includes(s.edgeId)||fields[0]==="d" && station.id===fields[1] && track && trackEdgeIds(track).includes(s.edgeId));
-    let nearest=null,distance=Infinity,t=0;
-    for(const seg of candidates)for(let i=0;i<seg.points.length;i++){
-      const p=seg.points[i],d=Math.hypot(p.x-head.x,p.z-head.z,(p.y||0)-head.y);
-      if(d<distance){distance=d;nearest=seg;t=i/(seg.points.length-1||1);}
-    }
-    if(!nearest || (distance>80 && !pointInPolygon(head.x,head.z,polygon)))continue;
-    const path=layout.get(nearest);if(!path)continue;
-    const a=path[0],b=path.at(-1),x=a.x+(b.x-a.x)*t,y=a.y+(b.y-a.y)*t-9;
-    schematicCtx.beginPath();schematicCtx.arc(x,y,4,0,Math.PI*2);schematicCtx.fillStyle=({0:"#4ff2a4",3:"#d5e66e",6:"#ffd45d",9:"#ff5c63"})[head.power];schematicCtx.fill();
-    yardHeads.push({x,y,seg:nearest});
-    schematicCtx.fillText((entry?.name||track?.name||section?.name||head.head.toUpperCase())+" "+(head.destination||""),x+6,y);
+    if(!head.point)continue;
+    const seg=segments.find(s=>{
+      if(s.edgeId!==head.point.edge)return false;
+      const f=s.fromNodeId<s.toNodeId?head.point.fraction:1-head.point.fraction;
+      return f>=(s.startFraction??0)-1e-8 && f<=(s.endFraction??1)+1e-8;
+    });
+    const projected=seg && yardPosition(layout,seg,head.point.fraction);
+    if(!projected)continue;
+    const {a,b,x}=projected;let y=projected.y-10;
+    while(yardHeads.some(h=>Math.hypot(x-h.x,y-h.y)<10))y-=12;
+    const theta=head.yaw*Math.PI/180,p=seg.points[0],q=seg.points.at(-1);
+    const sense=head.point.heading?(head.point.heading===seg.toNodeId?1:-1):((q.x-p.x)*Math.sin(theta)-(q.z-p.z)*Math.cos(theta)>=0?1:-1);
+    const angle=Math.atan2((b.y-a.y)*sense,(b.x-a.x)*sense);
+    schematicCtx.save();schematicCtx.translate(x,y);schematicCtx.rotate(angle);
+    schematicCtx.fillStyle=({0:"#4ff2a4",3:"#d5e66e",6:"#ffd45d",9:"#ff5c63"})[head.power];
+    schematicCtx.beginPath();schematicCtx.moveTo(6,0);schematicCtx.lineTo(-4,-4);schematicCtx.lineTo(-4,4);schematicCtx.closePath();schematicCtx.fill();
+    if(yardOrigin?.point.block===head.point.block){schematicCtx.strokeStyle="white";schematicCtx.stroke();}
+    schematicCtx.restore();
+    yardHeads.push({x,y,seg,head});
+    schematicCtx.fillStyle="#d6e7ef";schematicCtx.fillText((head.number||entry?.name||track?.name||head.head.toUpperCase())+" "+(head.destination||""),x+7,y-3);
   }
   for(const signal of state.topology.signals||[]){
     const segment=segments.find(s=>s.edgeId===signal.edgeId && (() => {
@@ -1138,22 +1187,15 @@ function drawStationSchematic() {
   }
 }
 
-function octilinearBend(first, second) {
-
-  const dx = second.x - first.x;
-
-  const dy = second.y - first.y;
-
-  const absX = Math.abs(dx), absY = Math.abs(dy);
-
-  if (absX < 1e-6 || absY < 1e-6 || Math.abs(absX - absY) < 1e-6) return null;
-
-  const signX = Math.sign(dx), signY = Math.sign(dy);
-
-  if (absX > absY) return { x: second.x - signX * absY, y: first.y };
-
-  return { x: first.x, y: second.y - signY * absX };
-
+function yardPosition(layout,seg,fraction){
+  const path=layout.get(seg);if(!path || path.length<2)return null;
+  const f=seg.fromNodeId<seg.toNodeId?fraction:1-fraction,start=seg.startFraction??0,end=seg.endFraction??1;
+  if(f<start-1e-8 || f>end+1e-8)return null;
+  const lengths=path.slice(1).map((p,i)=>Math.hypot(p.x-path[i].x,p.y-path[i].y));
+  let offset=Math.max(0,(f-start)/(end-start||1))*lengths.reduce((a,b)=>a+b,0),i=0;
+  while(i+1<lengths.length && offset>lengths[i])offset-=lengths[i++];
+  const a=path[i],b=path[i+1],t=Math.min(1,offset/(lengths[i]||1));
+  return {a,b,x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t};
 }
 
 function updateScale() {
@@ -1942,13 +1984,13 @@ function bindStationRouting(station) {
   document.querySelectorAll("[data-approach-route]").forEach(button => button.addEventListener("click", () => {
     if(yardTrack){previewYardRoute(station,yardTrack,button.dataset.approachRoute,true);return;}
     yardPreview=null;yardConflict=null;yardRequest++;
-    state.stationRouteApproach = button.dataset.approachRoute;
+    yardOrigin=null;state.stationRouteApproach = button.dataset.approachRoute;
     drawStationSchematic();
     document.querySelectorAll("[data-approach-route]").forEach(candidate => candidate.classList.toggle("selected", candidate === button));
   }));
   document.querySelectorAll("[data-track-route]").forEach(button => button.addEventListener("click", () => {
     if (!state.stationRouteApproach) {
-      yardTrack=button.dataset.trackRoute;yardPreview=null;yardConflict=null;yardRequest++;
+      yardOrigin=null;yardTrack=button.dataset.trackRoute;yardPreview=null;yardConflict=null;yardRequest++;
       notify("已选择发车股道，请选择出口线路");
       drawStationSchematic();
       return;

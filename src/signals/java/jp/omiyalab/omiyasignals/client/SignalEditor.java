@@ -11,7 +11,37 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.neoforged.neoforge.network.PacketDistributor;
 
-public final class SignalEditor extends Screen {
+public final class SignalEditor extends Screen implements com.shanhaii.dashpanels.reverser.content.client.ModuleTransformGizmo.YawEditor {
+    private boolean rotate;
+    private String sampledKey="";
+    private int sampledPower=-1, age;
+    private net.minecraft.client.gui.components.EditBox number;
+    public OmiyaSignalBlockEntity target(){return be;}
+    public net.minecraft.world.phys.Vec3 translation(){return new net.minecraft.world.phys.Vec3(draft.x()/16d,draft.y()/16d,draft.z()/16d);}
+    public net.minecraft.world.phys.Vec3 pivot(){return new net.minecraft.world.phys.Vec3(.5,.85,.5);}
+    public double yaw(){return -draft.yaw();}
+    public boolean sorr$gizmoOverGui(double x,double y){return x<=150 || x>=width-124;}
+    public void setTranslation(int axis,double value){
+        int n=Math.clamp((int)Math.round(value*16),-24,24);
+        update(draft.head(),axis==0?n-draft.x():0,axis==1?n-draft.y():0,axis==2?n-draft.z():0,0,false);
+        rebuildWidgets();
+    }
+    public void setYaw(double value){update(draft.head(),0,0,0,(int)Math.round(-value)-draft.yaw(),false);rebuildWidgets();}
+    private void handles(){
+        if(rotate)com.shanhaii.dashpanels.reverser.content.client.ModuleTransformGizmo.selectYaw(this,this);
+        else com.shanhaii.dashpanels.reverser.content.client.ModuleTransformGizmo.select(this,this);
+    }
+    public void tick(){
+        String key=selected>=0?sources.get(selected).key():be.effectiveSource();
+        if(!sampledKey.equals(key)||age++%10==0){
+            if(!sampledKey.equals(key))sampledPower=-1;
+            sampledKey=key;
+            PacketDistributor.sendToServer(new WaysidePackets.ReadPower(be.getBlockPos(),key));
+        }
+    }
+    public static void power(WaysidePackets.LampCode result){
+        if(Minecraft.getInstance().screen instanceof SignalEditor s && s.be.getBlockPos().equals(result.pos()) && s.sampledKey.equals(result.key()))s.sampledPower=result.power();
+    }
     private final OmiyaSignalBlockEntity be;
     private final List<Source> sources;
     private final SignalSettings original;
@@ -49,6 +79,12 @@ public final class SignalEditor extends Screen {
         addRenderableWidget(Button.builder(Component.literal(label),b->{action.run();rebuildWidgets();}).bounds(x,y,w,18).build());
     }
     protected void init(){
+        if(firstInit){handles();firstInit=false;}
+        int right=width-120;
+        button(right,12,115,rotate?"工具：旋转环":"工具：三轴移动",()->{rotate=!rotate;handles();});
+        button(right,32,115,draft.hanging()?"安装：悬挂":"安装：立杆",()->accessories(!draft.hanging(),draft.number()));
+        number=new net.minecraft.client.gui.components.EditBox(font,right,73,115,18,Component.literal("机号"));
+        number.setMaxLength(16);number.setValue(draft.number());number.setResponder(v->accessories(draft.hanging(),v));addRenderableWidget(number);
         int y=(height-229)/2+16;int idx=draft.head().charAt(0)-'a';
         button(6,y,138,HEADS.get(idx),()->update(String.valueOf((char)('a'+(idx+1)%8)),0,0,0,0,false));
         for(int i=0;i<4;i++){
@@ -64,6 +100,10 @@ public final class SignalEditor extends Screen {
             PacketDistributor.sendToServer(new WaysidePackets.Save(be.getBlockPos(),draft,original));onClose();
         });
     }
+    private boolean firstInit=true;
+    private void accessories(boolean hanging,String name){
+        draft=new SignalSettings(draft.head(),draft.x(),draft.y(),draft.z(),draft.yaw(),draft.plate(),draft.source(),hanging,name);
+    }
     private void move(int axis,int n){update(draft.head(),axis==0?n:0,axis==1?n:0,axis==2?n:0,axis==3?n*(hasShiftDown()?1:15):0,false);}
     private static boolean specific(String key){return (key.startsWith("r;") || key.startsWith("d;")) && !key.endsWith(";*");}
     private void toggleRoute(){
@@ -74,7 +114,7 @@ public final class SignalEditor extends Screen {
         if(group.length()+prefix.length()>4096){routes.remove(key);return;}
         setSource(routes.isEmpty()?key:prefix+group);
     }
-    private void setSource(String key){draft=new SignalSettings(draft.head(),draft.x(),draft.y(),draft.z(),draft.yaw(),draft.plate(),key);}
+    private void setSource(String key){draft=new SignalSettings(draft.head(),draft.x(),draft.y(),draft.z(),draft.yaw(),draft.plate(),key,draft.hanging(),draft.number());}
     private void cycle(int n){
         selected=Math.floorMod(selected+1+n,sources.size()+1)-1;
         String key=selected<0?"":sources.get(selected).key();
@@ -82,10 +122,13 @@ public final class SignalEditor extends Screen {
         if(routes.isEmpty())setSource(key);
     }
     private void update(String head,int x,int y,int z,int yaw,boolean toggle){
-        draft=new SignalSettings(head,Math.clamp(draft.x()+x,-24,24),Math.clamp(draft.y()+y,-24,24),Math.clamp(draft.z()+z,-24,24),draft.yaw()+yaw,draft.plate()!=toggle,draft.source());
+        draft=new SignalSettings(head,Math.clamp(draft.x()+x,-24,24),Math.clamp(draft.y()+y,-24,24),Math.clamp(draft.z()+z,-24,24),draft.yaw()+yaw,draft.plate()!=toggle,draft.source(),draft.hanging(),draft.number());
     }
     public void renderBackground(GuiGraphics g,int x,int y,float t){}
     public void render(GuiGraphics g,int x,int y,float t){
+        g.fill(width-124,8,width-1,118,0xda121a22);
+        g.drawString(font,"机号牌",width-118,60,0xffeee9,true);
+        g.drawString(font,"候选灯码  "+(sampledPower<0?"…":sampledPower),width-118,99,0x9ce9e1,true);
         int top=(height-229)/2;g.fill(2,top-2,149,top+227,0xda121a22);g.drawString(font,title,7,top+2,0xffeee9,true);
         String label=selected<0?(draft.source().isEmpty()?"原轨道绑定":"保留既有来源"):sources.get(selected).label();
         g.drawWordWrap(font,Component.literal(label),8,top+183,136,0x9ce9e1);

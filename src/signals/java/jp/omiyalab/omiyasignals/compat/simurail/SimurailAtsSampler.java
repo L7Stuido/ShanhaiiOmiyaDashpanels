@@ -46,6 +46,8 @@ public final class SimurailAtsSampler implements PhysicalSignalBridge.Sampler {
         // Keep a conservative fallback for a freshly loaded graph whose
         // responder is between sampled edge points.  It only supplies a
         // signal sample; the WebUI identity still comes from the responder.
+        controllerBody = Sable.HELPER.getContaining(consist.identity());
+        pos = consist.identity().getBlockPos();
         PhysicsBogeyBlockEntity nearest = null;
         double bestDistance = Double.POSITIVE_INFINITY;
         try {

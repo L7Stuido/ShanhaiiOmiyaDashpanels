@@ -52,6 +52,11 @@ public final class ModuleTransformGizmo {
         }
     }
 
+    public interface YawEditor extends TranslationEditor {
+        double yaw();
+        void setYaw(double degrees);
+    }
+
     /** Rendering may receive a replacement instance after a panel update; keep the editor's draft. */
     public static Module previewTransform(Module renderedModule) {
         if (renderedModule.parentBlockEntity == null || renderedModule.parentBlockEntity.getLevel() == null
@@ -106,6 +111,10 @@ public final class ModuleTransformGizmo {
         clear(); owner=screen; translationEditor=editor; mode=Mode.TRANSLATE;
     }
 
+    public static void selectYaw(Screen screen,YawEditor editor) {
+        clear(); owner=screen; translationEditor=editor; mode=Mode.ROTATE;
+    }
+
     public static void clear() {
         owner = null;
         selected = null;
@@ -139,7 +148,7 @@ public final class ModuleTransformGizmo {
     }
 
     private static Vec3 value(Mode selectedMode) {
-        if (translationEditor != null) return selectedMode == Mode.TRANSLATE ? translationEditor.translation() : Vec3.ZERO;
+        if (translationEditor != null) return selectedMode == Mode.TRANSLATE ? translationEditor.translation() : translationEditor instanceof YawEditor e ? new Vec3(0,e.yaw(),0) : Vec3.ZERO;
         if (panelEditor != null) return selectedMode == Mode.TRANSLATE
                 ? panelEditor.draft().offset() : panelEditor.draft().rotation();
         var transform = (ModuleTransformAccess) selected;
@@ -185,6 +194,7 @@ public final class ModuleTransformGizmo {
         if (screenOrigin == null) return null;
         List<Segment> segments = new ArrayList<>();
         for (int axis = 0; axis < 3; axis++) {
+            if (mode==Mode.ROTATE && translationEditor instanceof YawEditor && axis!=1) continue;
             if (mode == Mode.TRANSLATE) {
                 Point end = project(origin.add(axes[axis].scale(RADIUS)), clip, width, height);
                 // A nearly view-parallel axis has no usable screen-space drag direction.
@@ -312,10 +322,11 @@ public final class ModuleTransformGizmo {
                     + (event.getMouseY() - startY) * rotationTangent.y) / lengthSquared);
         }
         double rawValue = component(startValue, dragAxis) + delta;
-        double value = translationEditor != null ? translationEditor.snapTranslation(rawValue, Screen.hasShiftDown())
+        double value = translationEditor != null && mode==Mode.TRANSLATE ? translationEditor.snapTranslation(rawValue, Screen.hasShiftDown())
                 : snap(rawValue, mode, Screen.hasShiftDown());
         if (Double.isFinite(delta)) {
-            if (translationEditor != null) translationEditor.setTranslation(dragAxis, value);
+            if (translationEditor instanceof YawEditor e && mode==Mode.ROTATE) e.setYaw(value);
+            else if (translationEditor != null) translationEditor.setTranslation(dragAxis, value);
             else if (panelEditor != null) panelEditor.setComponent(mode, dragAxis, value);
             else {
                 var transform = (ModuleTransformAccess) selected;

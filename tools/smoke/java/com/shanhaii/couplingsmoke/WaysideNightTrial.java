@@ -36,9 +36,10 @@ public class WaysideNightTrial {
                 for(int x=-8;x<=9;x++)for(int z=-12;z<=3;z++)world.setBlockAndUpdate(new BlockPos(x,79,z),Blocks.STONE.defaultBlockState());
                 for(int i=0;i<8;i++){
                     var pos=new BlockPos(i-4,80,0);world.setBlockAndUpdate(pos,OmiyaBlocks.OMIYA_SIGNAL.get().defaultBlockState());
-                    ((OmiyaSignalBlockEntity)world.getBlockEntity(pos)).configure(new SignalSettings(String.valueOf((char)('a'+i)),0,0,0,0,false,"trial"+i));
+                    ((OmiyaSignalBlockEntity)world.getBlockEntity(pos)).configure(new SignalSettings(String.valueOf((char)('a'+i)),0,0,0,0,false,"trial"+i,i%2==1,"X"+(i+1)));
                 }
                 SignalRuntimeAccess.install(new SignalRuntimeAccess.Provider(){
+                    public java.util.List<SignalRuntimeAccess.Source> sources(ServerLevel w,BlockPos pos){return java.util.List.of(new SignalRuntimeAccess.Source("trial7","候选调车",java.util.List.of()));}
                     public String bindTrack(ServerLevel l,BlockPos p){return null;}
                     public int aspectPower(String key,String dir){return switch(key){case "trial0","trial6"->9;case "trial1","trial3"->3;case "trial7"->6;default->0;};}
                     public SignalRuntimeAccess.Indication indication(String key){return new SignalRuntimeAccess.Indication(aspectPower(key,""),"3道");}
@@ -56,19 +57,32 @@ public class WaysideNightTrial {
             server.execute(()->{
                 var player=server.getPlayerList().getPlayer(id);
                 player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND,net.minecraft.core.registries.BuiltInRegistries.ITEM.get(net.minecraft.resources.ResourceLocation.parse("create:wrench")).getDefaultInstance());
-                player.connection.teleport(.5,80,-2,0,0);
+                player.connection.teleport(-1.5,81,-2.5,-33,24);
             });
         }else if(stage==5 && mc.player!=null && mc.player.getZ()>-3 &&
                 jp.omiyalab.omiyasignals.network.WaysidePackets.wrench(mc.player.getMainHandItem())){
-            stage++;
+            stage++;ticks=0;mc.options.guiScale().set(1);mc.resizeDisplay();
             mc.gameMode.useItemOn(mc.player,net.minecraft.world.InteractionHand.MAIN_HAND,
                     new net.minecraft.world.phys.BlockHitResult(target.getCenter(),Direction.NORTH,target,false));
         }else if(stage==6 && mc.screen instanceof jp.omiyalab.omiyasignals.client.SignalEditor){
+            if(++ticks<15)return;
+            try {
+                if(ticks<=17){ModuleGizmoPreview.dragTranslation(ticks-15,.2);return;}
+                if(ticks==18){press(mc,"工具：三轴移动");return;}
+                if(ticks<24)return;
+                if(ticks==24){ModuleGizmoPreview.dragRotation(1,17);press(mc,"下个来源");return;}
+                if(ticks<45)return;
+                var field=mc.screen.getClass().getDeclaredField("sampledPower");field.setAccessible(true);
+                if(field.getInt(mc.screen)!=6)throw new AssertionError("candidate code "+field.getInt(mc.screen));
+            } catch(Exception e){throw new RuntimeException(e);}
+            press(mc,"安装：立杆");
+            mc.screen.children().stream().filter(w->w instanceof net.minecraft.client.gui.components.EditBox)
+                    .map(w->(net.minecraft.client.gui.components.EditBox)w).findFirst().orElseThrow().setValue("X42");
             press(mc,"E 灯列中继");
             press(mc,"保存");
             stage++;
         }else if(stage==7 && mc.level.getBlockEntity(target) instanceof OmiyaSignalBlockEntity be && be.settings().head().equals("f")){
-            if(!be.settings().source().equals("trial4"))throw new AssertionError("editing appearance lost binding");
+            if(!valid(be))throw new AssertionError("editing appearance lost binding");
             stage++;
             mc.level.disconnect();mc.disconnect();
             mc.setScreen(new net.minecraft.client.gui.screens.TitleScreen());
@@ -76,10 +90,14 @@ public class WaysideNightTrial {
             stage++;
             mc.createWorldOpenFlows().openWorld(worldName,()->{throw new AssertionError("world reopen cancelled");});
         }else if(stage==9 && mc.level!=null && mc.level.getBlockEntity(target) instanceof OmiyaSignalBlockEntity be){
-            if(!be.settings().head().equals("f") || !be.settings().source().equals("trial4"))return;
+            if(!be.settings().head().equals("f") || !valid(be))return;
             System.out.println("WAYSIDE_WRENCH_SAVE_REJOIN_OK");
             stage++;mc.stop();
         }
+    }
+    private static boolean valid(OmiyaSignalBlockEntity be){
+        var s=be.settings();
+        return s.source().equals("trial7") && s.number().equals("X42") && s.hanging() && s.x()!=0 && s.y()!=0 && s.z()!=0 && s.yaw()!=0;
     }
     private static void press(Minecraft mc,String label){
         mc.screen.children().stream().filter(w->w instanceof net.minecraft.client.gui.components.Button)

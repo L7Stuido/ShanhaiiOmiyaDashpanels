@@ -339,7 +339,7 @@ public class RailSnapshotService {
             List.copyOf(data.activeStationRoutes().values()),
             new CountView(topologyCount(), sections.size(), trains.size(), players.size(), stations.size(), lines.size()),
             signalSections.views(), data.emergencyStops(), data.timetable(), data.logs(),data.layouts(),
-            jp.omiyalab.omiyasignals.block.OmiyaSignalBlockEntity.LOADED.stream().filter(be->be.getLevel()!=null && be.getLevel().getServer()==server).map(be->new HeadView(be.getLevel().dimension().location().toString(),be.getBlockPos().getX(),be.getBlockPos().getY(),be.getBlockPos().getZ(),be.diagramSource(),be.settings().head(),be.power(),be.destination())).toList()
+            jp.omiyalab.omiyasignals.block.OmiyaSignalBlockEntity.LOADED.stream().filter(be->be.getLevel()!=null && be.getLevel().getServer()==server).map(be->new HeadView(be.getLevel().dimension().location().toString(),be.getBlockPos().getX(),be.getBlockPos().getY(),be.getBlockPos().getZ(),be.diagramSource(),be.settings().head(),be.power(),be.destination(),be.settings().number(),be.getBlockState().getValue(jp.omiyalab.omiyasignals.block.OmiyaSignalBlock.FACING).toYRot()+be.settings().yaw(),signalSections.locate(be),be.effectiveSource().startsWith("m;"))).toList()
         ));
     }
 
@@ -521,7 +521,7 @@ public class RailSnapshotService {
     public record CountView(int nodes, int sections, int trains, int players, int stations, int lines) {
     }
 
-    public record HeadView(String dimension,int x,int y,int z,String source,String head,int power,String destination) {}
+    public record HeadView(String dimension,int x,int y,int z,String source,String head,int power,String destination,String number,float yaw,jp.omiyalab.omiyasignals.model.SignalPoint point,boolean repeater) {}
     public record StateSnapshot(
         long topologyRevision,
         long serverTick,

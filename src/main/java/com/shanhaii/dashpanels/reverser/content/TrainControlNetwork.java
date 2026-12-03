@@ -51,6 +51,10 @@ public final class TrainControlNetwork {
         return com.shanhaii.omiyadashpanels.operations.AutomaticCoupling.owns(module) || com.shanhaii.omiyadashpanels.operations.AutomaticDriving.owns(module) || module != null && CouplingPanels.root(module) instanceof ServerLevel level
                 && DRIVEN.getOrDefault(level, Set.of()).contains(module);
     }
+    /** Same trainline topology used to distribute master-controller commands. */
+    public static Map<String,Set<String>> trainlineConnections(ServerLevel level){
+        return vehicleGraph(level,Set.of());
+    }
     private static Map<String, Set<String>> vehicleGraph(ServerLevel level, Set<String> vehicleIds) {
         Map<String, Set<String>> graph = new LinkedHashMap<>();
         for (String id : vehicleIds) graph.put(id, new LinkedHashSet<>());

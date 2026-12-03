@@ -1,0 +1,48 @@
+const fs=require('node:fs'), os=require('node:os'), path=require('node:path'), {spawn}=require('node:child_process'), assert=require('node:assert/strict');
+const basedir=path.resolve(process.argv[2]||'build/yard131/web');
+const {port,accessToken}=JSON.parse(fs.readFileSync(path.join(basedir,'config/omiyasignals.json'),'utf8'));
+const profile=fs.mkdtempSync(path.join(basedir,'browser-profile-'));
+const proc=spawn('C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    ['--headless','--disable-gpu','--no-first-run','--remote-debugging-port=0','--user-data-dir='+profile,'--window-size=1440,920','about:blank'],{stdio:'ignore',windowsHide:true});
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function until(f,label) {for(let i=0;i<140;i++){const value=await f();if(value)return value;await sleep(200);}throw Error('Timeout: '+label);}
+(async()=>{
+  const portFile=path.join(profile,'DevToolsActivePort');
+  await until(()=>fs.existsSync(portFile),'debug port');const devport=fs.readFileSync(portFile,'utf8').split(/\s+/)[0];
+  const target=await until(async()=>(await(await fetch('http://127.0.0.1:'+devport+'/json/list')).json()).find(x=>x.type==='page'),'page');
+  const ws=new WebSocket(target.webSocketDebuggerUrl);await new Promise((r,j)=>{ws.onopen=r;ws.onerror=j;});
+  let seq=0; const pending=new Map();ws.onmessage=({data})=>{const m=JSON.parse(data);if(m.id && pending.has(m.id)){const f=pending.get(m.id);pending.delete(m.id);m.error?f.j(Error(m.error.message)):f.r(m.result);}};
+  const call=(method,params={})=>new Promise((r,j)=>{const id=++seq;pending.set(id,{r,j});ws.send(JSON.stringify({id,method,params}));});
+  const evaluate=async(expression)=>{const m=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(m.exceptionDetails)throw Error(m.exceptionDetails.exception?.description||m.exceptionDetails.text);return m.result.value;};
+  const ready=()=>until(()=>evaluate("typeof state!=='undefined' && state.session.admin && state.topology?.segments?.length>=3"),'dispatch console');
+  const click=async(x,y)=>{await call('Input.dispatchMouseEvent',{type:'mousePressed',x,y,button:'left',clickCount:1});await call('Input.dispatchMouseEvent',{type:'mouseReleased',x,y,button:'left',clickCount:1});};
+  const elem=async(sel)=>{const p=await evaluate('(()=>{const e=document.querySelector('+JSON.stringify(sel)+');e.scrollIntoView({block:"nearest"});const r=e.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()');await click(...p);};
+  try {
+    await call('Page.enable');
+    await call('Page.navigate',{url:'http://127.0.0.1:'+port+'/#token='+accessToken});
+    await ready();
+    await until(()=>evaluate('state.live.stations?.some(s=>s.name==="browser-yard")'),'fixture station');
+    await evaluate('select("station",state.live.stations.find(s=>s.name==="browser-yard"))');
+    await until(()=>evaluate('!!cachedStationLayout?.layout.handles.size'),'station diagram');
+    await elem('#yardEdit');
+    const move=async(x,y)=>call('Input.dispatchMouseEvent',{type:'mouseMoved',x,y,buttons:1});
+    const at=await evaluate('(()=>{const n=[...cachedStationLayout.layout.handles.values()][0],r=schematicCanvas.getBoundingClientRect();return [r.x+n.x,r.y+n.y,cachedStationLayout.layout.unit]})()');
+    await call('Input.dispatchMouseEvent',{type:'mousePressed',x:at[0],y:at[1],button:'left',clickCount:1});
+    await move(at[0]+2*at[2],at[1]);
+    await call('Input.dispatchMouseEvent',{type:'mouseReleased',x:at[0]+2*at[2],y:at[1],button:'left',clickCount:1});
+    assert.ok(await evaluate('Object.values(yardDraft.nodes).some(v=>v!==0)'),'turnout dragged');
+    await elem('#yardSave');await until(()=>evaluate('yardDraft===null && Object.values(state.live.layouts||{}).some(l=>l.revision===1)'),'persist diagram');
+    assert.equal(await evaluate('api("/api/v1/station-layout",{method:"POST",body:JSON.stringify({...emptyYard(),stationId:yardStation})}).then(()=>200,e=>e.status)'),409);
+    await until(()=>evaluate('yardHeads.length===3'),'three visible real masts');
+    const mast=async num=>{
+      const p=await evaluate('(()=>{schematicCanvas.scrollIntoView({block:"center"});const h=yardHeads.find(x=>x.head.number==='+JSON.stringify(num)+'),r=schematicCanvas.getBoundingClientRect();return [r.x+yardPan.x+h.x*yardZoom,r.y+yardPan.y+h.y*yardZoom]})()');
+      await click(...p);
+    };
+    await mast('X0');assert.equal(await evaluate('yardOrigin?.number'),'X0');
+    await mast('X2');
+    await until(()=>evaluate('!!yardPreview?.path?.length'),'preview route');
+    assert.ok(await evaluate('yardPreview.originHead===yardHeads.find(x=>x.head.number==="X0").head.point.block && yardPreview.terminalHead===yardHeads.find(x=>x.head.number==="X2").head.point.block'));
+    await elem('#yardOpen');
+    console.log('YARD_BROWSER_DRAG_SAVE_REVISION_PREVIEW_OPEN_OK');
+  } finally {ws.close();proc.kill();}
+})().catch(e=>{console.error(e);proc.kill();process.exitCode=1;});
