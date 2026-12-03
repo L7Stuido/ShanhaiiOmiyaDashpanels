@@ -211,6 +211,10 @@ public class DispatchSavedData extends SavedData {
         ids.forEach(this::releaseStationRoute);
     }
 
+    private final Map<UUID,jp.omiyalab.omiyasignals.model.YardLayout> layouts=new java.util.LinkedHashMap<>();
+    public Map<UUID,jp.omiyalab.omiyasignals.model.YardLayout> layouts(){return Map.copyOf(layouts);}
+    public void putLayout(UUID id,jp.omiyalab.omiyasignals.model.YardLayout next){layouts.put(id,next);setDirty();}
+
     public StationZone putStation(StationZone station) {
         StationZone normalized = station.normalized();
         StationZone previous = stations.put(normalized.id(), normalized);
@@ -227,7 +231,9 @@ public class DispatchSavedData extends SavedData {
         if (stations.remove(id) == null) {
             return false;
         }
+        layouts.remove(id);
         releaseStationRoutes(id);
+        layouts.remove(id);
         timetable.values().removeIf(entry -> entry.stationId().equals(id));
         setDirty();
         return true;
@@ -313,6 +319,9 @@ public class DispatchSavedData extends SavedData {
 
     @Override
     public CompoundTag save(CompoundTag root, HolderLookup.Provider registries) {
+        var diagrams=new CompoundTag();
+        layouts.forEach((id,layout)->diagrams.putString(id.toString(),new com.google.gson.Gson().toJson(layout)));
+        root.put("YardLayouts",diagrams);
         ListTag closed = new ListTag();
         closedSections.forEach(id -> closed.add(StringTag.valueOf(id.toString())));
         root.put("ClosedSections", closed);
@@ -356,6 +365,8 @@ public class DispatchSavedData extends SavedData {
             });
             tag.put("Switches", switchTags);
             if (!routesNeedingGeometry.contains(route.id())) tag.put("CrossingEdges", strings(route.crossingEdges()));
+            tag.put("Headings",strings(route.headings()));
+            tag.putString("CouplingTarget",route.couplingTarget());
             tag.put("PathEdges", strings(route.pathEdgeIds()));
             tag.put("LockedSections", uuids(route.lockedSections()));
             tag.put("PathSections", uuids(route.pathSections()));
@@ -488,6 +499,11 @@ public class DispatchSavedData extends SavedData {
 
     private static DispatchSavedData load(CompoundTag root, HolderLookup.Provider registries) {
         DispatchSavedData data = new DispatchSavedData();
+        var diagrams=root.getCompound("YardLayouts");
+        for(String id:diagrams.getAllKeys()){
+            var obj=com.google.gson.JsonParser.parseString(diagrams.getString(id)).getAsJsonObject();
+            data.layouts.put(UUID.fromString(id),jp.omiyalab.omiyasignals.model.YardLayout.parse(obj,obj.get("revision").getAsInt()));
+        }
 
         for (Tag tag : root.getList("ClosedSections", Tag.TAG_STRING)) {
             try {
@@ -536,7 +552,8 @@ public class DispatchSavedData extends SavedData {
                 uuidSet(tag.getList("OverlapSections", Tag.TAG_STRING)),
                 tag.getLong("Tick"),
                 tag.getLong("ReleaseAt"),
-                tag.getString("Train"), Set.copyOf(stringList(tag.getList("CrossingEdges", Tag.TAG_STRING)))
+                tag.getString("Train"), Set.copyOf(stringList(tag.getList("CrossingEdges", Tag.TAG_STRING))),
+                tag.getString("CouplingTarget"), stringList(tag.getList("Headings", Tag.TAG_STRING))
             ));
         }
 

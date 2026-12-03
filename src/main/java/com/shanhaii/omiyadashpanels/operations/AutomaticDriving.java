@@ -212,8 +212,11 @@ public final class AutomaticDriving {
         try {
             planned=plannedEdges(ops,run,position,modules,throttle,brake,reverser,controller,level.getGameTime());
             var sample=jp.omiyalab.omiyasignals.compat.PhysicalSignalBridge.sample(level,controller.getParentPos());
+            var couplingEnd=step.action()==RailwayOperations.Action.ATTACH?VehicleEnds.resolve(level,step.targetEndId()):null;
+            var targetSample=couplingEnd==null?null:jp.omiyalab.omiyasignals.compat.PhysicalSignalBridge.sample(level,couplingEnd.port().module().getParentPos());
             ROUTES.lineAutomatic(signals,position.graph(),planned,run,level.getGameTime(),sample==null?"":sample.trainId(),
-                    Math.max(120,position.speed()*position.speed()/(2*controller.serviceDeceleration.get())+45),position.position());
+                    Math.max(120,position.speed()*position.speed()/(2*controller.serviceDeceleration.get())+45),position.position(),
+                    targetSample==null?null:targetSample.trainId());
         } catch (StationRouteService.RouteBlocked conflict) {
             halt(controller,throttle,brake);state(ops,run,"BLOCKED",conflict.getMessage(),conflict.issue);return;
         } catch (IllegalArgumentException unavailable) {

@@ -4,7 +4,7 @@ sourceSets {
         if (providers.gradleProperty('focusedDriveSmoke').isPresent()) {
             java.include '**/CouplingSmoke.java', '**/CouplingExtensionsSmoke.java', '**/TractionSmoke.java',
                     '**/RailwayTractionSmoke.java', '**/SignalLogicAssertions.java', '**/DriveValidationSmoke.java',
-                    '**/DrivingExecutionSmoke.java', '**/SignalIntervalSmoke.java', '**/GameWebTransportSmoke.java'
+                    '**/DrivingExecutionSmoke.java', '**/SignalIntervalSmoke.java', '**/GameWebTransportSmoke.java', '**/WaysideNightTrial.java', '**/WaysideInterlockSmoke.java'
         }
         // The graphical panel/BP preview does not depend on the cab-scope fixture.
         // Keep its stale region-file fixture out of this focused client compile.
@@ -81,6 +81,7 @@ if (providers.gradleProperty('hudPreview').isPresent()) {
             type = 'client'
             sourceSet = sourceSets.couplingSmoke
             gameDirectory = project.file(providers.gradleProperty('hudRunDirectory').getOrElse('build/hud-preview-run'))
+            if (providers.gradleProperty('waysideNight').isPresent()) systemProperty 'waysideNight','true'
             if (providers.gradleProperty('yardTrial').isPresent()) systemProperty 'yardTrial','true'
             if (providers.gradleProperty('threeStationTrial').isPresent()) systemProperty 'threeStationTrial','true'
             else if (!providers.gradleProperty('worldBrakeLampPreview').isPresent()) systemProperty 'cabHudPreview', 'true'

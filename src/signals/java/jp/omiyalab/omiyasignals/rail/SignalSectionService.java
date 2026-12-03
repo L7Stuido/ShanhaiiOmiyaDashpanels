@@ -26,6 +26,7 @@ public final class SignalSectionService {
     private final Map<UUID, List<Step>> paths = new HashMap<>();
     private final Map<UUID, SignalSection> sections = new LinkedHashMap<>();
     private DispatchSavedData data;
+    private Map<String, Map<String, TrainOccupancy.Extent>> traffic = Map.of();
     private boolean topologyChanged;
     private List<StationZone> stationZones = List.of();
     private List<StationZone> smallestZonesFirst = List.of();
@@ -124,7 +125,7 @@ public final class SignalSectionService {
 
     public SignalSection configure(SignalSection request, DispatchSavedData saved, String previewKey) {
         String direction = request.direction(), start = request.startNodeId(), end = request.endNodeId();
-        if (!Set.of("up", "down").contains(direction)) throw new IllegalArgumentException("direction must be up or down");
+        if (!Set.of("up", "down", "both").contains(direction)) throw new IllegalArgumentException("direction must be up, down or both");
         List<String> endpoints = request.boundaries();
         List<Step> routed;
         try {
@@ -146,7 +147,7 @@ public final class SignalSectionService {
             List<Step> existing;
             try { existing = directedPath(other); } catch (IllegalArgumentException ignored) { continue; }
             for (Step step : directed) for (Step prior : existing) {
-                if (step.edge.id.equals(prior.edge.id) && step.increasing() == prior.increasing()
+                if (step.edge.id.equals(prior.edge.id) && (section.bidirectional() || other.bidirectional() || step.increasing() == prior.increasing())
                         && Math.max(step.low(), prior.low()) < Math.min(step.high(), prior.high()))
                     throw new IllegalArgumentException("A section already covers this track in the same direction: " + other.name());
             }
@@ -232,7 +233,7 @@ public final class SignalSectionService {
     }
 
     public Preview preview(List<String> endpoints, String direction) {
-        if (!Set.of("up", "down").contains(direction)) throw new IllegalArgumentException("direction must be up or down");
+        if (!Set.of("up", "down", "both").contains(direction)) throw new IllegalArgumentException("direction must be up, down or both");
         var steps = intervalPaths(endpoints, direction, null, true);
         return new Preview(steps.stream().map(Step::span).toList(), steps.stream().map(step -> step.edge.id).distinct().count(), previewKey(steps));
     }
@@ -309,6 +310,7 @@ public final class SignalSectionService {
             }
             occupants.put(section.id(), found);
         }
+        traffic=byEdge;
         updateEmergencies();
     }
 
@@ -411,13 +413,31 @@ public final class SignalSectionService {
         return next;
     }
 
-    public int power(UUID sectionId) { return power(sectionId, null); }
+    public int power(UUID sectionId) {
+        var section = sections.get(sectionId);
+        if (section == null || !section.bidirectional()) return power(sectionId, null);
+        // A bidirectional block has authority only along a reserved traversal.
+        int best = 9;
+        for (var route : data.activeStationRoutes().values()) {
+            if (!route.phase().equals("set") && !route.phase().equals("approach")) continue;
+            for (String edge : route.pathEdgeIds()) if (section.edgeIds().contains(edge)) {
+                best = Math.min(best, routePower(route, edge, route.occupyingTrainId()));
+                break;
+            }
+        }
+        return best;
+    }
     private int power(UUID sectionId, String excludedTrain) {
         return power(sectionId, excludedTrain, new HashSet<>(), 0);
     }
 
     private int power(UUID id, String excludedTrain, Set<UUID> visited, int depth) {
         if (!visited.add(id)) return 9;
+        var section=sections.get(id);
+        if (section!=null && section.bidirectional()) {
+            visited.remove(id);
+            return 9-3*depth;
+        }
         int aspect = blocked(id, excludedTrain) ? 9-3*depth : 0;
         if (aspect == 0 && depth < 2) for (UUID next : successors(id))
             aspect = Math.max(aspect, power(next, excludedTrain, visited, depth+1));
@@ -450,7 +470,11 @@ public final class SignalSectionService {
         double at = fraction;
         List<SignalSection> matching = sections.values().stream().filter(s -> paths.getOrDefault(s.id(), List.of()).stream()
                 .anyMatch(step -> step.edge.id.equals(edge) && step.contains(at))).toList();
-        if (matching.size() == 1) return matching.getFirst().id().toString();
+        if (matching.size() == 1 && !matching.getFirst().bidirectional()) return matching.getFirst().id().toString();
+        if (matching.size()==1) {
+            String head=nearest.track.getDirection(true).dot(look)>=0?nearest.b:nearest.a;
+            return "s;"+matching.getFirst().id()+";"+edge+";"+head;
+        }
         SignalSection selected = null; double bestAlignment = 0.1;
         for (SignalSection candidate : matching) for (Step step : paths.getOrDefault(candidate.id(), List.of())) {
             if (!step.edge.id.equals(edge) || !step.contains(at)) continue;
@@ -466,12 +490,171 @@ public final class SignalSectionService {
         var matching=matchingSections(sample);
         if (matching.size() != 1) return null;
         SignalSection section = matching.getFirst();
-        return new SignalRuntimeAccess.TrainSignal(section.id().toString(), power(section.id(), sample.trainId()));
+        return new SignalRuntimeAccess.TrainSignal(section.id().toString(), trainPower(section,sample));
+    }
+
+    private int trainPower(SignalSection section, PhysicalSignalSample sample) {
+        var route=data.activeStationRoutes().values().stream().filter(r -> r.permits(sample.edgeId(),sample.headingNodeId()))
+                .filter(r -> !r.phase().equals("delay") && (r.occupyingTrainId().isEmpty() || r.occupyingTrainId().equals(sample.trainId())))
+                .findFirst();
+        if(route.isPresent()) return routePower(route.get(),sample.edgeId(),sample.trainId());
+        boolean controlled = section.bidirectional() || data.activeStationRoutes().values().stream()
+                .anyMatch(r -> r.pathEdgeIds().contains(sample.edgeId()));
+        if (!controlled) {
+            for (var be : jp.omiyalab.omiyasignals.block.OmiyaSignalBlockEntity.LOADED) {
+                if (be.getLevel()==null || !be.getLevel().dimension().location().toString().equals(sample.dimension())) continue;
+                String[] f = be.effectiveSource().split(";", -1);
+                if (f.length!=4 || !Set.of("r","d").contains(f[0])) continue;
+                StationZone station;
+                try { station=data.getStation(UUID.fromString(f[1])); }
+                catch(IllegalArgumentException malformed) {continue;}
+                if (station == null) continue;
+                if (f[0].equals("r") && station.approaches().stream().anyMatch(a->a.id().toString().equals(f[2]) && a.edgeId().equals(sample.edgeId()))
+                        || f[0].equals("d") && station.tracks().stream().anyMatch(t->t.id().toString().equals(f[2]) && t.edgeIds().contains(sample.edgeId()))) {
+                    controlled=true;
+                    break;
+                }
+            }
+        }
+        return controlled ? 9 : power(section.id(),sample.trainId());
+    }
+
+    private int routePower(jp.omiyalab.omiyasignals.model.ActiveStationRoute route,String start,String train) {
+        int index=route.pathEdgeIds().indexOf(start);
+        if(index<0 || route.phase().equals("delay")) return 9;
+        for (String crossing : route.crossingEdges()) {
+            if (traffic.getOrDefault(crossing,Map.of()).keySet().stream()
+                    .anyMatch(id -> !id.equals(train) && !id.equals(route.occupyingTrainId()))) return 9;
+        }
+        for(var lock:route.switches().entrySet()) if(!lock.getValue().equals(data.getSwitchRoute(lock.getKey()))) return 9;
+        var station=data.getStation(route.stationId());
+        var berth=station==null?List.<String>of():station.tracks().stream().filter(t->t.id().equals(route.trackId()))
+                .findFirst().map(jp.omiyalab.omiyasignals.model.StationTrack::edgeIds).orElse(List.of());
+        for(int i=index;i<route.pathEdgeIds().size();i++){
+            String id=route.pathEdgeIds().get(i);
+            Edge edge=edges.get(id); if(edge==null || data.isCrossingLocked(id)) return 9;
+            if(edge.groups.stream().anyMatch(g->data.isSectionClosed(g)||data.isEmergencyGroup(g))) return 9;
+            for(var section:sections.values()) if(section.edgeIds().contains(id) && (section.closed()||emergencySections.contains(section.id()))) return 9;
+            for(String occupant:traffic.getOrDefault(id,Map.of()).keySet()){
+                if(occupant.equals(train) || occupant.equals(route.occupyingTrainId())) continue;
+                if(occupant.equals(route.couplingTarget()) && berth.contains(id)) continue;
+                return 9;
+            }
+        }
+        int aspect = route.source().equals("coupling") || !route.couplingTarget().isEmpty() ? 6 : 0;
+        if (route.headings().size() != route.pathEdgeIds().size()) return 9;
+        String end = route.pathEdgeIds().getLast(), heading = route.headings().getLast();
+        for (var section : sections.values()) for (var step : paths.getOrDefault(section.id(),List.of())) {
+            if (!step.edge.id.equals(end)) continue;
+            Step last = step.heading().equals(heading) ? step : section.bidirectional() ? new Step(step.edge,step.to,step.from) : null;
+            if (last == null || !section.isExit(last.to)) continue;
+            var next = new HashSet<UUID>();
+            String switchRoute = data.getSwitchRoute(last.to);
+            for (var candidate : sections.values()) {
+                if (candidate.id().equals(section.id()) || !candidate.isEntry(last.to)) continue;
+                for (var s : paths.getOrDefault(candidate.id(), List.of())) {
+                    Step first = candidate.bidirectional() && s.to.equals(last.to) ? new Step(s.edge,s.to,s.from) : s;
+                    if (!compatible(last,first) || switchRoute!=null && !last.edge.id.equals(first.edge.id)
+                            && !switchRoute.equals(RailIds.route(last.edge.id,first.edge.id))) continue;
+                    next.add(candidate.id());
+                }
+            }
+            if (next.size()>1) aspect=Math.max(aspect,6);
+            for (UUID id : next) {
+                int ahead=sections.get(id).bidirectional()?9:power(id,train);
+                aspect=Math.max(aspect,Math.max(0,ahead-3));
+            }
+        }
+        return aspect;
+    }
+
+    private static final SignalRuntimeAccess.Indication STOP=new SignalRuntimeAccess.Indication(9,"");
+    public SignalRuntimeAccess.Indication indication(String key) {
+        if(data==null || key==null) return STOP;
+        String[] fields=key.split(";",-1);
+        try {
+            if(fields.length==1) {
+                UUID id=UUID.fromString(key); var section=sections.get(id);
+                return section==null || section.bidirectional()?STOP:new SignalRuntimeAccess.Indication(power(id),"");
+            }
+            if(fields.length!=4)return STOP;
+            if(fields[0].equals("s")){
+                var section=sections.get(UUID.fromString(fields[1]));
+                if(section==null || !section.edgeIds().contains(fields[2]))return STOP;
+                if(!section.bidirectional())return new SignalRuntimeAccess.Indication(power(section.id()),"");
+            }
+            for(var r:data.activeStationRoutes().values()){
+                if(!r.phase().equals("set")&&!r.phase().equals("approach")) continue;
+                String edge=r.pathEdgeIds().getFirst();
+                if(fields[0].equals("s")) {
+                    if(!r.permits(fields[2],fields[3]))continue;
+                    edge=fields[2];
+                } else {
+                    String entryEdge = edge;
+                    boolean departing = r.source().equals("departure") || data.getStation(r.stationId()).tracks().stream()
+                            .anyMatch(t -> t.id().equals(r.trackId()) && t.edgeIds().contains(entryEdge) && !r.pathEdgeIds().getLast().equals(entryEdge));
+                    String origin = (departing?r.trackId():r.approachId()).toString();
+                    String destination = (departing?r.approachId():r.trackId()).toString();
+                    if (!fields[0].equals(departing?"d":"r") || !r.stationId().toString().equals(fields[1]) || !origin.equals(fields[2])
+                            || !fields[3].equals("*") && !java.util.Arrays.asList(fields[3].split(",")).contains(destination)) continue;
+                }
+                var station=data.getStation(r.stationId());
+                String name=station==null?"":station.tracks().stream().filter(t->t.id().equals(r.trackId())).map(t->t.name()).findFirst().orElse("");
+                return new SignalRuntimeAccess.Indication(routePower(r,edge,r.occupyingTrainId()),name);
+            }
+        } catch(IllegalArgumentException ignored) {}
+        return STOP;
+    }
+    public List<SignalRuntimeAccess.Source> sources(ServerLevel world,BlockPos pos) {
+        List<SignalRuntimeAccess.Source> result=new ArrayList<>();
+        Vec3 center=pos.getCenter();
+        List<Edge> nearby=edges.values().stream().filter(e->e.dimension.equals(world.dimension().location().toString()))
+                .filter(e->e.samples.stream().anyMatch(p->p.distanceToSqr(center)<64*64))
+                .sorted(Comparator.comparingDouble(e->e.samples.stream().mapToDouble(center::distanceToSqr).min().orElse(Double.MAX_VALUE))).toList();
+        for(Edge edge:nearby){
+            var full = new Step(edge,edge.a,edge.b);
+            var line = sourceLine(full,edge.b);
+            for(var section:sections.values())for(var step:paths.getOrDefault(section.id(),List.of())){
+                if(step.edge!=edge)continue;
+                for(String head:section.bidirectional()?List.of(edge.a,edge.b):List.of(step.heading())){
+                    var points=sourceLine(step,head);
+                    result.add(new SignalRuntimeAccess.Source("s;"+section.id()+";"+edge.id+";"+head,
+                            section.name()+" → "+BlockPos.containing(edge.samples.get(head.equals(edge.b)?edge.samples.size()-1:0)).toShortString(),points));
+                }
+            }
+            for(var station:data.stations()) for(var track:station.tracks()) if(track.edgeIds().contains(edge.id)){
+                String prefix="d;"+station.id()+";"+track.id()+";";
+                result.add(new SignalRuntimeAccess.Source(prefix+"*",station.name()+" · "+track.name()+" → 全部出口",line));
+                for(var exit:station.approaches()) result.add(new SignalRuntimeAccess.Source(prefix+exit.id(),
+                        station.name()+" · "+track.name()+" → "+exit.name(),line));
+            }
+            for(var station:data.stations()) for(var approach:station.approaches()) if(approach.edgeId().equals(edge.id)){
+                String prefix="r;"+station.id()+";"+approach.id()+";";
+                result.add(new SignalRuntimeAccess.Source(prefix+"*",station.name()+" · "+approach.name()+" → 全部股道",line));
+                for(var track:station.tracks()) result.add(new SignalRuntimeAccess.Source(prefix+track.id(),
+                        station.name()+" · "+approach.name()+" → "+track.name(),line));
+            }
+        }
+        return result;
+    }
+
+    private List<SignalRuntimeAccess.Vec> sourceLine(Step step, String heading) {
+        var points = new ArrayList<SignalRuntimeAccess.Vec>();
+        var edge = step.edge;
+        double from = edge.a.compareTo(edge.b)<0 ? step.low() : 1-step.high();
+        double to = from + step.high()-step.low();
+        int count = Math.clamp((int)Math.ceil((to-from)*edge.track.getLength()/2),1,15);
+        for (int i=0;i<=count;i++) {
+            double at = from+(to-from)*i/count;
+            var p=edge.track.getPosition(edge.graph,at);
+            points.add(new SignalRuntimeAccess.Vec(p.x,p.y,p.z));
+        }
+        return heading.equals(edge.b) ? points : points.reversed();
     }
 
     private List<SignalSection> matchingSections(PhysicalSignalSample sample){
         return sections.values().stream().filter(s -> paths.getOrDefault(s.id(),List.of()).stream()
-                .anyMatch(step->step.edge.id.equals(sample.edgeId()) && step.heading().equals(sample.headingNodeId()) && step.contains(sample.fraction()))).toList();
+                .anyMatch(step->step.edge.id.equals(sample.edgeId()) && (step.heading().equals(sample.headingNodeId()) ? step.contains(sample.fraction()) : s.bidirectional() && new Step(step.edge,step.to,step.from).contains(sample.fraction())))).toList();
     }
     public SignalRuntimeAccess.SignalProblem diagnose(PhysicalSignalSample sample){
         String edge=sample.edgeId();
@@ -485,6 +668,7 @@ public final class SignalSectionService {
         }
         if(matches.size()>1)return new SignalRuntimeAccess.SignalProblem("同向信号区间重叠："+String.join("、",matches.stream().map(SignalSection::name).toList()),edge,"",false);
         var section=matches.getFirst();
+        if(section.bidirectional())return new SignalRuntimeAccess.SignalProblem("此方向没有可用进路，或经由轨段已封锁、占用",edge,section.id().toString(),false);
         if(!blocked(section.id(),sample.trainId())){
             var next=successors(section.id()).stream().max(Comparator.comparingInt(id -> power(id, sample.trainId())))
                     .map(sections::get).orElse(null);

@@ -364,3 +364,8 @@ dialog button { height: 38px; border: 0; border-radius: 3px; background: var(--r
 .op-run footer { border-top:1px solid var(--line); padding-top:8px; }
 .op-run footer button { padding:4px 9px; min-height:28px; }
 .readonly .op-run footer { display:none; }
+
+.station-schematic.expanded { inset: 8px; width: auto; height: auto; }
+.station-schematic header div { margin-right:auto; }
+.station-schematic header #yardEdit,.station-schematic header #yardSave { width:auto; padding:0 6px; font-size:13px; }
+#schematicCanvas { touch-action:none; }

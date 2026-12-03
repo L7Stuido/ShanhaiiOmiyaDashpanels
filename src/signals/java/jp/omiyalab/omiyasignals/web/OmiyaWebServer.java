@@ -331,6 +331,15 @@ public class OmiyaWebServer {
         if ("POST".equals(method) && "/api/v1/switches/reset".equals(path)) {
             return GSON.toJson(resetSwitches());
         }
+        if ("POST".equals(method) && "/api/v1/station-layout".equals(path)) {
+            var request=readObject(body);var id=uuid(requiredString(request,"stationId"),"stationId");
+            if(data.getStation(id)==null)throw new ApiException(404,"车站不存在");
+            var old=data.layouts().getOrDefault(id,jp.omiyalab.omiyasignals.model.YardLayout.EMPTY);
+            if(request.get("revision").getAsInt()!=old.revision())throw new ApiException(409,"其他调度员已修改站场图，请重新载入");
+            try{data.putLayout(id,jp.omiyalab.omiyasignals.model.YardLayout.parse(request,old.revision()+1));}
+            catch(RuntimeException invalid){throw new ApiException(400,"站场图格式或坐标无效");}
+            snapshots.rebuildState(minecraftServer,data);return GSON.toJson(ok());
+        }
         if ("POST".equals(method) && "/api/v1/stations".equals(path)) {
             JsonObject request = readObject(body);
             return GSON.toJson(putStation(request));
@@ -339,9 +348,9 @@ public class OmiyaWebServer {
             JsonObject request = readObject(body);
             return GSON.toJson(updateTrainGroup(request));
         }
-        if ("POST".equals(method) && "/api/v1/station-routes/open".equals(path)) {
+        if ("POST".equals(method) && ("/api/v1/station-routes/open".equals(path) || "/api/v1/station-routes/preview".equals(path))) {
             JsonObject request = readObject(body);
-            return GSON.toJson(openStationRoute(request));
+            return GSON.toJson(openStationRoute(request,path.endsWith("/open")));
         }
         if ("POST".equals(method) && "/api/v1/station-routes/release".equals(path)) {
             JsonObject request = readObject(body);
@@ -591,17 +600,25 @@ public class OmiyaWebServer {
         return objectWith("station", GSON.toJsonTree(saved));
     }
 
-    private JsonObject openStationRoute(JsonObject request) {
+    private JsonObject openStationRoute(JsonObject request,boolean commit) {
         UUID stationId = uuid(requiredString(request, "stationId"), "stationId");
         UUID approachId = uuid(requiredString(request, "approachId"), "approachId");
         UUID trackId = uuid(requiredString(request, "trackId"), "trackId");
         try {
-            var route = stationRoutes.openRoute(data, stationId, approachId, trackId, "manual", minecraftServer.getTickCount());
+            List<String> expected=request.has("path")?request.getAsJsonArray("path").asList().stream().map(JsonElement::getAsString).toList():null;
+            var route = stationRoutes.prepareRoute(data, stationId, approachId, trackId, request.has("departure") && requiredBoolean(request,"departure") ? "departure" : request.has("coupling") && requiredBoolean(request,"coupling") ? "coupling" : "manual", minecraftServer.getTickCount(),expected,commit);
+            if(!commit)return GSON.toJsonTree(route).getAsJsonObject();
             StationZone station = data.getStation(stationId);
             DispatchLog.record(data, minecraftServer, DispatchLog.ACTOR_WEBUI, "route.open", route.id().toString(),
                 routeDetail(station, approachId, trackId, "manual"));
             snapshots.rebuildState(minecraftServer, data);
             return objectWith("route", GSON.toJsonTree(route));
+        } catch (StationRouteService.RouteBlocked error) {
+            if (commit) throw new ApiException(409,error.getMessage());
+            var response=new JsonObject();
+            response.addProperty("message",error.getMessage());
+            response.add("conflict",GSON.toJsonTree(error.issue));
+            return response;
         } catch (IllegalArgumentException error) {
             throw new ApiException(400, error.getMessage());
         }

@@ -1,0 +1,98 @@
+package jp.omiyalab.omiyasignals.client;
+
+import java.util.*;
+import jp.omiyalab.omiyasignals.SignalRuntimeAccess.Source;
+import jp.omiyalab.omiyasignals.block.*;
+import jp.omiyalab.omiyasignals.network.WaysidePackets;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+import net.neoforged.neoforge.network.PacketDistributor;
+
+public final class SignalEditor extends Screen {
+    private final OmiyaSignalBlockEntity be;
+    private final List<Source> sources;
+    private final SignalSettings original;
+    private SignalSettings draft;
+    private int selected=-1;
+    private static net.minecraft.core.BlockPos pendingPos;
+    private static final List<Source> pending = new ArrayList<>();
+    private final LinkedHashSet<String> routes = new LinkedHashSet<>();
+    private static final List<String> HEADS=List.of("A 三灯主信号","B 四灯主信号","C 五灯主信号","D 远方","E 灯列中继","F 进路预告","G 灯列调车","H 色灯调车");
+    private SignalEditor(OmiyaSignalBlockEntity be,List<Source> list){
+        super(Component.literal("信号机扳手"));this.be=be;sources=list;original=draft=be.settings();
+        String source = original.source();
+        int split = source.lastIndexOf(';');
+        if (source.contains(",") && split>0) {
+            for(String id:source.substring(split+1).split(",")) routes.add(source.substring(0,split+1)+id);
+        }
+        for(int i=0;i<list.size();i++)if(list.get(i).key().equals(source) || routes.contains(list.get(i).key()))selected=i;
+    }
+    public static void open(WaysidePackets.Choices packet){
+        var mc=Minecraft.getInstance();
+        if(packet.first()){pending.clear();pendingPos=packet.pos();}
+        if(!packet.pos().equals(pendingPos))return;
+        pending.addAll(packet.sources());
+        if(packet.last()){
+            if(mc.level!=null && mc.level.getBlockEntity(packet.pos()) instanceof OmiyaSignalBlockEntity be)
+                mc.setScreen(new SignalEditor(be,List.copyOf(pending)));
+            pending.clear();pendingPos=null;
+        }
+    }
+    static SignalSettings preview(OmiyaSignalBlockEntity be){
+        return Minecraft.getInstance().screen instanceof SignalEditor s && s.be==be?s.draft:be.settings();
+    }
+    public boolean isPauseScreen(){return false;}
+    private void button(int x,int y,int w,String label,Runnable action){
+        addRenderableWidget(Button.builder(Component.literal(label),b->{action.run();rebuildWidgets();}).bounds(x,y,w,18).build());
+    }
+    protected void init(){
+        int y=(height-229)/2+16;int idx=draft.head().charAt(0)-'a';
+        button(6,y,138,HEADS.get(idx),()->update(String.valueOf((char)('a'+(idx+1)%8)),0,0,0,0,false));
+        for(int i=0;i<4;i++){
+            final int a=i;int value=switch(i){case 0->draft.x();case 1->draft.y();case 2->draft.z();default->draft.yaw();};
+            button(6,y+22+i*20,25,"−",()->move(a,-1));button(32,y+22+i*20,85,List.of("东西 ","高度 ","南北 ","朝向 ").get(i)+value,()->{});
+            button(118,y+22+i*20,26,"+",()->move(a,1));
+        }
+        button(6,y+103,138,"附属股道号 "+(draft.plate()?"开":"关"),()->update(draft.head(),0,0,0,0,true));
+        button(6,y+126,65,"上个来源",()->cycle(-1));button(73,y+126,71,"下个来源",()->cycle(1));
+        if(selected>=0 && specific(sources.get(selected).key()))
+            button(6,y+148,138,(routes.contains(sources.get(selected).key())?"移出":"加入")+"进路组合 ("+routes.size()+")",this::toggleRoute);
+        button(6,y+192,65,"取消",this::onClose);button(73,y+192,71,"保存",()->{
+            PacketDistributor.sendToServer(new WaysidePackets.Save(be.getBlockPos(),draft,original));onClose();
+        });
+    }
+    private void move(int axis,int n){update(draft.head(),axis==0?n:0,axis==1?n:0,axis==2?n:0,axis==3?n*(hasShiftDown()?1:15):0,false);}
+    private static boolean specific(String key){return (key.startsWith("r;") || key.startsWith("d;")) && !key.endsWith(";*");}
+    private void toggleRoute(){
+        String key=sources.get(selected).key(),prefix=key.substring(0,key.lastIndexOf(';')+1);
+        routes.removeIf(s->!s.startsWith(prefix));
+        if(!routes.remove(key))routes.add(key);
+        String group=String.join(",",routes.stream().map(s->s.substring(prefix.length())).toList());
+        if(group.length()+prefix.length()>4096){routes.remove(key);return;}
+        setSource(routes.isEmpty()?key:prefix+group);
+    }
+    private void setSource(String key){draft=new SignalSettings(draft.head(),draft.x(),draft.y(),draft.z(),draft.yaw(),draft.plate(),key);}
+    private void cycle(int n){
+        selected=Math.floorMod(selected+1+n,sources.size()+1)-1;
+        String key=selected<0?"":sources.get(selected).key();
+        if(!specific(key) || routes.stream().anyMatch(s->!s.startsWith(key.substring(0,key.lastIndexOf(';')+1))))routes.clear();
+        if(routes.isEmpty())setSource(key);
+    }
+    private void update(String head,int x,int y,int z,int yaw,boolean toggle){
+        draft=new SignalSettings(head,Math.clamp(draft.x()+x,-24,24),Math.clamp(draft.y()+y,-24,24),Math.clamp(draft.z()+z,-24,24),draft.yaw()+yaw,draft.plate()!=toggle,draft.source());
+    }
+    public void renderBackground(GuiGraphics g,int x,int y,float t){}
+    public void render(GuiGraphics g,int x,int y,float t){
+        int top=(height-229)/2;g.fill(2,top-2,149,top+227,0xda121a22);g.drawString(font,title,7,top+2,0xffeee9,true);
+        String label=selected<0?(draft.source().isEmpty()?"原轨道绑定":"保留既有来源"):sources.get(selected).label();
+        g.drawWordWrap(font,Component.literal(label),8,top+183,136,0x9ce9e1);
+        super.render(g,x,y,t);
+    }
+    public static List<jp.omiyalab.omiyasignals.SignalRuntimeAccess.Vec> highlight(){
+        if(Minecraft.getInstance().screen instanceof SignalEditor e&&e.selected>=0)return e.sources.get(e.selected).line();
+        return List.of();
+    }
+}

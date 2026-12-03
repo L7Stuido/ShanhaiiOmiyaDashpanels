@@ -38,12 +38,4 @@ public class OmiyaSignalItem extends BlockItem {
         return InteractionResult.sidedSuccess(false);
     }
 
-    @Override
-    public InteractionResult place(BlockPlaceContext context) {
-        if (OmiyaBlocks.readBinding(context.getItemInHand()) == null) {
-            if (context.getPlayer() != null) context.getPlayer().displayClientMessage(Component.translatable("message.omiyasignals.bind_first"), true);
-            return InteractionResult.FAIL;
-        }
-        return super.place(context);
-    }
 }

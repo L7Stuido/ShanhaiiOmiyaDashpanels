@@ -59,6 +59,12 @@ public final class OmiyaEvents {
      */
     @SubscribeEvent
     public static void responderRightClick(PlayerInteractEvent.RightClickBlock event) {
+        if(event.getLevel().getBlockState(event.getPos()).is(OmiyaBlocks.OMIYA_SIGNAL.get())
+                && jp.omiyalab.omiyasignals.network.WaysidePackets.wrench(event.getItemStack())){
+            event.setCancellationResult(InteractionResult.SUCCESS);event.setCanceled(true);
+            if(event.getEntity() instanceof ServerPlayer player)jp.omiyalab.omiyasignals.network.WaysidePackets.open(player,event.getPos());
+            return;
+        }
         if (event.getLevel().isClientSide
             || !event.getLevel().getBlockState(event.getPos()).is(OmiyaBlocks.ATS_RESPONDER.get())) {
             return;

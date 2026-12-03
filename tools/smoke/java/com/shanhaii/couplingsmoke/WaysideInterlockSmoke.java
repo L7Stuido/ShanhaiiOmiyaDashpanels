@@ -1,0 +1,106 @@
+package com.shanhaii.couplingsmoke;
+
+import com.simibubi.create.Create;
+import com.simibubi.create.content.trains.graph.*;
+import com.simibubi.create.content.trains.track.TrackMaterial;
+import jp.omiyalab.omiyasignals.compat.*;
+import jp.omiyalab.omiyasignals.data.DispatchSavedData;
+import jp.omiyalab.omiyasignals.model.*;
+import jp.omiyalab.omiyasignals.rail.*;
+import net.minecraft.gametest.framework.*;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.gametest.*;
+import java.util.*;
+import static com.shanhaii.couplingsmoke.CouplingExtensionsSmoke.check;
+
+@GameTestHolder("drive_validation_smoke")
+@PrefixGameTestTemplate(false)
+public class WaysideInterlockSmoke {
+    private static final String DIM = "minecraft:overworld";
+
+    @GameTest(template="empty",timeoutTicks=100)
+    public static void bidirectional_yard_authority(GameTestHelper h) {
+        var g = new TrackGraph();
+        TrackNode[][] n = new TrackNode[2][5];
+        String[][] edges = new String[2][4];
+        for (int row=0;row<2;row++) for (int i=0;i<5;i++) {
+            n[row][i] = new TrackNode(new TrackNodeLocation(1600+30*i,64,1600+4*row).in(h.getLevel()),TrackGraph.nextNodeId(),new Vec3(0,1,0));
+            g.addNode(n[row][i]);
+            if(i>0)edges[row][i-1]=connect(g,n[row][i-1],n[row][i]);
+        }
+        connect(g,n[0][1],n[1][2]);
+        Create.RAILWAYS.trackNetworks.put(g.id,g);
+        try {
+            var data=new DispatchSavedData();
+            var routes=new StationRouteService();
+            var service=new SignalSectionService();
+            var server=h.getLevel().getServer();
+            var entries = List.of(new StationApproach(UUID.randomUUID(),"上行","up",edges[0][0]),new StationApproach(UUID.randomUUID(),"下行","down",edges[1][0]));
+            var berths = List.of(new StationTrack(UUID.randomUUID(),"1道",List.of(edges[0][2]),""),new StationTrack(UUID.randomUUID(),"2道",List.of(edges[1][2]),""));
+            var station=data.putStation(new StationZone(UUID.randomUUID(),"试验场","#008080","",DIM,List.of(),0,0,4000,4000,entries,berths));
+            var id=station.id();
+            var e0=entries.get(0).id(); var e1=entries.get(1).id();
+            var b0=berths.get(0).id(); var b1=berths.get(1).id();
+            service.rebuildTopology();
+            var ends=List.of(RailIds.node(n[0][0]),RailIds.node(n[1][0]),RailIds.node(n[0][3]),RailIds.node(n[1][3]));
+            var area=service.configure(UUID.randomUUID(),"双向","both",ends,false,data);
+            var ahead=service.configure(UUID.randomUUID(),"前方","up",List.of(ends.get(2),RailIds.node(n[0][4])),true,data);
+            var approach=car("test",edges[0][0],n[0][1],Set.of(edges[0][0]));
+            var parked=car("parked",edges[1][2],n[1][3],Set.of(edges[1][2]));
+            var traffic=List.of(approach,parked);
+            routes.tick(server,data,traffic);service.refresh(data,traffic);
+            var arrival="r;"+id+";"+e0+";"+b0;
+            check(service.power(area.id())==9 && service.indication(arrival).power()==9,"idle bidirectional station shows stop");
+            var preview=routes.prepareRoute(data,id,e0,b0,"manual",1,null,false);
+            check(data.activeStationRoutes().isEmpty(),"preview must not reserve track");
+            var first=routes.prepareRoute(data,id,e0,b0,"manual",1,preview.pathEdgeIds(),true);
+            check(service.indication(arrival).power()==6 && power(service,approach)==6,"downstream stop propagates caution to signal and ATS while waiting");
+            check(power(service,car("opposing",edges[0][0],n[0][0],Set.of()))==9,"opposing traffic receives stop");
+            blocked(()->routes.openRoute(data,id,e1,b1,"manual"),"normal arrival into occupied berth");
+            var parallel=routes.openRoute(data,id,e1,b1,"coupling");
+            check(parallel.couplingTarget().equals("parked") && service.indication("r;"+id+";"+e1+";*").power()==6,"disjoint routes in same section and occupied coupling berth");
+            blocked(()->routes.openRoute(data,id,e0,b1,"departure"),"opposing crossover conflict");
+            data.releaseStationRoute(parallel.id());
+            data.putSignalSection(new SignalSection(ahead.id(),ahead.name(),ahead.direction(),ahead.startNodeId(),ahead.endNodeId(),ahead.edgeIds(),false,ahead.endpointIds()));
+            service.refresh(data,traffic);
+            check(service.indication(arrival).power()==0,"unrelated branch occupancy must not block the reserved route");
+            var inside=car("test",edges[0][1],n[0][2],Set.of(edges[0][0],edges[0][1]));
+            routes.tick(server,data,List.of(inside));service.refresh(data,List.of(inside));
+            check(service.indication(arrival).power()==9 && power(service,inside)==0,"passed signal is red while owner keeps forward authority");
+            check(data.getActiveRoute(first.id()).pathEdgeIds().contains(edges[0][0]),"rear still protects entry");
+            inside=car("test",edges[0][2],n[0][3],Set.of(edges[0][2]));
+            routes.tick(server,data,List.of(inside));
+            check(data.getActiveRoute(first.id()).pathEdgeIds().equals(List.of(edges[0][2])) && data.getActiveRoute(first.id()).switches().isEmpty(),"tail cleared turnout and entry");
+            routes.requestRelease(data,first.id(),20,false);routes.requestRelease(data,first.id(),21,false);
+            routes.tick(server,data,List.of(inside));
+            check(data.getActiveRoute(first.id()).phase().equals("delay") && power(service,inside)==9,"repeated cancellation preserves delay and stops the owner");
+            data.releaseStationRoute(first.id());
+            routes.tick(server,data,List.of());service.refresh(data,List.of());
+            var outgoing=routes.openRoute(data,id,e0,b0,"departure");
+            check(outgoing.pathEdgeIds().getFirst().equals(edges[0][2]) && service.indication("d;"+id+";"+b0+";"+e0).power()==0,"departure uses reverse traversal and dedicated source");
+            var layout=new YardLayout(2,Map.of(edges[0][0],2),Map.of(),Map.of());
+            data.putLayout(id,layout);
+            var reg=h.getLevel().registryAccess();
+            var copy=DispatchSavedData.factory().deserializer().apply(data.save(new CompoundTag(),reg),reg);
+            check(copy.layouts().get(id).equals(layout) && copy.getActiveRoute(outgoing.id()).equals(outgoing),"saved diagram and directed locks round trip");
+            h.succeed();
+        } finally {Create.RAILWAYS.trackNetworks.remove(g.id);}
+    }
+    private static void blocked(Runnable open,String why){
+        try {open.run();} catch(StationRouteService.RouteBlocked expected){return;}
+        throw new AssertionError(why);
+    }
+    private static int power(SignalSectionService service,PhysicalTrainView train){
+        var result=service.signalForTrain(new PhysicalSignalSample(train.id(),DIM,train.edgeId(),train.headingNodeId(),0,.5));
+        return result==null?-1:result.power();
+    }
+    private static String connect(TrackGraph g,TrackNode a,TrackNode b){
+        g.putConnection(a,b,new TrackEdge(a,b,null,TrackMaterial.ANDESITE));
+        g.putConnection(b,a,new TrackEdge(b,a,null,TrackMaterial.ANDESITE));
+        return RailIds.edge(a,b);
+    }
+    private static PhysicalTrainView car(String id,String edge,TrackNode head,Set<String> occupied){
+        return new PhysicalTrainView(id,null,"","","","",false,DIM,0,0,0,0,edge,RailIds.node(head),edge,0,0,0,0,0,0,List.of(),Set.of(),occupied,Map.of());
+    }
+}

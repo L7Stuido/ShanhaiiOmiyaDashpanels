@@ -56,6 +56,10 @@ public class StationRouteService {
         String source,
         long tick
     ) {
+        return prepareRoute(data,stationId,approachId,trackId,source,tick,null,true);
+    }
+    public ActiveStationRoute prepareRoute(DispatchSavedData data,UUID stationId,UUID approachId,UUID trackId,
+            String source,long tick,List<String> expected,boolean commit) {
         StationZone station = data.getStation(stationId);
         if (station == null) {
             throw new IllegalArgumentException("Station does not exist");
@@ -69,11 +73,38 @@ public class StationRouteService {
             .findFirst()
             .orElseThrow(() -> new IllegalArgumentException("Station track does not exist"));
 
-        RoutePlan plan = findRoute(station, approach.edgeId(), track.edgeIds());
+        boolean departure = source.equals("departure");
+        Set<String> unavailable=new HashSet<>();
+        Map<String,String> fixedTurnouts=new HashMap<>();
+        for(var r:data.activeStationRoutes().values()){
+            if(r.stationId().equals(stationId)&&r.approachId().equals(approachId)&&r.trackId().equals(trackId)&&r.source().equals(source)
+                    && (expected==null || expected.equals(r.pathEdgeIds()))
+                    && (r.phase().equals("set") || r.phase().equals("approach"))) return r;
+            unavailable.addAll(r.pathEdgeIds());unavailable.addAll(r.crossingEdges());
+            fixedTurnouts.putAll(r.switches());
+        }
+        for(var t:TRAFFIC.getOrDefault(data,List.of()))for(String edge:t.occupiedEdges()){
+            if(!edge.equals(approach.edgeId()) && !((source.equals("coupling") || departure) && track.edgeIds().contains(edge))) unavailable.add(edge);
+        }
+        RoutePlan plan = findRoute(station, approach.edgeId(), track.edgeIds(),unavailable,fixedTurnouts);
+        // Let reserve report a precise conflict when all candidate paths are obstructed.
+        if(plan==null)plan=findRoute(station,approach.edgeId(),track.edgeIds(),Set.of(),Map.of());
         if (plan == null) {
             throw new IllegalArgumentException("No route exists inside the station boundary");
         }
-        return reserve(data,stationId,approachId,trackId,source,tick,plan,null);
+        if (departure) {
+            var reverse = new ArrayList<DirectedEdge>();
+            for (String id : plan.pathEdgeIds().reversed()) {
+                var ref = findEdge(id);
+                int index = plan.pathEdgeIds().indexOf(id);
+                TrackNode from = RailIds.node(ref.first()).equals(plan.headings().get(index)) ? ref.first() : ref.second();
+                TrackNode to = from == ref.first() ? ref.second() : ref.first();
+                reverse.add(new DirectedEdge(ref.graph(), from, to, ref.graph().getConnectionsFrom(from).get(to)));
+            }
+            plan = planFor(reverse);
+        }
+        if(expected!=null&&!plan.pathEdgeIds().equals(expected))throw new IllegalArgumentException("预览经由已变化，请重新选择股道");
+        return reserve(data,stationId,approachId,trackId,source,tick,plan,null,commit,source.equals("coupling"),null);
     }
 
     public static final class RouteBlocked extends IllegalArgumentException {
@@ -86,6 +117,12 @@ public class StationRouteService {
     /** Reserve the directed portion of this itinerary that the train is approaching. */
     public void lineAutomatic(DispatchSavedData data,TrackGraph graph,List<TrackEdge> itinerary,
             com.shanhaii.omiyadashpanels.operations.RailwayOperations.Run run,long tick,String trainId,double horizon,double startPosition) {
+        lineAutomatic(data,graph,itinerary,run,tick,trainId,horizon,startPosition,null);
+    }
+
+    public void lineAutomatic(DispatchSavedData data,TrackGraph graph,List<TrackEdge> itinerary,
+            com.shanhaii.omiyadashpanels.operations.RailwayOperations.Run run,long tick,String trainId,double horizon,
+            double startPosition,String couplingTrain) {
         double distance=-startPosition;
         var stations=data.stations();
         for(int i=0;i<itinerary.size() && distance<=horizon;) {
@@ -132,14 +169,15 @@ public class StationRouteService {
             // A through/departure route can run entirely between boundary edges.
             UUID entry=approach!=null?approach:UUID.nameUUIDFromBytes(ids.getFirst().getBytes(java.nio.charset.StandardCharsets.UTF_8));
             UUID goal=track!=null?track:UUID.nameUUIDFromBytes(ids.getLast().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            reserve(data,station.id(),entry,goal,owner,tick,planFor(path),trainId);
+            reserve(data,station.id(),entry,goal,owner,tick,planFor(path),trainId,true,
+                    station.id().equals(step.stationId()) && step.action()==com.shanhaii.omiyadashpanels.operations.RailwayOperations.Action.ATTACH,couplingTrain);
         }
     }
 
     private static final Map<DispatchSavedData,List<TrainPosition>> TRAFFIC = new java.util.WeakHashMap<>();
 
     private ActiveStationRoute reserve(DispatchSavedData data, UUID stationId, UUID approachId, UUID trackId,
-            String source,long tick,RoutePlan plan,String allowedTrain) {
+            String source,long tick,RoutePlan plan,String allowedTrain,boolean commit,boolean coupling,String requestedTarget) {
         for (var existing : data.routesForStation(stationId)) {
             if (existing.source().equals(source) && existing.pathEdgeIds().equals(plan.pathEdgeIds())
                     && existing.switches().equals(plan.switches())) return existing;
@@ -149,21 +187,34 @@ public class StationRouteService {
         String waitingTrain = null;
         if (allowedTrain == null) {
             var waiting = traffic.stream().filter(train -> entryEdge.equals(train.edgeId())
-                    && headingIntoStation(data.getStation(stationId), entryEdge, train)).toList();
+                    && plan.headings().getFirst().equals(train.headingNodeId())).toList();
             if (waiting.size() == 1) waitingTrain = waiting.getFirst().id();
+        }
+        String targetTrain = "";
+        var station = data.getStation(stationId);
+        var destination = station.tracks().stream().filter(t -> t.id().equals(trackId)).findFirst();
+        var berth = source.equals("departure") ? List.<String>of() : destination.map(StationTrack::edgeIds).orElse(List.of());
+        for (var train : traffic) {
+            if (train.id().equals(allowedTrain) || train.id().equals(waitingTrain)) continue;
+            if (train.occupiedEdges().stream().noneMatch(berth::contains)) continue;
+            if (!coupling || source.startsWith("run:") && !train.id().equals(requestedTarget)
+                    || !targetTrain.isEmpty() || !berth.containsAll(train.occupiedEdges()))
+                throw new RouteBlocked("目标股道已占用或目标车辆尚未完全进入股道",plan.pathEdgeIds().getLast(),"",stationId,train.id());
+            targetTrain = train.id();
         }
         for (var train : traffic) {
             if (train.id().equals(allowedTrain)) continue;
             for (var edge : train.occupiedEdges()) {
                 if (plan.crossingEdges().contains(edge) || plan.pathEdgeIds().contains(edge)
-                        && !(train.id().equals(waitingTrain) && edge.equals(entryEdge)))
+                        && !(train.id().equals(waitingTrain) && edge.equals(entryEdge))
+                        && !(train.id().equals(targetTrain) && berth.contains(edge)))
                     throw new RouteBlocked("申请的进路或交叉轨段已有车辆占用",edge,"",stationId,train.id());
             }
         }
         ActiveStationRoute active = new ActiveStationRoute(
             UUID.randomUUID(), stationId, approachId, trackId, source, ActiveStationRoute.PHASE_SET,
             plan.switches(), plan.pathEdgeIds(), plan.pathSections(), plan.lockedSections(),
-            plan.overlapSections(), tick, 0, "", plan.crossingEdges()
+            plan.overlapSections(), tick, 0, allowedTrain == null ? waitingTrain : allowedTrain, plan.crossingEdges(),targetTrain,plan.headings()
         );
         ActiveStationRoute conflict = data.activeStationRoutes().values().stream()
                 .filter(r -> !(r.source().equals(source) && source.startsWith("run:")))
@@ -174,6 +225,7 @@ public class StationRouteService {
             throw new RouteBlocked(turnout?"另一条已开放进路要求同一道岔处于不同方向":"另一条已开放进路占用了相同或交叉轨段",
                     turnout?"":location,turnout?location:"",stationId,conflict.source());
         }
+        if(!commit)return active;
         if (source.startsWith("run:")) {
             // Extend the owner's reservation across a stop without unlocking the rear of the train.
             var previous=data.routesForStation(stationId).stream().filter(r->r.source().equals(source)
@@ -302,15 +354,16 @@ public class StationRouteService {
             StationApproach approach = station == null ? null : station.approaches().stream()
                 .filter(candidate -> candidate.id().equals(route.approachId())).findFirst().orElse(null);
             TrainPosition occupant = findOccupant(route, approach, trains);
-            boolean onApproach = occupant != null && approach != null && approach.edgeId().equals(occupant.edgeId());
-            boolean onPath = occupant != null && occupies(occupant, occupancy.getOrDefault(occupant.id(), Set.of()), route);
+            String entry = route.pathEdgeIds().isEmpty() ? "" : route.pathEdgeIds().getFirst();
+            boolean previouslyEntered = ActiveStationRoute.PHASE_OCCUPIED.equals(route.phase());
+            boolean onApproach = !previouslyEntered && occupant != null && entry.equals(occupant.headEdgeId());
+            boolean onPath = occupant != null && (!onApproach || route.pathEdgeIds().size()==1)
+                    && occupies(occupant, occupancy.getOrDefault(occupant.id(), Set.of()), route);
             String nextPhase = RouteInterlock.nextPhase(onApproach, onPath);
+            boolean ownerMissing = !route.occupyingTrainId().isEmpty()
+                    && trains.stream().noneMatch(train -> train.id().equals(route.occupyingTrainId()) && !train.occupiedEdges().isEmpty());
             if (ActiveStationRoute.PHASE_DELAY.equals(route.phase())) {
-                if (onPath || onApproach) {
-                    data.replaceStationRoute(route.withPhase(nextPhase, tick, occupant == null ? "" : occupant.id()));
-                    continue;
-                }
-                if (tick >= route.releaseAtTick()) {
+                if (tick >= route.releaseAtTick() && !onPath && !ownerMissing) {
                     data.releaseStationRoute(route.id());
                     DispatchManager.rerouteCreateTrains();
                     DispatchLog.record(data, server, DispatchLog.ACTOR_SYSTEM, "route.release", route.id().toString(),
@@ -320,22 +373,15 @@ public class StationRouteService {
             }
 
             if (ActiveStationRoute.PHASE_OCCUPIED.equals(route.phase()) && occupant==null) {
+                if (ownerMissing) continue;
                 data.releaseStationRoute(route.id());
                 autoLastSeen.remove(route.id());
                 DispatchManager.rerouteCreateTrains();
                 continue;
             }
-            ActiveStationRoute updated = route.withPhase(nextPhase, tick, occupant == null ? "" : occupant.id());
-            if (ActiveStationRoute.PHASE_OCCUPIED.equals(nextPhase) && !route.lockedSections().isEmpty()) {
-                Set<UUID> remaining = RouteInterlock.sectionalUnlock(
-                    new ArrayList<>(route.pathSections()),
-                    occupancy.getOrDefault(occupant.id(), Set.of()),
-                    route.overlapSections()
-                );
-                remaining.addAll(route.overlapSections());
-                updated = updated.withLocked(remaining, tick);
-            }
-            if (!updated.phase().equals(route.phase())
+            ActiveStationRoute updated = route.withPhase(nextPhase, tick, occupant == null ? route.occupyingTrainId() : occupant.id());
+            if (onPath && !route.headings().isEmpty()) updated = clearBehindTail(updated, occupant);
+            if (!updated.phase().equals(route.phase()) || !updated.pathEdgeIds().equals(route.pathEdgeIds())
                 || !updated.lockedSections().equals(route.lockedSections())
                 || !updated.occupyingTrainId().equals(route.occupyingTrainId())) {
                 data.replaceStationRoute(updated);
@@ -361,6 +407,28 @@ public class StationRouteService {
                 autoLastSeen.put(route.id(), tick);
             }
         }
+    }
+
+    private ActiveStationRoute clearBehindTail(ActiveStationRoute route, TrainPosition train) {
+        var path = route.pathEdgeIds();
+        int tail = 0;
+        while (tail < path.size() && !train.occupiedEdges().contains(path.get(tail))) tail++;
+        if (tail == 0 || tail == path.size() || route.headings().size() != path.size()) return route;
+        var keep = path.subList(tail, path.size());
+        var crossings = new HashSet<String>();
+        for (String id : keep) {
+            var ref = findEdge(id);
+            if (ref == null) return route;
+            addCrossings(crossings, ref.edge());
+        }
+        crossings.removeAll(keep);
+        var switches = new HashMap<>(route.switches());
+        // Keep both ends of any turnout touched by the train or its remaining path.
+        switches.keySet().removeIf(node -> keep.stream().noneMatch(id -> id.startsWith(node+"~") || id.endsWith("~"+node)));
+        return new ActiveStationRoute(route.id(), route.stationId(), route.approachId(), route.trackId(), route.source(),
+                route.phase(), switches, keep, route.pathSections(), route.lockedSections(), route.overlapSections(),
+                route.changedTick(), route.releaseAtTick(), train.id(), crossings, route.couplingTarget(),
+                route.headings().subList(tail, path.size()));
     }
 
     private void applyTimetable(MinecraftServer server, DispatchSavedData data, List<TrainPosition> trains, long tick) {
@@ -455,7 +523,7 @@ public class StationRouteService {
 
     private TrainPosition findOccupant(ActiveStationRoute route, StationApproach approach, List<TrainPosition> trains) {
         for (TrainPosition train : trains) {
-
+            if (train.id().equals(route.couplingTarget()) || (!route.occupyingTrainId().isEmpty() && !train.id().equals(route.occupyingTrainId()))) continue;
             if (approach != null && route.pathEdgeIds().contains(approach.edgeId()) && approach.edgeId().equals(train.edgeId())) {
                 return train;
             }
@@ -484,12 +552,9 @@ public class StationRouteService {
             return null;
         }
         TrackNode heading = train.speed < 0 ? point.node1 : point.node2;
-        Set<String> edges = new HashSet<>();
-        for (var carriage : train.carriages) {
-            var front=carriage.getLeadingPoint(); var rear=carriage.getTrailingPoint();
-            if(front!=null && front.edge!=null) edges.add(RailIds.edge(front.edge));
-            if(rear!=null && rear.edge!=null) edges.add(RailIds.edge(rear.edge));
-        }
+        var wheels = new ArrayList<TravellingPoint>();
+        train.forEachTravellingPointBackwards((wheel, distance) -> wheels.add(wheel));
+        var edges = TrainOccupancy.collect(train.graph, wheels);
         return new TrainPosition(
             train.id.toString(), train.name.getString(), RailIds.edge(point.edge), RailIds.node(heading),
             RailIds.edge(point.edge), Set.copyOf(train.occupiedSignalBlocks.keySet()), edges
@@ -507,7 +572,7 @@ public class StationRouteService {
         return RailIds.node(firstInside ? edge.first() : edge.second());
     }
 
-    private RoutePlan findRoute(StationZone station, String sourceEdgeId, List<String> targetEdgeIds) {
+    private RoutePlan findRoute(StationZone station, String sourceEdgeId, List<String> targetEdgeIds,Set<String> unavailable, Map<String,String> fixedTurnouts) {
         EdgeRef source = findEdge(sourceEdgeId);
         Set<String> targets = new HashSet<>(targetEdgeIds);
         boolean targetInGraph = targetEdgeIds.stream()
@@ -544,6 +609,9 @@ public class StationRouteService {
                     continue;
                 }
                 String outgoingId = RailIds.edge(outgoing);
+                if(unavailable.contains(outgoingId))continue;
+                String locked=fixedTurnouts.get(RailIds.node(current.to()));
+                if(locked!=null && !locked.equals(RailIds.route(RailIds.edge(current.edge()),outgoingId)))continue;
                 if (!outgoingId.equals(sourceEdgeId) && !targets.contains(outgoingId)
                     && !insideStation(station, current.graph(), outgoing)) {
                     continue;
@@ -596,7 +664,7 @@ public class StationRouteService {
         Set<String> crossings = new HashSet<>();
         for (var segment : path) addCrossings(crossings, segment.edge());
         crossings.removeAll(pathEdgeIds);
-        return new RoutePlan(switches,pathEdgeIds,pathSections,Set.of(),Set.of(),crossings);
+        return new RoutePlan(switches,pathEdgeIds,pathSections,Set.of(),Set.of(),crossings,path.stream().map(d -> RailIds.node(d.to())).toList());
     }
 
     private void addCrossings(Set<String> crossings, TrackEdge edge) {
@@ -762,7 +830,7 @@ public class StationRouteService {
         List<String> pathEdgeIds,
         Set<UUID> pathSections,
         Set<UUID> lockedSections,
-        Set<UUID> overlapSections, Set<String> crossingEdges
+        Set<UUID> overlapSections, Set<String> crossingEdges, List<String> headings
     ) {
     }
 

@@ -12,6 +12,8 @@ public final class SignalRuntimeAccess {
     public interface Provider {
         String bindTrack(ServerLevel level, BlockPos clicked);
         default String bindTrack(ServerLevel level, BlockPos clicked, net.minecraft.world.phys.Vec3 look) { return bindTrack(level, clicked); }
+        default java.util.List<Source> sources(ServerLevel level, BlockPos pos) { return java.util.List.of(); }
+        default Indication indication(String key) { return new Indication(aspectPower(key,"forward"),""); }
         int aspectPower(String binding, String direction);
         default boolean dangerPresent(String binding) { return aspectPower(binding, "forward") >= 6; }
         default TrainSignal sampleTrain(ServerLevel level, BlockPos pos) {
@@ -40,6 +42,9 @@ public final class SignalRuntimeAccess {
             this(message,edge,section,vehicle,false);
         }
     }
+    public record Source(String key,String label,java.util.List<Vec> line) {}
+    public record Vec(double x,double y,double z) {}
+    public record Indication(int power,String destination) {}
     public record TrainSignal(String sectionId, int power) {}
 
     private static final Provider DEFAULT_PROVIDER = new Provider() {

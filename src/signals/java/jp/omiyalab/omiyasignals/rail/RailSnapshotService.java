@@ -338,7 +338,8 @@ public class RailSnapshotService {
             sections, trains, players, stations, lines, data.switchRoutes(),
             List.copyOf(data.activeStationRoutes().values()),
             new CountView(topologyCount(), sections.size(), trains.size(), players.size(), stations.size(), lines.size()),
-            signalSections.views(), data.emergencyStops(), data.timetable(), data.logs()
+            signalSections.views(), data.emergencyStops(), data.timetable(), data.logs(),data.layouts(),
+            jp.omiyalab.omiyasignals.block.OmiyaSignalBlockEntity.LOADED.stream().filter(be->be.getLevel()!=null && be.getLevel().getServer()==server).map(be->new HeadView(be.getLevel().dimension().location().toString(),be.getBlockPos().getX(),be.getBlockPos().getY(),be.getBlockPos().getZ(),be.diagramSource(),be.settings().head(),be.power(),be.destination())).toList()
         ));
     }
 
@@ -520,6 +521,7 @@ public class RailSnapshotService {
     public record CountView(int nodes, int sections, int trains, int players, int stations, int lines) {
     }
 
+    public record HeadView(String dimension,int x,int y,int z,String source,String head,int power,String destination) {}
     public record StateSnapshot(
         long topologyRevision,
         long serverTick,
@@ -535,7 +537,7 @@ public class RailSnapshotService {
         List<SignalSectionService.View> signalSections,
         Collection<DispatchSavedData.EmergencyStop> emergencyStops,
         Collection<jp.omiyalab.omiyasignals.model.TimetableEntry> timetable,
-        Collection<jp.omiyalab.omiyasignals.model.DispatchLogEntry> logs
+        Collection<jp.omiyalab.omiyasignals.model.DispatchLogEntry> logs, Map<UUID,jp.omiyalab.omiyasignals.model.YardLayout> layouts,List<HeadView> waysideHeads
     ) {
     }
 

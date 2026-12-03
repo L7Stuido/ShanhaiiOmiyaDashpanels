@@ -39,13 +39,15 @@ public record SignalSection(UUID id, String name, String direction, String start
         return endpointIds.isEmpty() ? List.of(startNodeId, endNodeId) : endpointIds;
     }
 
+    public boolean bidirectional() { return "both".equals(direction); }
+
     public boolean isExit(String vertex) {
-        return "down".equals(direction) ? vertex.equals(startNodeId)
+        return bidirectional() ? boundaries().contains(vertex) : "down".equals(direction) ? vertex.equals(startNodeId)
                 : !vertex.equals(startNodeId) && boundaries().contains(vertex);
     }
 
     public boolean isEntry(String vertex) {
-        return "down".equals(direction) ? !vertex.equals(startNodeId) && boundaries().contains(vertex)
+        return bidirectional() ? boundaries().contains(vertex) : "down".equals(direction) ? !vertex.equals(startNodeId) && boundaries().contains(vertex)
                 : vertex.equals(startNodeId);
     }
 

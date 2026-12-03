@@ -26,6 +26,7 @@ public final class OmiyaClientEvents {
     private OmiyaClientEvents() {}
 
     static {
+        jp.omiyalab.omiyasignals.network.WaysidePackets.openClient=SignalEditor::open;
         OmiyaNetwork.webUiClientHandler = OmiyaClientEvents::openWebUi;
         OmiyaNetwork.webReply = packet -> {
             if (console != null) console.reply(packet);
@@ -74,6 +75,45 @@ public final class OmiyaClientEvents {
         } catch (RuntimeException ignored) {
         }
         return "127.0.0.1";
+    }
+
+    @SubscribeEvent
+    public static void drawSource(net.neoforged.neoforge.client.event.RenderLevelStageEvent event) {
+        if (event.getStage()!=net.neoforged.neoforge.client.event.RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) return;
+        var line=SignalEditor.highlight();
+        if (line.isEmpty()) return;
+        var camera=event.getCamera().getPosition();
+        var stack=event.getPoseStack();
+        stack.pushPose();
+        stack.translate(-camera.x,.24-camera.y,-camera.z);
+        var buffers=Minecraft.getInstance().renderBuffers().bufferSource();
+        var layer=net.minecraft.client.renderer.RenderType.lines();
+        var vertices=buffers.getBuffer(layer);
+        var end=line.getLast();
+        net.minecraft.client.renderer.LevelRenderer.renderLineBox(stack,vertices,
+                new net.minecraft.world.phys.AABB(end.x()-.12,end.y()-.12,end.z()-.12,end.x()+.12,end.y()+.12,end.z()+.12),1,.82f,.18f,1);
+        for(int i=1;i<line.size();i++){
+            var a=line.get(i-1);var b=line.get(i);
+            var start=new net.minecraft.world.phys.Vec3(a.x(),a.y(),a.z());
+            var tip=new net.minecraft.world.phys.Vec3(b.x(),b.y(),b.z());
+            drawLine(stack.last(),vertices,start,tip);
+            if(i==line.size()-1){
+                var dir=tip.subtract(start).normalize();
+                var side=new net.minecraft.world.phys.Vec3(dir.z,0,-dir.x).scale(.32);
+                var foot=tip.subtract(dir.scale(.8));
+                drawLine(stack.last(),vertices,foot.add(side),tip);
+                drawLine(stack.last(),vertices,foot.subtract(side),tip);
+            }
+        }
+        buffers.endBatch(layer);
+        stack.popPose();
+    }
+
+    private static void drawLine(com.mojang.blaze3d.vertex.PoseStack.Pose pose,com.mojang.blaze3d.vertex.VertexConsumer v,
+            net.minecraft.world.phys.Vec3 a, net.minecraft.world.phys.Vec3 b) {
+        var d=b.subtract(a).normalize();
+        for(var p:java.util.List.of(a,b))
+            v.addVertex(pose,(float)p.x,(float)p.y,(float)p.z).setColor(80,255,219,255).setNormal(pose,(float)d.x,(float)d.y,(float)d.z);
     }
 
     /** Opens the ATS-S name editor before vanilla tries to use the held item. */

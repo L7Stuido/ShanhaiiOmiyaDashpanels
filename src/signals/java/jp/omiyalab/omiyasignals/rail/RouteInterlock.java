@@ -41,8 +41,7 @@ public final class RouteInterlock {
 
     public static boolean immediateReleaseAllowed(String phase) {
         return phase == null
-            || ActiveStationRoute.PHASE_SET.equals(phase)
-            || ActiveStationRoute.PHASE_DELAY.equals(phase);
+            || ActiveStationRoute.PHASE_SET.equals(phase);
     }
 
     public static Set<UUID> sectionalUnlock(List<UUID> orderedPath, Set<UUID> occupied, Set<UUID> overlap) {

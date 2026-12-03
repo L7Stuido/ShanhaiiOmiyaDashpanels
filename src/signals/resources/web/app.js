@@ -760,311 +760,213 @@ function currentSelectedStation() {
 
 // Build a topology-based eight-direction schematic and retain a path for each
 // source segment so selection and signal state still map to real track ids.
-function stationLayout(segments, width, height) {
-
-  const links = [], nodes = new Map(), chains = [], paths = new Map();
-
-  const pointKey = (s, end) => {
-
-    const f = end ? s.endFraction ?? 1 : s.startFraction ?? 0;
-
-    return f === 0 ? s.fromNodeId : f === 1 ? s.toNodeId : s.edgeId + "#" + f;
-
-  };
-
-  for (const s of segments) {
-
-    if (s.points.length < 2) continue;
-
-    const a = pointKey(s,false), b = pointKey(s,true), link = {s,a,b};
-
-    for (const id of [a,b]) {
-
-      if (!nodes.has(id)) nodes.set(id,[]);
-
-      nodes.get(id).push(link);
-
+function stationLayout(segments, width, height, configuration) {
+  const cfg=configuration || {lanes:{},nodes:{},straight:{}};
+  const paths=new Map(), nodes=new Map(), links=[], chains=[];
+  paths.handles=new Map(); paths.lanes=new Map();
+  const endKey=(s,f)=>f===0?s.fromNodeId:f===1?s.toNodeId:s.edgeId+"#"+f;
+  for(const s of segments){
+    if(s.points.length<2)continue;
+    const a=endKey(s,s.startFraction??0), b=endKey(s,s.endFraction??1);
+    const l={a,b,s,length:0};
+    for(let i=1;i<s.points.length;i++){
+      const p=s.points[i-1],q=s.points[i];l.length+=Math.hypot(q.x-p.x,q.z-p.z,(q.y||0)-(p.y||0));
     }
-
-    links.push(link);
-
+    for(const [id,p] of [[a,s.points[0]],[b,s.points.at(-1)]]){
+      if(!nodes.has(id))nodes.set(id,{id,p,legs:[]});
+      nodes.get(id).legs.push(l);
+    }
+    links.push(l);
   }
-
-  const used = new Set();
-
-  function walk(first, start) {
-
-    const points = [], intervals = [], meters = [];
-
-    let id = start, link = first, length = 0;
-
-    while (link && !used.has(link)) {
-
-      used.add(link);
-
-      const forward = link.a === id, raw = forward ? link.s.points : [...link.s.points].reverse();
-
-      const begin = length;
-
-      for (const p of raw) {
-
-        const prev = points.at(-1);
-
-        const gap = prev ? Math.hypot(p.x-prev.x,p.z-prev.z,p.y-prev.y) : 0;
-
-        if (prev && gap < 1e-6) continue;
-
-        length += gap;
-
-        points.push(p); meters.push(length);
-
-      }
-
-      intervals.push({s:link.s, begin, end:length,forward});
-
-      id = forward ? link.b : link.a;
-
-      const adjacent = nodes.get(id);
-
-      link = adjacent.length === 2 ? adjacent.find(e=>!used.has(e)) : null;
-
+  const used=new Set();
+  function trace(start,first){
+    let id=start,leg=first;
+    const chain={start,parts:[],length:0};chains.push(chain);
+    while(leg&&!used.has(leg)){
+      used.add(leg);leg.chain=chain;
+      const forward=leg.a===id;
+      chain.parts.push({leg,forward,begin:chain.length});chain.length+=leg.length;
+      id=forward?leg.b:leg.a;
+      const next=nodes.get(id).legs;
+      leg=next.length===2?next.find(l=>!used.has(l)):null;
     }
-
-    if (points.length < 2) return;
-
-    const anchors = new Set([0, points.length-1]);
-
-    const tolerance = Math.min(18,Math.max(1.2,length*.065));
-
-    const ranges = [[0,points.length-1]];
-
-    while (ranges.length) {
-
-      const [a,b] = ranges.pop(), p=points[a], q=points[b], dx=q.x-p.x, dz=q.z-p.z;
-
-      let best=tolerance, cut=-1;
-
-      for(let i=a+1;i<b;i++){
-
-        const v=points[i], t=Math.max(0,Math.min(1,((v.x-p.x)*dx+(v.z-p.z)*dz)/(dx*dx+dz*dz||1)));
-
-        const error=Math.hypot(v.x-p.x-t*dx,v.z-p.z-t*dz);
-
-        if(error>best){best=error;cut=i;}
-
-      }
-
-      if(cut>=0){anchors.add(cut);ranges.push([a,cut],[cut,b]);}
-
-    }
-
-    chains.push({start,end:id,points,meters,intervals,anchors:[...anchors].sort((a,b)=>a-b)});
-
+    chain.end=id;chain.key=chain.parts.map(p=>p.leg.s.edgeId||p.leg.a+"~"+p.leg.b).sort()[0];
+    chain.parent=chain;
   }
-
-  for (const [id,adjacent] of nodes) if(adjacent.length!==2)
-
-    for(const link of adjacent) if(!used.has(link)) walk(link,id);
-
-  for(const link of links) if(!used.has(link)) walk(link,link.a);
-
-
-
-  // Open chains can usually be straightened between junctions. Keep intermediate
-
-  // anchors on rings, return curves and parallel alternatives with the same ends.
-
-  const parallel=new Map();
-
-  for(const ch of chains){
-
-    const key=JSON.stringify([ch.start,ch.end].sort());
-
-    parallel.set(key,(parallel.get(key)||0)+1);
-
+  for(const n of nodes.values())if(n.legs.length!==2)for(const l of n.legs)if(!used.has(l))trace(n.id,l);
+  for(const l of links)if(!used.has(l))trace(l.a,l);
+  if(!links.length)return paths;
+  function root(c){while(c.parent!==c){c.parent=c.parent.parent;c=c.parent;}return c;}
+  function tangent(n,l){
+    const pts=l.s.points, p=n.id===l.a?pts[1]:pts.at(-2);
+    const dx=p.x-n.p.x,dz=p.z-n.p.z,mag=Math.hypot(dx,dz)||1;
+    return [dx/mag,dz/mag];
   }
-
-  for(const ch of chains){
-
-    const p=ch.points[0], q=ch.points.at(-1);
-
-    const count=parallel.get(JSON.stringify([ch.start,ch.end].sort()));
-
-    const dx=q.x-p.x,dz=q.z-p.z,distance=Math.hypot(dx,dz);
-
-    if(count===1 && ch.start!==ch.end && distance>.5*ch.meters.at(-1)) {
-
-      ch.anchors=[0,ch.points.length-1];
-
-    } else if(count>1 && distance && ch.anchors.length===2){
-
-      // A shallow siding can fall below the simplification tolerance. Keep its
-
-      // greatest lateral offset so the two usable tracks remain distinguishable.
-
-      let widest=.001,at=-1;
-
-      for(let i=1;i<ch.points.length-1;i++){
-
-        const v=ch.points[i], offset=Math.abs(dx*(v.z-p.z)-dz*(v.x-p.x))/distance;
-
-        if(offset>widest){widest=offset;at=i;}
-
-      }
-
-      if(at>=0) ch.anchors.splice(1,0,at);
-
+  for(const n of nodes.values()){
+    if(n.legs.length<3)continue;
+    let score=Infinity,pair;
+    const preferred=cfg.straight[n.id]||[];
+    for(let i=0;i<n.legs.length;i++)for(let j=i+1;j<n.legs.length;j++){
+      const a=n.legs[i],b=n.legs[j],u=tangent(n,a),v=tangent(n,b);
+      const value=preferred.includes(a.s.edgeId)&&preferred.includes(b.s.edgeId)?-2:u[0]*v[0]+u[1]*v[1];
+      if(value<score){pair=[a,b];score=value;}
     }
-
+    if(pair){root(pair[1].chain).parent=root(pair[0].chain);n.main=pair[0].chain;}
   }
-
-  // Rotate the dominant track direction onto the horizontal grid, then independently
-
-  // compress station length and fan out neighbouring tracks.
-
-  let xx=0, zz=0, xz=0;
-
-  for(const {points,anchors} of chains) for(let i=1;i<anchors.length;i++){
-
-    const a=points[anchors[i-1]], b=points[anchors[i]], x=b.x-a.x, z=b.z-a.z, d=Math.hypot(x,z)||1;
-
-    xx+=x*x/d;zz+=z*z/d;xz+=x*z/d;
-
+  let xx=0,xz=0,zz=0;
+  for(const l of links){const a=nodes.get(l.a).p,b=nodes.get(l.b).p,dx=b.x-a.x,dz=b.z-a.z,len=Math.hypot(dx,dz)||1;
+    xx+=dx*dx/len;xz+=dx*dz/len;zz+=dz*dz/len;}
+  const angle=.5*Math.atan2(2*xz,xx-zz),cos=Math.cos(angle),sin=Math.sin(angle);
+  const groupMap=new Map();
+  for(const c of chains){
+    const r=root(c);
+    if(!groupMap.has(r))groupMap.set(r,{key:c.key,across:0,weight:0});const g=groupMap.get(r);
+    if(c.key<g.key)g.key=c.key;
+    for(const part of c.parts){const pts=part.leg.s.points;
+      for(const p of pts){g.across+=p.z*cos-p.x*sin;g.weight++;}}
+    c.group=g;
   }
-
-  const angle=.5*Math.atan2(2*xz,xx-zz), c=Math.cos(angle), s=Math.sin(angle);
-
-  const coords=p=>[p.x*c+p.z*s, p.z*c-p.x*s];
-
-  const projected=chains.flatMap(ch=>ch.anchors.map(i=>coords(ch.points[i])));
-
-  if(!projected.length) return paths;
-
-  function axis(index) {
-
-    const values=[...new Set(projected.map(p=>p[index]))].sort((a,b)=>a-b);
-
-    const slots=new Map(); let slot=0, prev=values[0];
-
-    for(const v of values){
-
-      const gap=v-prev;
-
-      if(gap>.25){ slot+=Math.max(1, Math.min(8,Math.round(Math.sqrt(gap))));prev=v; }
-
-      slots.set(v,slot);
-
-    }
-
-    return {slots,span:slot};
-
+  const groups=[...groupMap.values()].sort((a,b)=>a.across/a.weight-b.across/b.weight || a.key.localeCompare(b.key));
+  groups.forEach((g,i)=>g.y=i*4+(cfg.lanes[g.key]||0));
+  const ends=[...nodes.values()].filter(n=>n.legs.length!==2 || chains.some(c=>c.start===n.id&&c.end===n.id));
+  const ordered=ends.sort((a,b)=>(a.p.x-b.p.x)*cos+(a.p.z-b.p.z)*sin || a.id.localeCompare(b.id));
+  let last=-Infinity,slot=0;
+  for(const n of ordered){
+    const along=n.p.x*cos+n.p.z*sin;
+    if(Number.isFinite(last)&&along-last>.2)slot+=Math.max(6,Math.min(16,Math.sqrt(along-last)*2));
+    n.x=slot+(cfg.nodes[n.id]||0);n.y=(n.main||n.legs[0].chain).group.y;last=along;
   }
-
-  const xAxis=axis(0), yAxis=axis(1);
-
-  const unit=Math.max(.1,Math.min((width-50)/Math.max(1,xAxis.span),(height-50)/Math.max(1,yAxis.span)));
-
-  const project=p=>{const [x,y]=coords(p);return {x:(width-xAxis.span*unit)/2+xAxis.slots.get(x)*unit,
-
-    y:(height-yAxis.span*unit)/2+yAxis.slots.get(y)*unit};};
-
-  for(const ch of chains){
-
-    const vertices=[];
-
-    const projectedAnchors=ch.anchors.map(i=>project(ch.points[i]));
-
-    // A free approach stub needs only one of the eight headings. Junctions stay fixed.
-
-    if(projectedAnchors.length===2 && ch.start!==ch.end &&
-
-        (nodes.get(ch.start).length===1 || nodes.get(ch.end).length===1)){
-
-      const free=nodes.get(ch.end).length===1?1:0, a=projectedAnchors[1-free], b=projectedAnchors[free];
-
-      const dx=b.x-a.x,dy=b.y-a.y,theta=Math.round(Math.atan2(dy,dx)/(Math.PI/4))*Math.PI/4;
-
-      const ux=Math.cos(theta),uy=Math.sin(theta);
-
-      let reach=dx*ux+dy*uy;
-
-      if(Math.abs(ux)>1e-6) reach=Math.min(reach,((ux>0?width-24:24)-a.x)/ux);
-
-      if(Math.abs(uy)>1e-6) reach=Math.min(reach,((uy>0?height-24:24)-a.y)/uy);
-
-      // Two different approach stubs must not collapse into the same ray.
-
-      const occupied=chains.some(other=>{
-
-        if(other===ch)return false;
-
-        const joint=free===1?ch.start:ch.end;
-
-        const side=other.start===joint?1:other.end===joint?other.anchors.length-2:-1;
-
-        if(side<0)return false;
-
-        const c=project(other.points[other.anchors[side]]);
-
-        const angle=Math.atan2(c.y-a.y,c.x-a.x);
-
-        return Math.cos(angle-theta)>Math.cos(Math.PI/8+.001);
-
-      });
-
-      if(!occupied && reach>unit*.5) projectedAnchors[free]={x:a.x+ux*reach,y:a.y+uy*reach};
-
+  const lines=[],all=[];
+  for(const c of chains){
+    const a=nodes.get(c.start),b=nodes.get(c.end),y=c.group.y,sign=b.x>=a.x?1:-1;
+    let points;
+    if(a===b){
+      points=[a,{x:a.x+6,y:a.y},{x:a.x+9,y:a.y+3},{x:a.x+6,y:a.y+6},{x:a.x,y:a.y+6},{x:a.x-3,y:a.y+3},a];
+    }else{
+      const reach=Math.abs(b.x-a.x),da=Math.abs(a.y-y),db=Math.abs(b.y-y);
+      points=[a];
+      if(da+db<=reach){if(da)points.push({x:a.x+sign*da,y});if(db)points.push({x:b.x-sign*db,y});}
+      else {const mid=octilinearBend(a,b);if(mid)points.push(mid);}
+      points.push(b);
     }
-
-    const siding=ch.start!==ch.end && parallel.get(JSON.stringify([ch.start,ch.end].sort()))>1;
-
-    for(let i=0;i<ch.anchors.length;i++){
-
-      const k=ch.anchors[i], p=projectedAnchors[i], m=ch.meters[k];
-
-      if(vertices.length){
-
-        const a=vertices.at(-1);
-
-        const bend=siding && i===1 ? octilinearBend(p,a) : octilinearBend(a,p);
-
-        if(bend){const d=Math.hypot(bend.x-a.x,bend.y-a.y), e=Math.hypot(p.x-bend.x,p.y-bend.y);
-
-          vertices.push({...bend,m:a.m+(m-a.m)*d/(d+e)});}
-
-      }
-
-      vertices.push({...p,m});
-
-    }
-
-    function at(m){
-
-      const i=vertices.findIndex(v=>v.m>=m);
-
-      if(i<=0)return vertices[i<0?vertices.length-1:0];
-
-      const a=vertices[i-1],b=vertices[i],t=(m-a.m)/(b.m-a.m||1);
-
-      return {x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t};
-
-    }
-
-    for(const {s,begin,end,forward} of ch.intervals){
-
-      const verticesOnSegment=[at(begin),...vertices.filter(v=>v.m>begin&&v.m<end),at(end)];
-
-      paths.set(s,forward?verticesOnSegment:verticesOnSegment.reverse());
-
-    }
-
+    lines.push({c,points});all.push(...points);
   }
-
+  let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
+  for(const p of all){minX=Math.min(minX,p.x);maxX=Math.max(maxX,p.x);minY=Math.min(minY,p.y);maxY=Math.max(maxY,p.y);}
+  const unit=Math.max(.1,Math.min((width-54)/Math.max(1,maxX-minX),(height-54)/Math.max(1,maxY-minY),28));
+  const project=p=>({x:width/2+(p.x-(minX+maxX)/2)*unit,y:height/2+(p.y-(minY+maxY)/2)*unit});
+  paths.unit=unit;
+  for(const n of ends)if(n.legs.length>=3)paths.handles.set(n.id,{...project(n),edges:n.legs.map(l=>l.s.edgeId)});
+  for(const {c,points} of lines){
+    const q=points.map(project),length=[0];
+    for(let i=1;i<q.length;i++)length.push(length[i-1]+Math.hypot(q[i].x-q[i-1].x,q[i].y-q[i-1].y));
+    const pos=m=>{let i=1;while(i<q.length-1&&length[i]<m)i++;
+      const t=(m-length[i-1])/(length[i]-length[i-1]||1);return {x:q[i-1].x+t*(q[i].x-q[i-1].x),y:q[i-1].y+t*(q[i].y-q[i-1].y)};};
+    for(const {leg,forward,begin} of c.parts){
+      const factor=length.at(-1)/(c.length||1),a=begin*factor,b=(begin+leg.length)*factor;
+      const part=[pos(a),...q.filter((_,i)=>length[i]>a&&length[i]<b),pos(b)];
+      paths.set(leg.s,forward?part:part.reverse());paths.lanes.set(leg.s,c.group.key);
+    }
+  }
   return paths;
-
 }
 
 let cachedStationLayout;
+let yardStation="",yardDraft=null,yardDrag=null,yardStraight=null,yardPreview=null;
+let yardTrack=null, yardConflict=null, yardRequest=0, yardHeads=[];
+let yardZoom=1,yardPan={x:0,y:0};
+const emptyYard=()=>({revision:0,lanes:{},nodes:{},straight:{}});
+function yardHit(e){
+  const layout=cachedStationLayout?.layout;if(!layout)return {};
+  const rect=schematicCanvas.getBoundingClientRect(), x=(e.clientX-rect.left-yardPan.x)/yardZoom,y=(e.clientY-rect.top-yardPan.y)/yardZoom;
+  if(!yardDraft){
+    const head=yardHeads.find(h=>Math.hypot(x-h.x,y-h.y)<=8/yardZoom);
+    if(head)return {seg:head.seg,head};
+  }
+  let nearest=null,best=12/yardZoom;
+  for(const [id,n] of layout.handles)if(Math.hypot(x-n.x,y-n.y)<8/yardZoom)return {node:id,handle:n};
+  for(const [seg,path] of layout)for(let i=1;i<path.length;i++){
+    const a=path[i-1],b=path[i],dx=b.x-a.x,dy=b.y-a.y;
+    const t=Math.max(0,Math.min(1,((x-a.x)*dx+(y-a.y)*dy)/(dx*dx+dy*dy||1)));
+    const d=Math.hypot(x-a.x-t*dx,y-a.y-t*dy);
+    if(d<best){best=d;nearest=seg;}
+  }
+  return {seg:nearest,lane:nearest&&layout.lanes.get(nearest)};
+}
+document.getElementById("yardEdit").onclick=()=>{
+  const station=currentSelectedStation();if(!station||state.session?.readOnly)return;
+  yardDraft=yardDraft?null:structuredClone(state.live.layouts?.[station.id]||emptyYard());yardStraight=null;
+  if(yardDraft)notify("上下拖股道，左右拖道岔。右键道岔后依次点选两条直股。");
+  drawStationSchematic();
+};
+document.getElementById("yardSave").onclick=async()=>{
+  if(!yardDraft)return;
+  try{await api("/api/v1/station-layout",{method:"POST",body:JSON.stringify({...yardDraft,stationId:yardStation})});
+    yardDraft=null;await loadState();drawStationSchematic();notify("站场图已保存");}catch(error){notify(error.message,true);}
+};
+document.getElementById("yardExpand").onclick=()=>{stationSchematic.classList.toggle("expanded");drawStationSchematic();};
+schematicCanvas.addEventListener("wheel",e=>{
+  e.preventDefault();const r=schematicCanvas.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
+  const next=Math.max(.5,Math.min(6,yardZoom*Math.exp(-e.deltaY*.0015)));
+  yardPan={x:x-(x-yardPan.x)*next/yardZoom,y:y-(y-yardPan.y)*next/yardZoom};yardZoom=next;drawStationSchematic();
+},{passive:false});
+schematicCanvas.addEventListener("contextmenu",e=>{
+  e.preventDefault();const hit=yardHit(e);
+  if(yardDraft&&hit.node){yardStraight={id:hit.node,edges:hit.handle.edges,pair:[]};notify("依次点选应贯通为直股的两条岔肢");}
+});
+schematicCanvas.addEventListener("pointerdown",e=>{
+  if(e.button===2)return;
+  const hit=yardHit(e);
+  if(yardDraft&&yardStraight){
+    const edge=hit.seg?.edgeId;
+    if(!yardStraight.edges.includes(edge)){notify("请点击这个道岔相邻的轨段",true);return;}
+    if(!yardStraight.pair.includes(edge))yardStraight.pair.push(edge);
+    if(yardStraight.pair.length===2){yardDraft.straight[yardStraight.id]=yardStraight.pair;yardStraight=null;drawStationSchematic();}
+    return;
+  }
+  let key=hit.node||hit.lane, group=hit.node?"nodes":"lanes";
+  const move=yardDraft&&key&&e.button===0;
+  yardDrag={x:e.clientX,y:e.clientY,key,group,move,old:move?(yardDraft[group][key]||0):0,pan:{...yardPan},hit,
+    unit:(cachedStationLayout?.layout.unit||1)*yardZoom};
+  schematicCanvas.setPointerCapture(e.pointerId);
+});
+schematicCanvas.addEventListener("pointermove",e=>{
+  if(!yardDrag)return;
+  const d=yardDrag,dx=e.clientX-d.x,dy=e.clientY-d.y;
+  if(d.move)yardDraft[d.group][d.key]=Math.max(-4096,Math.min(4096,d.old+Math.round((d.group==="nodes"?dx:dy)/d.unit)));
+  else yardPan={x:d.pan.x+dx,y:d.pan.y+dy};
+  drawStationSchematic();
+});
+schematicCanvas.addEventListener("pointerup",e=>{
+  const d=yardDrag;yardDrag=null;
+  if(!d||yardDraft||state.session?.readOnly||Math.hypot(e.clientX-d.x,e.clientY-d.y)>4)return;
+  const station=currentSelectedStation(),edge=d.hit.seg?.edgeId;
+  if(!station||!edge)return;
+  const track=station.tracks.find(t=>trackEdgeIds(t).includes(edge));
+  const entry=station.approaches.find(a=>a.edgeId===edge);
+  if(entry && yardTrack){previewYardRoute(station,yardTrack,entry.id,true);return;}
+  if(track && state.stationRouteApproach){previewYardRoute(station,track.id);return;}
+  yardPreview=null;yardConflict=null;yardRequest++;
+  if(entry){state.stationRouteApproach=entry.id;yardTrack=null;notify(entry.name+" · 请选择接车股道");}
+  else if(track){yardTrack=track.id;state.stationRouteApproach=null;notify(track.name+" · 请选择发车出口");}
+  drawStationSchematic();
+});
+schematicCanvas.addEventListener("pointercancel",()=>yardDrag=null);
+async function previewYardRoute(station,trackId,approachId=state.stationRouteApproach,departure=false){
+  const seq=++yardRequest;yardConflict=null;
+  const request={stationId:station.id,approachId,trackId,departure,coupling:!departure && !!document.getElementById("couplingRoute")?.checked};
+  try{
+    const route=await api("/api/v1/station-routes/preview",{method:"POST",body:JSON.stringify(request)});
+    if(seq!==yardRequest || yardStation!==station.id)return;
+    if(route.conflict){yardConflict=route.conflict;throw new Error(route.message);}
+    yardPreview={...request,path:route.pathEdgeIds};drawStationSchematic();
+    const button=document.getElementById("yardOpen");button.hidden=false;
+    button.onclick=async()=>{if(!yardPreview)return;const body={...yardPreview};yardPreview=null;yardTrack=null;state.stationRouteApproach=null;button.hidden=true;
+      await mutate("/api/v1/station-routes/open",body,"进路已开放",()=>refreshStationEditor(station.id));drawStationSchematic();};
+    notify("已高亮预计经由，点击「开放」办理");
+  }catch(error){if(seq!==yardRequest)return;yardPreview=null;document.getElementById("yardOpen").hidden=true;notify(error.message,true);drawStationSchematic();}
+}
+
 function drawStationSchematic() {
   if (stationSchematic.hidden || !state.topology) return;
   const station = currentSelectedStation();
@@ -1104,7 +1006,14 @@ function drawStationSchematic() {
   }
   schematicCtx.restore();
 
+  if(yardStation!==station.id){yardStation=station.id;yardTrack=null;yardConflict=null;yardRequest++;yardDraft=null;yardPreview=null;yardStraight=null;yardDrag=null;yardZoom=1;yardPan={x:0,y:0};}
+  document.getElementById("yardEdit").disabled=!!state.session?.readOnly;
+  document.getElementById("yardEdit").textContent=yardDraft?"撤销编辑":"编辑";
+  document.getElementById("yardSave").hidden=!yardDraft;
+  document.getElementById("yardOpen").hidden=!yardPreview;
+  yardHeads=[];
   if (!segments.length) {
+    cachedStationLayout=null;
     schematicCtx.fillStyle = "#687681";
     schematicCtx.font = "12px Segoe UI";
     schematicCtx.textAlign = "center";
@@ -1112,11 +1021,13 @@ function drawStationSchematic() {
     return;
   }
 
-  const layoutKey=JSON.stringify([station.id,polygon,[...configuredEdges],rect.width,rect.height]);
+  const cfg=yardDraft||state.live.layouts?.[station.id]||emptyYard();
+  const layoutKey=JSON.stringify([station.id,polygon,[...configuredEdges],rect.width,rect.height,cfg]);
   if(cachedStationLayout?.topology!==state.topology || cachedStationLayout.key!==layoutKey){
-    cachedStationLayout={topology:state.topology,key:layoutKey,layout:stationLayout(segments,rect.width,rect.height)};
+    cachedStationLayout={topology:state.topology,key:layoutKey,layout:stationLayout(segments,rect.width,rect.height,cfg)};
   }
   const layout=cachedStationLayout.layout;
+  schematicCtx.translate(yardPan.x,yardPan.y);schematicCtx.scale(yardZoom,yardZoom);
   const approachEdges = new Set((station.approaches || []).map(item => item.edgeId));
   const trackEdges = new Set((station.tracks || []).flatMap(trackEdgeIds));
   const routes = stationRoutes(station.id);
@@ -1130,9 +1041,13 @@ function drawStationSchematic() {
     if (trackEdges.has(segment.edgeId)) { color = "#51b8d8"; width = 4; priority = 2; }
     if (section?.routeLocked) { color = "#e34b4b"; width = 4.5; priority = 3; }
     if (routeEdges.has(segment.edgeId)) { color = "#55c878"; width = 5.5; priority = 4; }
+    if (yardPreview?.path.includes(segment.edgeId)) {color="#77ccff";width=5;priority=4;}
     if (editingEdges.has(segment.edgeId)) { color = "#d5f8ff"; width = 7; priority = 5; }
     if (routes.some(r=>r.crossingEdges?.includes(segment.edgeId))) { color="#e34b4b"; width=4.5; }
     if (section?.occupied) { color="#f0b84b"; width=5; }
+    if(yardConflict && (segment.edgeId===yardConflict.edge || [segment.fromNodeId,segment.toNodeId].includes(yardConflict.node))) {
+      color="#ff505b";width=7;priority=6;
+    }
     return { segment, color, width, priority, elevation:segment.points.reduce((n,p)=>n+p.y,0)/segment.points.length };
   }).sort((left, right) => left.elevation-right.elevation || left.priority-right.priority);
 
@@ -1158,6 +1073,35 @@ function drawStationSchematic() {
     schematicCtx.restore();
   }
 
+  if(yardDraft)for(const [id,n] of layout.handles){
+    schematicCtx.fillStyle=yardStraight?.id===id?"#ffcc6d":"#c3ddff";schematicCtx.fillRect(n.x-3,n.y-3,6,6);
+  }
+  for(const route of routes)for(let i=0;i<route.pathEdgeIds.length;i++){
+    const edge=route.pathEdgeIds[i],seg=segments.find(s=>s.edgeId===edge),path=seg&&layout.get(seg);
+    if(!path?.length||!route.headings?.[i])continue;
+    const a=path[0],b=path.at(-1),heading=route.headings[i]===seg.toNodeId?1:-1,angle=Math.atan2((b.y-a.y)*heading,(b.x-a.x)*heading);
+    schematicCtx.save();schematicCtx.translate((a.x+b.x)/2,(a.y+b.y)/2);schematicCtx.rotate(angle);schematicCtx.fillStyle="#d5ffd9";
+    schematicCtx.beginPath();schematicCtx.moveTo(5,0);schematicCtx.lineTo(-3,-3);schematicCtx.lineTo(-3,3);schematicCtx.fill();schematicCtx.restore();
+  }
+  for(const head of state.live.waysideHeads||[]){
+    if(head.dimension!==station.dimension)continue;
+    const fields=head.source.split(";"),entry=station.approaches.find(a=>a.id===fields[2]);
+    const track=station.tracks.find(t=>t.id===fields[2]);
+    let edge=fields[0]==="s"?fields[2]:fields[0]==="r"&&station.id===fields[1]?entry?.edgeId:null;
+    const section=state.live.signalSections?.find(s=>s.id===head.source);
+    const candidates=segments.filter(s=>s.edgeId===edge||section?.edgeIds.includes(s.edgeId)||fields[0]==="d" && station.id===fields[1] && track && trackEdgeIds(track).includes(s.edgeId));
+    let nearest=null,distance=Infinity,t=0;
+    for(const seg of candidates)for(let i=0;i<seg.points.length;i++){
+      const p=seg.points[i],d=Math.hypot(p.x-head.x,p.z-head.z,(p.y||0)-head.y);
+      if(d<distance){distance=d;nearest=seg;t=i/(seg.points.length-1||1);}
+    }
+    if(!nearest || (distance>80 && !pointInPolygon(head.x,head.z,polygon)))continue;
+    const path=layout.get(nearest);if(!path)continue;
+    const a=path[0],b=path.at(-1),x=a.x+(b.x-a.x)*t,y=a.y+(b.y-a.y)*t-9;
+    schematicCtx.beginPath();schematicCtx.arc(x,y,4,0,Math.PI*2);schematicCtx.fillStyle=({0:"#4ff2a4",3:"#d5e66e",6:"#ffd45d",9:"#ff5c63"})[head.power];schematicCtx.fill();
+    yardHeads.push({x,y,seg:nearest});
+    schematicCtx.fillText((entry?.name||track?.name||section?.name||head.head.toUpperCase())+" "+(head.destination||""),x+6,y);
+  }
   for(const signal of state.topology.signals||[]){
     const segment=segments.find(s=>s.edgeId===signal.edgeId && (() => {
       const f=s.fromNodeId===signal.fromNodeId?signal.fraction:1-signal.fraction;
@@ -1273,7 +1217,7 @@ function updateLists() {
     color: section.color || defaultSignalColor,
     aspect: signalAspect(section),
     name: section.name,
-    meta: `${section.direction === "down" ? "下行" : "上行"} · ${aspectName(signalAspect(section))}`,
+    meta: `${section.direction === "both" ? "不定向" : section.direction === "down" ? "下行" : "上行"} · ${aspectName(signalAspect(section))}`,
     select: () => select("signalSection", section),
   }), section => {
     const station = stationsById.get(section.stationId);
@@ -1613,7 +1557,7 @@ function showSignalSectionEditor(section = null) {
       <div class="field"><label for="signalGroup">区间分组</label><input id="signalGroup" list="groupOptions" maxlength="64" placeholder="未分组" value="${escapeAttr(draft.group || "")}"></div>
       ${groupOptionsHtml()}
       <div class="field"><label for="signalColor">区间标记色</label><input id="signalColor" type="color" value="${escapeAttr(draft.color || defaultSignalColor)}"></div>
-      <div class="field"><label for="signalDirection">行车方向</label><select id="signalDirection"><option value="up">上行：首点 → 其余端点</option><option value="down">下行：其余端点 → 首点</option></select></div>
+      <div class="field"><label for="signalDirection">行车方向</label><select id="signalDirection"><option value="up">上行：首点 → 其余端点</option><option value="down">下行：其余端点 → 首点</option><option value="both">不定向（随进路）</option></select></div>
       <div class="field"><label>区间端点</label><div id="signalEndpoints"></div>
         <button class="secondary" type="button" id="pickSignalPoints">在地图上选取端点</button>
         <p class="muted">沿轨道点选，区间合并每对端点之间按轨道长度计算的最短路径。首点为上行起点。再次点击已选点可移除，按住 Alt 可贴近已有端点选点。</p>
@@ -1928,7 +1872,7 @@ function showStationEditor(station, draft = false) {
         <div class="station-route-options" id="stationApproachRoutes">
           ${approaches.map(item => `<button class="route-chip ${state.stationRouteApproach === item.id ? "selected" : ""}" data-approach-route="${item.id}">${item.direction === "up" ? "上行" : "下行"} · ${escapeHtml(item.name)}</button>`).join("") || `<div class="list-empty">尚未配置上/下行线路</div>`}
         </div>
-        <div class="station-route-options" id="stationTrackRoutes">
+        <label><input type="checkbox" id="couplingRoute"> 连挂进路（允许目标车辆占用股道）</label><div class="station-route-options" id="stationTrackRoutes">
           ${tracks.map(item => `<button class="route-chip track" data-track-route="${item.id}">${escapeHtml(item.name)}</button>`).join("") || `<div class="list-empty">尚未配置股道</div>`}
         </div>
         ${routes.length ? `<button class="danger wide-action" id="releaseStationRoute" type="button">取消全部进路</button>` : ""}
@@ -1996,19 +1940,21 @@ function showStationEditor(station, draft = false) {
 
 function bindStationRouting(station) {
   document.querySelectorAll("[data-approach-route]").forEach(button => button.addEventListener("click", () => {
+    if(yardTrack){previewYardRoute(station,yardTrack,button.dataset.approachRoute,true);return;}
+    yardPreview=null;yardConflict=null;yardRequest++;
     state.stationRouteApproach = button.dataset.approachRoute;
+    drawStationSchematic();
     document.querySelectorAll("[data-approach-route]").forEach(candidate => candidate.classList.toggle("selected", candidate === button));
   }));
   document.querySelectorAll("[data-track-route]").forEach(button => button.addEventListener("click", () => {
     if (!state.stationRouteApproach) {
-      notify("请先选择上行或下行线路", true);
+      yardTrack=button.dataset.trackRoute;yardPreview=null;yardConflict=null;yardRequest++;
+      notify("已选择发车股道，请选择出口线路");
+      drawStationSchematic();
       return;
     }
-    mutate("/api/v1/station-routes/open", {
-      stationId: station.id,
-      approachId: state.stationRouteApproach,
-      trackId: button.dataset.trackRoute,
-    }, "车站进路已开通", () => refreshStationEditor(station.id));
+    if(stationSchematic.hidden){stationSchematic.hidden=false;drawStationSchematic();}
+    previewYardRoute(station,button.dataset.trackRoute);
   }));
   document.querySelectorAll("[data-release-route]").forEach(button => button.addEventListener("click", () => mutate(
     "/api/v1/station-routes/release", { routeId: button.dataset.releaseRoute }, "车站进路已取消", () => refreshStationEditor(station.id)
