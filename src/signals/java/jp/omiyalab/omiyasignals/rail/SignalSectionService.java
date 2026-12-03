@@ -598,11 +598,13 @@ public final class SignalSectionService {
         String key=be.diagramSource();String[] f=key.split(";",-1);
         Collection<String> ids;
         String heading="";
+        UUID sectionId=null;
         try{
             if(f.length==1){
-                var s=sections.get(UUID.fromString(key));if(s==null)return null;ids=s.edgeIds();
+                sectionId=UUID.fromString(key);
+                var s=sections.get(sectionId);if(s==null)return null;ids=s.edgeIds();
             }else if(f.length!=4)return null;
-            else if(f[0].equals("s")){ids=List.of(f[2]);heading=f[3];}
+            else if(f[0].equals("s")){sectionId=UUID.fromString(f[1]);ids=List.of(f[2]);heading=f[3];}
             else {
                 var station=data.getStation(UUID.fromString(f[1]));if(station==null)return null;
                 if(f[0].equals("r"))ids=station.approaches().stream().filter(a->a.id().toString().equals(f[2])).map(a->a.edgeId()).toList();
@@ -610,27 +612,50 @@ public final class SignalSectionService {
                 else return null;
             }
         }catch(IllegalArgumentException invalid){return null;}
+        double radius=be.settings().radius();
+        Vec3 center=be.getBlockPos().getCenter();
         var cfg=be.settings();
-        Vec3 pivot=be.getBlockPos().getCenter().add(cfg.x()/16d,cfg.y()/16d,cfg.z()/16d);
-        double best=64*64;
+        Vec3 pivot=center.add(cfg.x()/16d,cfg.y()/16d,cfg.z()/16d);
+        double best=Double.POSITIVE_INFINITY;
         SignalPoint found=null;
         for(String id:ids){
             Edge e=edges.get(id);
             if(e==null || !e.dimension.equals(be.getLevel().dimension().location().toString()))continue;
-            for(int i=1;i<e.samples.size();i++){
-                Vec3 a=e.samples.get(i-1),d=e.samples.get(i).subtract(a);
-                double t=Math.clamp(pivot.subtract(a).dot(d)/Math.max(1e-12,d.lengthSqr()),0,1);
-                double distance=pivot.distanceToSqr(a.add(d.scale(t)));
-                if(distance>=best)continue;
-                best=distance;double at=(i-1+t)/(e.samples.size()-1);
+            var steps=sectionId==null?List.of(new Step(e,e.a,e.b)):paths.getOrDefault(sectionId,List.of());
+            for(var step:steps){
+                if(step.edge!=e)continue;
+                var inRange=nearest(step,center);
+                if(inRange.distanceSquared()>radius*radius)continue;
+                var hit=center.equals(pivot)?inRange:nearest(step,pivot);
+                if(hit.distanceSquared()>best)continue;
+                best=hit.distanceSquared();
                 String direction=heading;
-                if(f.length==1 && !sections.get(UUID.fromString(key)).bidirectional()){
-                    for(var step:paths.getOrDefault(UUID.fromString(key),List.of()))if(step.edge==e){direction=step.heading();break;}
-                }
-                found=new SignalPoint(Long.toString(be.getBlockPos().asLong()),id,e.a.compareTo(e.b)<0?at:1-at,direction);
+                if(f.length==1 && !sections.get(sectionId).bidirectional())direction=step.heading();
+                found=new SignalPoint(Long.toString(be.getBlockPos().asLong()),id,hit.fraction(),direction);
             }
         }
         return found;
+    }
+
+    private record Projection(double fraction,double distanceSquared){}
+    /** Project onto the covered part of each sampled segment, including interior cuts. */
+    private static Projection nearest(Step step,Vec3 center){
+        var edge=step.edge;
+        boolean forward=edge.a.compareTo(edge.b)<0;
+        int count=edge.samples.size()-1;
+        double start=(forward?step.low():1-step.high())*count;
+        double end=(forward?step.high():1-step.low())*count;
+        double best=Double.POSITIVE_INFINITY, fraction=0;
+        for(int i=(int)Math.floor(start);i<count && i<end;i++){
+            Vec3 a=edge.samples.get(i),d=edge.samples.get(i+1).subtract(a);
+            double t=Math.clamp(center.subtract(a).dot(d)/Math.max(1e-12,d.lengthSqr()),Math.max(0,start-i),Math.min(1,end-i));
+            double distance=center.distanceToSqr(a.add(d.scale(t)));
+            if(distance<best){
+                best=distance;
+                fraction=(i+t)/count;
+            }
+        }
+        return new Projection(forward?fraction:1-fraction,best);
     }
 
     private static final SignalRuntimeAccess.Indication STOP=new SignalRuntimeAccess.Indication(9,"");
@@ -687,17 +712,30 @@ public final class SignalSectionService {
         } catch(IllegalArgumentException ignored) {}
         return STOP;
     }
-    public List<SignalRuntimeAccess.Source> sources(ServerLevel world,BlockPos pos) {
+    public List<SignalRuntimeAccess.Source> sources(ServerLevel world,BlockPos pos,int radius) {
         List<SignalRuntimeAccess.Source> result=new ArrayList<>();
+        if(data==null)return result;
         Vec3 center=pos.getCenter();
-        List<Edge> nearby=edges.values().stream().filter(e->e.dimension.equals(world.dimension().location().toString()))
-                .filter(e->e.samples.stream().anyMatch(p->p.distanceToSqr(center)<64*64))
-                .sorted(Comparator.comparingDouble(e->e.samples.stream().mapToDouble(center::distanceToSqr).min().orElse(Double.MAX_VALUE))).toList();
-        for(Edge edge:nearby){
+        double limit=(double)radius*radius;
+        Map<String,Double> nearby=new LinkedHashMap<>();
+        for(var edge:edges.values()){
+            if(!edge.dimension.equals(world.dimension().location().toString()))continue;
+            double distance=nearest(new Step(edge,edge.a,edge.b),center).distanceSquared();
+            if(distance<=limit)nearby.put(edge.id,distance);
+        }
+        record SectionStep(SignalSection section,Step step){}
+        Map<String,List<SectionStep>> byEdge=new HashMap<>();
+        for(var section:sections.values())for(var step:paths.getOrDefault(section.id(),List.of())){
+            if(nearby.containsKey(step.edge.id) && nearest(step,center).distanceSquared()<=limit)
+                byEdge.computeIfAbsent(step.edge.id,unused->new ArrayList<>()).add(new SectionStep(section,step));
+        }
+        for(var entry:nearby.entrySet().stream().sorted(Map.Entry.comparingByValue()).toList()){
+            Edge edge=edges.get(entry.getKey());
             var full = new Step(edge,edge.a,edge.b);
             var line = sourceLine(full,edge.b);
-            for(var section:sections.values())for(var step:paths.getOrDefault(section.id(),List.of())){
-                if(step.edge!=edge)continue;
+            for(var candidate:byEdge.getOrDefault(edge.id,List.of())){
+                var section=candidate.section();
+                var step=candidate.step();
                 for(String head:section.bidirectional()?List.of(edge.a,edge.b):List.of(step.heading())){
                     var points=sourceLine(step,head);
                     result.add(new SignalRuntimeAccess.Source("s;"+section.id()+";"+edge.id+";"+head,

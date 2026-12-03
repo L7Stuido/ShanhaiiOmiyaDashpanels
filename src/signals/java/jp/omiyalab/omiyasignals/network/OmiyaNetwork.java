@@ -12,7 +12,7 @@ public final class OmiyaNetwork {
 
     public static void register(RegisterPayloadHandlersEvent event) {
         var registrar = event.registrar("1");
-        WaysidePackets.register(registrar);
+        WaysidePackets.register(event.registrar("2"));
         registrar.optional().playToServer(WebUiPackets.Request.TYPE, WebUiPackets.Request.CODEC,
             (packet, ctx) -> OmiyaEvents.webRequest((ServerPlayer) ctx.player(), packet));
         registrar.optional().playToClient(WebUiPackets.Reply.TYPE, WebUiPackets.Reply.CODEC,

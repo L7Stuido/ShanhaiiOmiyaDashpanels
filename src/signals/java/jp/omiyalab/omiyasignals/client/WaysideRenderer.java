@@ -14,16 +14,38 @@ import net.minecraft.world.phys.AABB;
 public final class WaysideRenderer implements BlockEntityRenderer<OmiyaSignalBlockEntity> {
     private static final Map<String,PreLoadedModel> models=new HashMap<>();
     public static void init(){
-        for(String key:"a b c d e f g h a_hanging b_hanging c_hanging d_hanging e_hanging f_hanging g_hanging h_hanging red yellow green white panel".split(" "))
-            models.put(key,PreLoadedModel.create(ResourceLocation.fromNamespaceAndPath("omiyasignals","block/wayside/"+key)));
+        for(String key:List.of("red","yellow","green","white"))load(key,key);
+        for(String part:"a b c d e f g h a_hanging b_hanging c_hanging d_hanging e_hanging f_hanging g_hanging h_hanging foot ladder shaft rung panel".split(" ")){
+            for(int rust=0;rust<=3;rust++){
+                String key=part+(rust==0?"":rust);
+                load(key,"fittings/"+key);
+            }
+        }
     }
-    public AABB getRenderBoundingBox(OmiyaSignalBlockEntity be){return new AABB(be.getBlockPos()).inflate(3);}
+    private static void load(String key,String path){
+        models.put(key,PreLoadedModel.create(ResourceLocation.fromNamespaceAndPath("omiyasignals","block/wayside/"+path)));
+    }
+    static final double PIVOT_Y=.85;
+    public AABB getRenderBoundingBox(OmiyaSignalBlockEntity be){
+        var cfg=SignalEditor.preview(be);
+        return new AABB(be.getBlockPos()).inflate(3+(cfg.hanging()?0:Math.max(0,cfg.poleOffset())/16d));
+    }
     public void render(OmiyaSignalBlockEntity be,float partial,PoseStack pose,MultiBufferSource buffers,int light,int overlay){
         var cfg=SignalEditor.preview(be);
-        pose.pushPose();pose.translate(.5+cfg.x()/16d,cfg.y()/16d,.5+cfg.z()/16d);
+        pose.pushPose();
+        pose.translate(.5+cfg.x()/16d,PIVOT_Y+cfg.y()/16d,.5+cfg.z()/16d);
+        pose.mulPose(Axis.XP.rotationDegrees(cfg.pitch()));
+        pose.mulPose(Axis.YP.rotationDegrees(-cfg.yaw()));
+        pose.mulPose(Axis.ZP.rotationDegrees(cfg.roll()));
         var facing=be.getBlockState().getValue(OmiyaSignalBlock.FACING);
-        pose.mulPose(Axis.YP.rotationDegrees(180-facing.toYRot()-cfg.yaw()));pose.translate(-.5,0,-.5);
-        IncandescentLamps.draw(models.get(cfg.head()+(cfg.hanging()?"_hanging":"")),pose,buffers,light,1,1,false);
+        pose.mulPose(Axis.YP.rotationDegrees(180-facing.toYRot()));
+        pose.translate(-.5,-PIVOT_Y,-.5);
+        String skin=cfg.rust()==0?"":Integer.toString(cfg.rust());
+        if(!cfg.hanging()){
+            drawPole(cfg,skin,pose,buffers,light);
+            pose.translate(0,cfg.poleOffset()/16d,0);
+        }
+        IncandescentLamps.draw(models.get(cfg.head()+(cfg.hanging()?"_hanging":"")+skin),pose,buffers,light,1,1,false);
         int power=be.power();
         switch(cfg.head()){
             case "a" -> lamp(pose,buffers,8,power==9?15:power==0?19:11,colour(power));
@@ -62,11 +84,29 @@ public final class WaysideRenderer implements BlockEntityRenderer<OmiyaSignalBlo
         }
         if(cfg.head().equals("f")||cfg.plate()){
             pose.pushPose();
-            if(!cfg.head().equals("f")){pose.translate(0,-.52,-.06);IncandescentLamps.draw(models.get("panel"),pose,buffers,light,1,1,false);}
+            if(!cfg.head().equals("f")){pose.translate(0,-.52,-.06);IncandescentLamps.draw(models.get("panel"+skin),pose,buffers,light,1,1,false);}
             if(power!=9) display(pose,buffers,be.destination());
             pose.popPose();
         }
         pose.popPose();
+    }
+    private static void drawPole(SignalSettings cfg,String skin,PoseStack pose,MultiBufferSource buffers,int light){
+        IncandescentLamps.draw(models.get("foot"+skin),pose,buffers,light,1,1,false);
+        boolean ladder=cfg.head().charAt(0)<'g';
+        var shaft=models.get((ladder?"ladder":"shaft")+skin);
+        for(int y=1;y<cfg.poleHeight();y+=16){
+            pose.pushPose();
+            pose.translate(0,y/16d,0);
+            pose.scale(1,Math.min(16,cfg.poleHeight()-y)/16f,1);
+            IncandescentLamps.draw(shaft,pose,buffers,light,1,1,false);
+            pose.popPose();
+        }
+        if(ladder)for(int y=2;y<cfg.poleHeight();y+=3){
+            pose.pushPose();
+            pose.translate(0,y/16d,0);
+            IncandescentLamps.draw(models.get("rung"+skin),pose,buffers,light,1,1,false);
+            pose.popPose();
+        }
     }
     private static String colour(int power){return power==9?"red":power==0?"green":"yellow";}
     private static void lamp(PoseStack p,MultiBufferSource b,double x,double y,String colour){

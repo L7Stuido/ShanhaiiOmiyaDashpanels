@@ -1,1 +1,1 @@
-{"parent": "omiyasignals:block/wayside/b", "display": {"gui": {"rotation": [16, 148, 0], "scale": [0.55, 0.55, 0.55], "translation": [0, -1, 0]}}}
+{"parent": "omiyasignals:block/wayside/fittings/inventory", "display": {"gui": {"rotation": [16, 148, 0], "scale": [0.55, 0.55, 0.55], "translation": [0, -1, 0]}}}

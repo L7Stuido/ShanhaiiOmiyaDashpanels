@@ -12,7 +12,7 @@ public final class SignalRuntimeAccess {
     public interface Provider {
         String bindTrack(ServerLevel level, BlockPos clicked);
         default String bindTrack(ServerLevel level, BlockPos clicked, net.minecraft.world.phys.Vec3 look) { return bindTrack(level, clicked); }
-        default java.util.List<Source> sources(ServerLevel level, BlockPos pos) { return java.util.List.of(); }
+        default java.util.List<Source> sources(ServerLevel level, BlockPos pos, int radius) { return java.util.List.of(); }
         default Indication indication(String key) { return new Indication(aspectPower(key,"forward"),""); }
         default Indication indication(String key,BlockPos pos){return indication(key);}
         default jp.omiyalab.omiyasignals.model.SignalPoint locate(jp.omiyalab.omiyasignals.block.OmiyaSignalBlockEntity be){return null;}

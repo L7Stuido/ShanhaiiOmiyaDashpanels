@@ -44,7 +44,7 @@ public class OmiyaServerRuntime {
         SignalRuntimeAccess.install(new SignalRuntimeAccess.Provider() {
             public String bindTrack(ServerLevel level, BlockPos clicked) { return snapshots.signalSections().bindTrack(level, clicked); }
             public String bindTrack(ServerLevel level, BlockPos clicked, net.minecraft.world.phys.Vec3 look) { return snapshots.signalSections().bindTrack(level, clicked, look); }
-            public java.util.List<SignalRuntimeAccess.Source> sources(ServerLevel world,BlockPos pos) { return snapshots.signalSections().sources(world,pos); }
+            public java.util.List<SignalRuntimeAccess.Source> sources(ServerLevel world,BlockPos pos,int radius) { return snapshots.signalSections().sources(world,pos,radius); }
             public SignalRuntimeAccess.Indication indication(String key) { return snapshots.signalSections().indication(key); }
             public SignalRuntimeAccess.Indication indication(String key,BlockPos pos){return snapshots.signalSections().indication(key,Long.toString(pos.asLong()));}
             public jp.omiyalab.omiyasignals.model.SignalPoint locate(jp.omiyalab.omiyasignals.block.OmiyaSignalBlockEntity be){return snapshots.signalSections().locate(be);}

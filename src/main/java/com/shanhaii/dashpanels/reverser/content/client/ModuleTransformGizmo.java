@@ -35,6 +35,10 @@ public final class ModuleTransformGizmo {
     /** Supplied by the config-screen mixin so UI rectangles take priority over world handles. */
     public interface Editor {
         boolean sorr$gizmoOverGui(double x, double y);
+        default Component sorr$gizmoHint(Mode mode) {
+            return Component.translatable(mode == Mode.TRANSLATE
+                    ? "screen.reverser_addon.panel_transform.translate_hint" : "screen.reverser_addon.panel_transform.rotate_hint");
+        }
         default boolean sorr$previewLampSize(Module lamp) { return false; }
 
         default Module sorr$previewTransform(Module renderedModule) { return renderedModule; }
@@ -52,9 +56,9 @@ public final class ModuleTransformGizmo {
         }
     }
 
-    public interface YawEditor extends TranslationEditor {
-        double yaw();
-        void setYaw(double degrees);
+    public interface RotationEditor extends TranslationEditor {
+        Vec3 rotation();
+        void setRotation(int axis, double degrees);
     }
 
     /** Rendering may receive a replacement instance after a panel update; keep the editor's draft. */
@@ -111,7 +115,7 @@ public final class ModuleTransformGizmo {
         clear(); owner=screen; translationEditor=editor; mode=Mode.TRANSLATE;
     }
 
-    public static void selectYaw(Screen screen,YawEditor editor) {
+    public static void selectRotation(Screen screen,RotationEditor editor) {
         clear(); owner=screen; translationEditor=editor; mode=Mode.ROTATE;
     }
 
@@ -148,7 +152,7 @@ public final class ModuleTransformGizmo {
     }
 
     private static Vec3 value(Mode selectedMode) {
-        if (translationEditor != null) return selectedMode == Mode.TRANSLATE ? translationEditor.translation() : translationEditor instanceof YawEditor e ? new Vec3(0,e.yaw(),0) : Vec3.ZERO;
+        if (translationEditor != null) return selectedMode == Mode.TRANSLATE ? translationEditor.translation() : translationEditor instanceof RotationEditor e ? e.rotation() : Vec3.ZERO;
         if (panelEditor != null) return selectedMode == Mode.TRANSLATE
                 ? panelEditor.draft().offset() : panelEditor.draft().rotation();
         var transform = (ModuleTransformAccess) selected;
@@ -194,7 +198,6 @@ public final class ModuleTransformGizmo {
         if (screenOrigin == null) return null;
         List<Segment> segments = new ArrayList<>();
         for (int axis = 0; axis < 3; axis++) {
-            if (mode==Mode.ROTATE && translationEditor instanceof YawEditor && axis!=1) continue;
             if (mode == Mode.TRANSLATE) {
                 Point end = project(origin.add(axes[axis].scale(RADIUS)), clip, width, height);
                 // A nearly view-parallel axis has no usable screen-space drag direction.
@@ -259,8 +262,7 @@ public final class ModuleTransformGizmo {
         int x = (int) frame.screenOrigin.x, y = (int) frame.screenOrigin.y;
         graphics.fill(x - 2, y - 2, x + 3, y + 3, 0xffffffff);
         if (highlight >= 0) {
-            Component hint = Component.translatable(mode == Mode.TRANSLATE
-                    ? "screen.reverser_addon.panel_transform.translate_hint" : "screen.reverser_addon.panel_transform.rotate_hint");
+            Component hint = ((Editor) owner).sorr$gizmoHint(mode);
             graphics.drawCenteredString(Minecraft.getInstance().font, hint, frame.width / 2, frame.height - 36, 0xffffffff);
         }
     }
@@ -325,7 +327,7 @@ public final class ModuleTransformGizmo {
         double value = translationEditor != null && mode==Mode.TRANSLATE ? translationEditor.snapTranslation(rawValue, Screen.hasShiftDown())
                 : snap(rawValue, mode, Screen.hasShiftDown());
         if (Double.isFinite(delta)) {
-            if (translationEditor instanceof YawEditor e && mode==Mode.ROTATE) e.setYaw(value);
+            if (translationEditor instanceof RotationEditor e && mode==Mode.ROTATE) e.setRotation(dragAxis, value);
             else if (translationEditor != null) translationEditor.setTranslation(dragAxis, value);
             else if (panelEditor != null) panelEditor.setComponent(mode, dragAxis, value);
             else {
