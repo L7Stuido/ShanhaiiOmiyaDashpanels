@@ -336,15 +336,16 @@ public class StationRouteService {
             }
         }
         for (PhysicalTrainView train : physicalTrains) {
+            String headEdgeId = train.headEdgeId() != null ? train.headEdgeId() : train.edgeId();
             trains.add(new TrainPosition(
                 train.id(),
                 train.atsActive()?firstNonBlank(train.trainNumber(), train.name()):"",
                 train.edgeId(),
                 train.headingNodeId(),
-                train.headEdgeId() == null ? train.edgeId() : train.headEdgeId(),
+                headEdgeId,
                 train.occupiedGroups(),
                 train.occupiedEdges(),
-                train.occupiedSpans().get(train.headEdgeId()==null?train.edgeId():train.headEdgeId())
+                headEdgeId == null ? null : train.occupiedSpans().get(headEdgeId)
             ));
         }
         return trains;

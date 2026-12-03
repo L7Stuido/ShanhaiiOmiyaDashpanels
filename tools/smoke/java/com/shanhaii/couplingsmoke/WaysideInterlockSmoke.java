@@ -130,6 +130,49 @@ public class WaysideInterlockSmoke {
                 Map.of(),List.of(edge),Set.of(),Set.of(),Set.of(),0,0,owner,Set.of(),"",List.of(RailIds.node(heading)),null,terminal);
     }
 
+    @GameTest(template="empty",timeoutTicks=100)
+    public static void physical_train_waiting_for_track(GameTestHelper h) {
+        String entry = "a~b", rear = "x~y";
+        var before = TrainOccupancy.Extent.point(.25);
+        var after = TrainOccupancy.Extent.point(.75);
+        var server = h.getLevel().getServer();
+        var data = new DispatchSavedData();
+        var routes = new StationRouteService();
+        var route = new ActiveStationRoute(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
+                "manual", "set", Map.of(), List.of(entry), Set.of(), Set.of(), Set.of(), 0, 0, "",
+                Set.of(), "", List.of("b"), new SignalPoint("mast", entry, .5, "b"), null);
+        data.applyStationRoute(route);
+
+        routes.tick(server, data, List.of(physicalSample(null, null, Map.of())));
+        check(data.getActiveRoute(route.id()).phase().equals("set"), "unlocated train with no contacts leaves the route set");
+        routes.tick(server, data, List.of(physicalSample(null, null, Map.of(rear, after))));
+        check(data.getActiveRoute(route.id()).phase().equals("set"), "unrelated contact is not the train front");
+        h.runAfterDelay(1, () -> {
+            routes.tick(server, data, List.of(physicalSample(entry, null, Map.of(entry, before))));
+            check(data.getActiveRoute(route.id()).phase().equals("approach"), "relocated train approaching mast");
+            routes.tick(server, data, List.of(physicalSample(rear, entry, Map.of(rear, after, entry, before))));
+            check(data.getActiveRoute(route.id()).phase().equals("approach"), "explicit head edge takes priority");
+            routes.tick(server, data, List.of(physicalSample(entry, entry, Map.of(rear, after))));
+            check(data.getActiveRoute(route.id()).phase().equals("approach"), "missing head extent cannot establish passage");
+            routes.tick(server, data, List.of(physicalSample(entry, null, Map.of(entry, after))));
+            check(data.getActiveRoute(route.id()).phase().equals("occupied"), "fallback edge extent establishes passage");
+
+            data.applyStationRoute(route);
+            routes.tick(server, data, List.of(physicalSample(null, null, Map.of(entry, before))));
+            var occupied = data.getActiveRoute(route.id());
+            check(occupied.phase().equals("occupied") && occupied.occupyingTrainId().equals("recovering"),
+                    "known occupancy and identity survive missing head and current edge");
+            h.succeed();
+        });
+    }
+
+    private static PhysicalTrainView physicalSample(String current, String head, Map<String,TrainOccupancy.Extent> spans) {
+        var occupied = new HashSet<>(spans.keySet());
+        if (current != null) occupied.add(current);
+        return new PhysicalTrainView("recovering", null, "", "", "", "", false, DIM, 0, 0, 0, 0,
+                current, current == null ? null : "b", head, 0, 0, 0, 0, 0, 0, List.of(), Set.of(), occupied, spans);
+    }
+
     private static void blocked(Runnable open,String why){
         try {open.run();} catch(StationRouteService.RouteBlocked expected){return;}
         throw new AssertionError(why);
