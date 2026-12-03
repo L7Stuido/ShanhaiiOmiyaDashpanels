@@ -14,12 +14,19 @@ import net.minecraft.world.phys.AABB;
 public final class WaysideRenderer implements BlockEntityRenderer<OmiyaSignalBlockEntity> {
     private static final Map<String,PreLoadedModel> models=new HashMap<>();
     public static void init(){
-        for(String key:List.of("red","yellow","green","white"))load(key,key);
-        for(String part:"a b c d e f g h a_hanging b_hanging c_hanging d_hanging e_hanging f_hanging g_hanging h_hanging foot ladder shaft rung panel".split(" ")){
-            for(int rust=0;rust<=3;rust++){
-                String key=part+(rust==0?"":rust);
-                load(key,"fittings/"+key);
-            }
+        for(String key:List.of("red","yellow","green","white"))load(key,"fittings/"+key);
+        for(String part:"a b c d e f g h a_hanging b_hanging c_hanging d_hanging e_hanging f_hanging g_hanging h_hanging foot rung panel".split(" ")){
+            loadFinishes(part);
+        }
+        for(String stem:List.of("shaft","ladder")){
+            for(int length=1;length<=16;length++)loadFinishes(segmentName(stem,length));
+        }
+    }
+    private static String segmentName(String stem,int length){return length==16?stem:stem+"_"+length+"u";}
+    private static void loadFinishes(String part){
+        for(int rust=0;rust<=3;rust++){
+            String key=part+(rust==0?"":rust);
+            load(key,"fittings/"+key);
         }
     }
     private static void load(String key,String path){
@@ -93,11 +100,12 @@ public final class WaysideRenderer implements BlockEntityRenderer<OmiyaSignalBlo
     private static void drawPole(SignalSettings cfg,String skin,PoseStack pose,MultiBufferSource buffers,int light){
         IncandescentLamps.draw(models.get("foot"+skin),pose,buffers,light,1,1,false);
         boolean ladder=cfg.head().charAt(0)<'g';
-        var shaft=models.get((ladder?"ladder":"shaft")+skin);
+        String stem=ladder?"ladder":"shaft";
         for(int y=1;y<cfg.poleHeight();y+=16){
             pose.pushPose();
             pose.translate(0,y/16d,0);
-            pose.scale(1,Math.min(16,cfg.poleHeight()-y)/16f,1);
+            int length=Math.min(16,cfg.poleHeight()-y);
+            var shaft=models.get(segmentName(stem,length)+skin);
             IncandescentLamps.draw(shaft,pose,buffers,light,1,1,false);
             pose.popPose();
         }

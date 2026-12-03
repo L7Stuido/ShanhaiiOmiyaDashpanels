@@ -85,7 +85,7 @@ public class WaysideNightTrial {
                     for(int i=0;i<4;i++){
                         var be=(OmiyaSignalBlockEntity)server.overworld().getBlockEntity(new BlockPos(2-i,80,0));
                         var s=be.settings();
-                        be.configure(s.appearance("g",false,false,"G"+i,-1+10*i,i));
+                        be.configure(s.appearance("g",false,false,"G"+i,-1+10*i,3));
                     }
                 });
             }
