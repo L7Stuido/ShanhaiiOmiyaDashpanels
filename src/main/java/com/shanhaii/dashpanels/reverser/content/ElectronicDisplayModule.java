@@ -403,8 +403,10 @@ public class ElectronicDisplayModule extends TransformableModule implements IOut
         float displayHeight = height.get().floatValue() / 16f;
         int frameWidthPixels = Math.max(1, (int) Math.round(width.get() * 16.0D));
         int frameHeightPixels = Math.max(1, (int) Math.round(height.get() * 16.0D));
-        Vec3 displayOffset = offset.get();
-        Vec3 displayRotation = rotation.get();
+        // This renderer applies its own transform; resolve the same draft as the shared geometry.
+        var preview = (ModuleTransformAccess) com.shanhaii.dashpanels.reverser.content.client.ModuleTransformGizmo.previewTransform(this);
+        Vec3 displayOffset = preview.offsetConfig().get();
+        Vec3 displayRotation = preview.rotationConfig().get();
         poseStack.pushPose();
         poseStack.translate((float) displayOffset.x(), (float) displayOffset.y(), (float) displayOffset.z());
         float centerX = displayWidth / 2.0F;
@@ -442,6 +444,10 @@ public class ElectronicDisplayModule extends TransformableModule implements IOut
     public PolyVoxel getShape() {
         return new PolyVoxel(new FlatAABB(0, 0, width.get(), height.get()));
     }
+
+    public String hudImageUrl(){var list=urls();if(list.isEmpty())return "";String url=list.get(Math.clamp(targetFrame,0,list.size()-1));return url.length()<=2048?url:"";}
+
+    public int currentImageNumber() { return urls().isEmpty() ? 0 : targetFrame + 1; }
 
     public ModuleConfigValue.DoubleValue widthConfig() {
         return width;

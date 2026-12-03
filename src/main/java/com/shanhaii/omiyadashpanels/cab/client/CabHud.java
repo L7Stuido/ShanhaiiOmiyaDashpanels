@@ -1,0 +1,83 @@
+package com.shanhaii.omiyadashpanels.cab.client;
+
+import com.shanhaii.dashpanels.reverser.ReverserAddon;
+import com.shanhaii.omiyadashpanels.cab.*;
+import net.minecraft.client.*;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.client.event.*;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.network.PacketDistributor;
+import org.lwjgl.glfw.GLFW;
+import java.util.*;
+
+/** Shared, cab-specific layout. Coordinates are fractions of available viewport space. */
+public final class CabHud {
+    private static final KeyMapping EDIT = new KeyMapping("key.reverser_addon.hud", GLFW.GLFW_KEY_F8, "key.categories.reverser_addon");
+    static CabPackets.Data data;
+    static CabPackets.ParkingOptions parking;
+    private static net.minecraft.client.multiplayer.ClientLevel dataLevel;
+    private static long received;
+    public static void register(IEventBus bus) {
+        bus.addListener((RegisterKeyMappingsEvent e) -> e.register(EDIT));
+        bus.addListener((RegisterGuiLayersEvent e) -> e.registerAboveAll(ReverserAddon.path("cab_hud"), (g, t) -> {
+            var mc = Minecraft.getInstance();
+            if (current() && mc.screen == null && !mc.options.hideGui) draw(g, data.layout(), false, null);
+        }));
+        com.shanhaii.dashpanels.reverser.content.TrainDynamicsPackets.clientHandler = TrainDynamicsClient::accept;
+        CabPackets.clientHandler = p -> { if (data == null || !data.cab().equals(p.cab())) { if (data != null) TrainDynamicsClient.clear(data.cab()); CabHudRenderer.clear(); } CabHudRenderer.retain(p.rows()); data = p; dataLevel = Minecraft.getInstance().level; received = System.nanoTime(); };
+        CabPackets.parkingHandler=p->{if(data!=null&&data.cab().equals(p.cab()))parking=p;};
+        CabPackets.deltaHandler=p->{var updated=p.apply(data);if(updated!=null)CabPackets.clientHandler.accept(updated);};
+        NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post e) -> {
+            while (EDIT.consumeClick()) if (current() && Minecraft.getInstance().screen == null) Minecraft.getInstance().setScreen(new CabHudEditor());
+            if (!current()) clear();
+        });
+    }
+    public static void clear() { if(data!=null)TrainDynamicsClient.clear(data.cab()); data = null; parking=null; dataLevel = null; CabHudRenderer.clear(); }
+    static boolean current() {
+        var mc = Minecraft.getInstance();
+        return data != null && mc.level != null && mc.level == dataLevel && mc.player != null
+                && mc.player.isPassenger() && System.nanoTime() - received < 3_000_000_000L;
+    }
+    static CabBindings.Widget widget(Map<String, CabBindings.Widget> layout, String key, int index) {
+        return layout.getOrDefault(key, layout.isEmpty() ? defaultWidget(index,key) : defaultWidget(index,key).visibility(true));
+    }
+    static CabBindings.Widget defaultWidget(int index,String key) {
+        var window = Minecraft.getInstance().getWindow();
+        int width = window.getGuiScaledWidth(), height = window.getGuiScaledHeight();
+        double scale = Math.min(1, Math.max(.5, height / 500.0));
+        int cardWidth = CabHudRenderer.width(key), cardHeight = CabHudRenderer.height(key);
+        int columns = Math.max(1, (int) ((width - 16) / (cardWidth * scale + 6)));
+        int row = index / columns;
+        double x = 8 + (index % columns) * (cardWidth * scale + 6);
+        double y = height - 10 - (row + 1) * (cardHeight * scale + 6);
+        return new CabBindings.Widget(x / Math.max(1, width - cardWidth * scale),
+                y / Math.max(1, height - cardHeight * scale), scale, row >= 2 || y < 36);
+    }
+    static int px(CabBindings.Widget w, int width, String key) { return (int) ((w.x() + (w.anchor() % 3) * .5) * Math.max(0, width - CabHudRenderer.width(key) * w.scale())); }
+    static int px(CabBindings.Widget w, int width) { return px(w, width, ""); }
+    static int py(CabBindings.Widget w, int height,String key) { return (int) ((w.y() + (w.anchor() / 3) * .5) * Math.max(0, height - CabHudRenderer.height(key) * w.scale())); }
+    static CabBindings.Widget at(CabBindings.Widget w, double x, double y, int width, int height,String key) {
+        return w.position(x / Math.max(1, width - CabHudRenderer.width(key) * w.scale()) - (w.anchor() % 3) * .5,
+                y / Math.max(1, height - CabHudRenderer.height(key) * w.scale()) - (w.anchor() / 3) * .5);
+    }
+    static List<CabTelemetry.Row> ordered(Map<String, CabBindings.Widget> layout) {
+        var rows = new ArrayList<>(data.rows());
+        rows.sort(Comparator.comparingInt(r -> layout.getOrDefault(r.key(), defaultWidget(0,r.key())).layer()));
+        return rows;
+    }
+    static void draw(GuiGraphics g, Map<String, CabBindings.Widget> layout, boolean editor, String selected) {
+        for (var row : ordered(layout)) {
+            var w = widget(layout, row.key(), data.rows().indexOf(row)); if (w.hidden()) continue;
+            int x = px(w, g.guiWidth(), row.key()), y = py(w, g.guiHeight(),row.key());
+            g.pose().pushPose(); g.pose().translate(x, y, 0); g.pose().scale((float) w.scale(), (float) w.scale(), 1);
+            g.flush(); g.setColor(1, 1, 1, (float) w.opacity());
+            try { CabHudRenderer.draw(g, row, w, editor, row.key().equals(selected)); }
+            finally { g.flush(); g.setColor(1, 1, 1, 1); g.pose().popPose(); }
+        }
+    }
+    private static Component text(String key) { return Component.translatable("hud.reverser_addon." + key); }
+}

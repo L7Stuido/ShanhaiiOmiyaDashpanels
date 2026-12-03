@@ -27,7 +27,7 @@ import java.util.function.BiConsumer;
  * A two-channel test instrument for DriveBySable. Each named output receives an
  * independent 0-15 signal and drives one needle over the standard 270 degree dial.
  */
-public class DualSpeedometerModule extends TransformableModule implements IMultiOutput, IModuleLuaObject, NormalizedInstrument {
+public class DualSpeedometerModule extends ShellColoredModule implements IMultiOutput, IModuleLuaObject, NormalizedInstrument {
     public static final String LEAD_BP = "lead_bp";
     public static final String EOT_BP = "eot_bp";
     public static final String RED_NEEDLE_CHANNEL = "red_needle";
@@ -118,7 +118,7 @@ public class DualSpeedometerModule extends TransformableModule implements IMulti
                 DIAL_PLACEMENT_OFFSET);
         poseStack.mulPose(Axis.XN.rotationDegrees(90.0F));
         poseStack.rotateAround(Axis.ZP.rotationDegrees(180.0F), DIAL_CENTER_X, DIAL_CENTER_Y, DIAL_DEPTH);
-        ReverserPreloadedModels.SPEEDMETER_BASE.render(poseStack, RenderType.cutout(), packedLight);
+        shellModel(ReverserPreloadedModels.SPEEDMETER_BASE).render(poseStack, RenderType.cutout(), packedLight);
 
         poseStack.pushPose();
         poseStack.translate(0.0F, 0.0F, GLOW_OFFSET);

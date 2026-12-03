@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "active=false": {
+      "model": "omiyasignals:block/emergency_stop"
+    },
+    "active=true": {
+      "model": "omiyasignals:block/emergency_stop_active"
+    }
+  }
+}

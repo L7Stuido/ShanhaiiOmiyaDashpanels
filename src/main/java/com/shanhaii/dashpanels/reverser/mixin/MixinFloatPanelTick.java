@@ -14,6 +14,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class MixinFloatPanelTick {
     @Inject(method = "tick", at = @At("HEAD"))
     private void readings$restore(Level level, BlockPos pos, BlockState state, CallbackInfo ci) {
+        com.shanhaii.dashpanels.reverser.content.CouplingPanels.observe((AbstractPanelBlockEntity) (Object) this);
         FloatInstrumentBridge.restore((AbstractPanelBlockEntity) (Object) this);
     }
 }

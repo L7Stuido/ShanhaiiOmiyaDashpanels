@@ -25,13 +25,14 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 import java.util.function.BiConsumer;
 
 /** A two-pixel MR indicator with a signal-controlled red emissive display. */
-public final class MRIndicatorModule extends TransformableModule implements IOutput, IModuleLuaObject, NormalizedInstrument {
+public final class MRIndicatorModule extends ShellColoredModule implements IOutput, IModuleLuaObject, NormalizedInstrument {
     private static final float CENTER_X = 0.5F / 16.0F;
     private static final float CENTER_Y = 1.0F / 16.0F;
     private static final float FRONT_DEPTH = 0.25F / 16.0F;
     private static final float PANEL_PLACEMENT_Z = 2.0F / 16.0F;
     private static final float MODEL_SURFACE_OFFSET = -0.30F / 16.0F;
-    private static final float GLOW_LAYER_OFFSET = -0.01F / 16.0F;
+    // Leave raised lettering ahead of the glow; its off-state lens is inset separately.
+    private static final float GLOW_LAYER_OFFSET = -0.02F / 16.0F;
 
     private double signal;
 
@@ -72,20 +73,14 @@ public final class MRIndicatorModule extends TransformableModule implements IOut
         poseStack.mulPose(Axis.XN.rotationDegrees(90.0F));
         poseStack.rotateAround(Axis.ZP.rotationDegrees(180.0F), CENTER_X, CENTER_Y, FRONT_DEPTH);
 
-        ReverserPreloadedModels.MR_INDICATOR_BASE.render(poseStack, RenderType.cutout(), packedLight);
+        shellModel(ReverserPreloadedModels.MR_INDICATOR_BASE).render(poseStack, RenderType.cutout(), packedLight);
 
         poseStack.pushPose();
         poseStack.translate(0.0F, 0.0F, GLOW_LAYER_OFFSET);
-        if (this.signal > 0) {
-            RenderType emissive = RenderType.eyes(InventoryMenu.BLOCK_ATLAS);
-            ReverserPreloadedModels.MR_INDICATOR_GLOW.render(
-                    poseStack, RenderType.cutout(), LightTexture.FULL_BRIGHT);
-            ReverserPreloadedModels.MR_INDICATOR_GLOW.render(
-                    poseStack, emissive, LightTexture.FULL_BRIGHT);
-        } else {
-            ReverserPreloadedModels.MR_INDICATOR_GLOW_WHITE.render(
-                    poseStack, RenderType.cutout(), packedLight);
-        }
+        com.shanhaii.dashpanels.reverser.content.client.IncandescentLamps.render(
+                ReverserPreloadedModels.MR_INDICATOR_GLOW_WHITE,shellModel(ReverserPreloadedModels.MR_INDICATOR_GLOW),
+                poseStack,bufferSource,packedLight,
+                com.shanhaii.dashpanels.reverser.content.client.IncandescentLamps.sample(this,0,this.signal>0));
         poseStack.popPose();
 
         poseStack.popPose();

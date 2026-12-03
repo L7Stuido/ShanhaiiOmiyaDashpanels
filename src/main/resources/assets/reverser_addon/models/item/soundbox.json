@@ -1,3 +1,55 @@
 {
-  "parent": "reverser_addon:block/soundbox_base"
+  "loader": "neoforge:separate_transforms",
+  "gui_light": "front",
+  "base": {
+    "parent": "reverser_addon:block/soundbox_base"
+  },
+  "perspectives": {
+    "gui": {
+      "loader": "neoforge:composite",
+      "gui_light": "front",
+      "textures": {
+        "particle": "reverser_addon:block/speedmeter_base"
+      },
+      "transform": {
+        "origin": "corner",
+        "scale": [
+          3.55,
+          3.55,
+          3.55
+        ],
+        "translation": [
+          0.1671875,
+          0.05625,
+          0.4778125
+        ]
+      },
+      "display": {
+        "gui": {
+          "rotation": [
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      "children": {
+        "part_0": {
+          "parent": "reverser_addon:block/soundbox_base"
+        },
+        "part_1": {
+          "parent": "reverser_addon:block/soundbox_button_001"
+        },
+        "part_2": {
+          "parent": "reverser_addon:block/soundbox_button_002"
+        },
+        "part_3": {
+          "parent": "reverser_addon:block/soundbox_button_003"
+        },
+        "part_4": {
+          "parent": "reverser_addon:block/soundbox_button_004"
+        }
+      }
+    }
+  }
 }

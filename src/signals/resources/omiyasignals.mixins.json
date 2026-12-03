@@ -1,0 +1,17 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "jp.omiyalab.omiyasignals.mixin",
+  "plugin": "jp.omiyalab.omiyasignals.mixin.OmiyaMixinPlugin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "ServerDayLengthMixin",
+    "SignalEdgeGroupMixin",
+    "TrackEdgeMixin",
+    "compat.simurail.SimurailSignalEdgeGroupMixin"
+  ],
+  "client": ["ClientSkyTimeMixin", "IntegratedClockPauseMixin"],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

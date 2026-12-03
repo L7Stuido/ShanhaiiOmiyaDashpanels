@@ -47,6 +47,12 @@ public final class MappingRangeFrameWidget extends AbstractSliderButton
         }, 120);
     }
 
+    /** Adds only the slider. Used for values where text entry is too error-prone. */
+    public static void addSliderTo(ConfigFrameBuilder builder, ModuleConfigValue.DoubleValue value,
+                                   double sliderMinimum, double sliderMaximum) {
+        builder.addWidget(new MappingRangeFrameWidget(value, sliderMinimum, sliderMaximum));
+    }
+
     private void synchronizeValue() {
         double current = configValue.get();
         this.value = Double.isFinite(current) ? Math.clamp((current - minimum) / span, 0, 1) : 0;

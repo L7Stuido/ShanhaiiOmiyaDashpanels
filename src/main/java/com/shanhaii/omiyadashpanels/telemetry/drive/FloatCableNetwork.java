@@ -96,7 +96,8 @@ public final class FloatCableNetwork {
                     if (!destination.isModule()) continue;
                     Sink sink = new Sink(destination.position(), destination.sinkChannel());
                     connected.add(sink);
-                    if (sample != null) candidates.computeIfAbsent(sink, ignored -> new ArrayList<>())
+                    var module = com.shanhaii.dashpanels.reverser.content.CabOutputAuthority.source(level, pos, sourceChannel);
+                    if (sample != null && com.shanhaii.dashpanels.reverser.content.CabOutputAuthority.outputAllowed(module)) candidates.computeIfAbsent(sink, ignored -> new ArrayList<>())
                             .add(new Reading(sample, sourceChannel, source.getKey()));
                 }
             }

@@ -30,7 +30,7 @@ import org.slf4j.Logger;
 import java.util.function.BiConsumer;
 
 /** Four configurable sound channels backed by the soundbox model. */
-public final class SoundboxModule extends TransformableModule implements IModuleLuaObject {
+public final class SoundboxModule extends ShellColoredModule implements IModuleLuaObject {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final int BUTTON_COUNT = 4;
     private static final float PRESS_DISTANCE = 0.05F / 16.0F;
@@ -100,7 +100,7 @@ public final class SoundboxModule extends TransformableModule implements IModule
         // Flip the source-facing side in its original XY plane, then lay it flat.
         poseStack.rotateAround(Axis.YP.rotationDegrees(180.0F), MODEL_CENTER_X, MODEL_CENTER_Z, 0.0F);
         poseStack.mulPose(Axis.XN.rotationDegrees(90.0F));
-        ReverserPreloadedModels.SOUNDBOX_BASE.render(poseStack, RenderType.solid(), packedLight);
+        shellModel(ReverserPreloadedModels.SOUNDBOX_BASE).render(poseStack, RenderType.solid(), packedLight);
         for (int i = 0; i < BUTTON_COUNT; i++) {
             poseStack.pushPose();
             if (pressed[i]) {
@@ -132,6 +132,11 @@ public final class SoundboxModule extends TransformableModule implements IModule
 
     @Override
     public void getMethods(BiConsumer<String, ReturnMethod<?>> consumer) {
+        consumer.accept("getButtonMask", args -> {
+            int mask = 0;
+            for (int i = 0; i < BUTTON_COUNT; i++) if (serverPressTicks[i] > 0) mask |= 1 << i;
+            return mask;
+        });
         for (int i = 0; i < BUTTON_COUNT; i++) {
             int channel = i;
             consumer.accept("play" + (i + 1), args -> {

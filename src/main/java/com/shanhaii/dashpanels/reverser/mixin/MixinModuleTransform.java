@@ -12,7 +12,17 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 
 /** Adds Shanhaii transform settings to DashPanels modules without editing DashPanels. */
 @Mixin(Module.class)
-public abstract class MixinModuleTransform implements ModuleTransformAccess {
+public abstract class MixinModuleTransform implements ModuleTransformAccess, com.shanhaii.dashpanels.reverser.content.ModuleIdentity {
+    @Unique private java.util.UUID sorr$moduleId=java.util.UUID.randomUUID();
+    @Override public java.util.UUID moduleId(){return sorr$moduleId;}
+    @org.spongepowered.asm.mixin.injection.Inject(method="saveData",at=@At("HEAD"))
+    private void sorr$saveIdentity(net.minecraft.nbt.CompoundTag n,net.minecraft.core.HolderLookup.Provider r,
+                org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Boolean> ci){n.putUUID("sorr_module_id",sorr$moduleId);}
+    @org.spongepowered.asm.mixin.injection.Inject(method="loadData",at=@At("HEAD"))
+    private void sorr$loadIdentity(net.minecraft.nbt.CompoundTag n,net.minecraft.core.HolderLookup.Provider r,
+                org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Boolean> ci){
+        if(n.hasUUID("sorr_module_id"))sorr$moduleId=n.getUUID("sorr_module_id");
+    }
     @Unique
     private final ModuleConfigValue.Vec3Value shanhaii$offset =
             new ModuleConfigValue.Vec3Value("offset", Vec3.ZERO);

@@ -1,0 +1,267 @@
+package com.shanhaii.couplingsmoke;
+
+import com.google.gson.*;
+import com.shanhaii.dashpanels.reverser.content.*;
+import com.shanhaii.dashpanels.reverser.index.*;
+import com.shanhaii.dashpanels.reverser.traction.*;
+import com.shanhaii.omiyadashpanels.cab.CabBindings;
+import com.shanhaii.omiyadashpanels.operations.*;
+import com.simibubi.create.Create;
+import com.simibubi.create.content.trains.graph.*;
+import com.simibubi.create.content.trains.track.*;
+import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
+import dev.ryanhcode.sable.companion.math.BoundingBox3i;
+import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import jp.omiyalab.omiyasignals.data.DispatchSavedData;
+import jp.omiyalab.omiyasignals.model.*;
+import jp.omiyalab.omiyasignals.rail.RailIds;
+import moth.boxxed.panels.api.panel.AbstractPanelBlockEntity;
+import moth.boxxed.panels.index.PanelBlocks;
+import net.minecraft.core.*;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.gametest.framework.*;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.*;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.gametest.*;
+import java.util.*;
+
+@GameTestHolder("three_station_trial") @PrefixGameTestTemplate(false)
+public class ThreeStationTrial {
+    static final int X=8,Y=-59;
+    static final String[] NAMES={"南岸","中央","北港"};
+    final int[] STOPS={16,56,96};
+    int trackX=X,spawnZ=9;
+    String number="T03";
+    boolean lead=true,cycleService=false;
+    Direction hookDirection;
+    UUID endId;
+    ServerLevel level;
+    ServerSubLevel train;
+    TrainControlModule cab;
+    RailwayOperations.Run run;
+    int firstTick,lastChange,previousStep=-1;
+    final Map<String,UUID> stations=new HashMap<>();
+    String last="";
+    @GameTest(template="empty",timeoutTicks=9500)
+    public static void two_reversals(GameTestHelper h){
+        var trial=new ThreeStationTrial();
+        trial.level=h.getLevel();
+        trial.build();
+        h.runAfterDelay(30,()->{
+            trial.publish();
+            trial.assemble();
+            h.runAfterDelay(40,()->{trial.enableAutomatic();trial.monitor(h);});
+        });
+    }
+    static BlockState block(String id){return BuiltInRegistries.BLOCK.get(ResourceLocation.parse(id)).defaultBlockState();}
+    BlockPos pos(int dx,int dy,int z){return new BlockPos(trackX+dx,Y+dy,z);}
+    void build(){
+        level.setWeatherParameters(100000,0,false,false);
+        for(int cx=-1;cx<=1;cx++)for(int cz=-3;cz<=9;cz++)level.setChunkForced(cx,cz,true);
+        var track=block("create:track").setValue(TrackBlock.SHAPE,TrackShape.ZO);
+        for(int z=-28;z<=140;z++){
+            for(int x=-2;x<=2;x++)level.setBlockAndUpdate(pos(x,-1,z),Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(pos(0,0,z),track);
+        }
+        for(int i=0;i<3;i++)for(int z=STOPS[i]-7;z<=STOPS[i]+7;z++)for(int x=3;x<=6;x++)
+            level.setBlockAndUpdate(pos(x,0,z),(x==3?Blocks.YELLOW_CONCRETE:Blocks.SMOOTH_STONE).defaultBlockState());
+        for(int i=0;i<3;i++){
+            int z=STOPS[i];
+            for(int dz:List.of(-5,0,5))for(int y=1;y<=3;y++)
+                level.setBlockAndUpdate(pos(6,y,z+dz),Blocks.POLISHED_ANDESITE.defaultBlockState());
+            for(int dz=-6;dz<=6;dz++)for(int x=4;x<=7;x++)
+                level.setBlockAndUpdate(pos(x,4,z+dz),(x==4?Blocks.CYAN_CONCRETE:dz%5==0?Blocks.SEA_LANTERN:Blocks.WHITE_CONCRETE).defaultBlockState());
+            var board=pos(5,1,z);
+            level.setBlockAndUpdate(board,Blocks.OAK_SIGN.defaultBlockState().setValue(StandingSignBlock.ROTATION,4));
+            if(level.getBlockEntity(board) instanceof net.minecraft.world.level.block.entity.SignBlockEntity sign){
+                var face=sign.getFrontText().setMessage(1,net.minecraft.network.chat.Component.literal(NAMES[i]+"站"))
+                        .setMessage(2,net.minecraft.network.chat.Component.literal("T03  试验线")).setHasGlowingText(true);
+                sign.setText(face,true);sign.setText(face,false);sign.setChanged();
+            }
+        }
+        for(int z:List.of(-27,139))for(int x=-1;x<=1;x++)level.setBlockAndUpdate(pos(x,1,z),Blocks.RED_CONCRETE.defaultBlockState());
+        level.setDefaultSpawnPos(pos(5,1,16),90);
+    }
+    OperationalPathfinder.Point point(int z,int dir){
+        return pointAt(trackX,z,dir);
+    }
+    OperationalPathfinder.Point pointAt(int targetX,int z,int dir){
+        Vec3 target=new BlockPos(targetX,Y,z).getCenter();
+        for(var graph:Create.RAILWAYS.trackNetworks.values())for(var loc:graph.getNodes()){
+            var a=graph.locateNode(loc);
+            for(var e:graph.getConnectionsFrom(a).values()){
+                var start=e.getPosition(graph,0);var end=e.getPosition(graph,1);
+                if((end.z-start.z)*dir<.1 || Math.abs(start.x-target.x)>.1 || Math.abs(end.x-target.x)>.1)continue;
+                double f=(target.z-start.z)/(end.z-start.z);
+                if(f>=0&&f<=1)return new OperationalPathfinder.Point(RailIds.edge(e),RailIds.node(a),f);
+            }
+        }
+        throw new IllegalStateException("No generated track at z="+z+" dir="+dir);
+    }
+    JsonObject step(String action,String name,OperationalPathfinder.Point point){
+        var obj=new Gson().toJsonTree(point).getAsJsonObject();
+        obj.addProperty("action",action);obj.addProperty("station",name);
+        if(stations.containsKey(name))obj.addProperty("stationId",stations.get(name).toString());
+        obj.addProperty("speedLimit",15);obj.addProperty("minimumDwell",action.equals("STOP")?144:0);return obj;
+    }
+    void publish(){
+        var data=DispatchSavedData.get(level.getServer());
+        for(var graph:Create.RAILWAYS.trackNetworks.values())for(var loc:graph.getNodes()){
+            var node=graph.locateNode(loc);
+            for(var edge:graph.getConnectionsFrom(node).values()){
+                var a=edge.getPosition(graph,0);var b=edge.getPosition(graph,1);
+                if(b.z<=a.z||Math.min(a.x,b.x)<X || Math.max(a.x,b.x)>X+21)continue;
+                for(String dir:List.of("up","down"))data.putSignalSection(new SignalSection(UUID.randomUUID(),
+                        "区间 "+(int)a.z+"–"+(int)b.z+" "+dir,dir,RailIds.node(edge.node1),RailIds.node(edge.node2),List.of(RailIds.edge(edge)),false));
+            }
+        }
+        for(int i=0;i<3;i++){
+            int z=STOPS[i];var id=UUID.randomUUID();stations.put(NAMES[i],id);
+            var track=new StationTrack(UUID.randomUUID(),"正线",List.of(point(z,1).edgeId()),"");
+            data.putStation(new StationZone(id,NAMES[i],"#5ca394","","minecraft:overworld",List.of(),X-3,z-8,X+7,z+8,List.of(),List.of(track)));
+        }
+        var steps=new JsonArray();var start=point(16,1);steps.add(step("ORIGIN",NAMES[0],start));
+        String[] names={"中央","北港","北折返线","北港","中央","南岸","南折返线","南岸"};
+        String[] actions={"STOP","STOP","REVERSE","STOP","STOP","STOP","REVERSE","TERMINATE"};
+        int[] zs={STOPS[1],96,120,96,STOPS[1],16,-8,16};
+        boolean reverse=false;int dir=1;
+        for(int i=0;i<names.length;i++){
+            if(reverse)dir=-dir;
+            var end=point(zs[i],dir);
+            var path=OperationalPathfinder.find(start,end,reverse,false,true,127);
+            for(int j=0;j<path.points().size();j++){
+                var p=path.points().get(j);boolean last=j==path.points().size()-1;
+                steps.add(step(last?actions[i]:"PASS",last?names[i]:"",new OperationalPathfinder.Point(p.edgeId(),p.fromNodeId(),p.position())));
+            }
+            start=end;reverse=actions[i].equals("REVERSE");
+        }
+        publishSteps("南岸—中央—北港 · 两端折返",steps,1);
+    }
+    void publishSteps(String name,JsonArray steps,int cycles){
+        var data=DispatchSavedData.get(level.getServer());
+        if(cycleService){var end=steps.get(steps.size()-1).getAsJsonObject();end.addProperty("action","LOOP");end.addProperty("loopTo",0);cycles=2;}
+        var request=new JsonObject();request.addProperty("name",name);request.add("steps",steps);
+        request.addProperty("acceleration",.45);request.addProperty("deceleration",.5);request.addProperty("maxKmh",15);
+        var ops=RailwayOperations.get(level.getServer());
+        var times=TimetableTiming.estimate(request,ops.clockRate()).getAsJsonArray("times");
+        for(int i=0;i<steps.size();i++){
+            var row=steps.get(i).getAsJsonObject();var t=times.get(i).getAsJsonObject();
+            row.add("offsetSeconds",t.get("arrival"));row.add("departureOffsetSeconds",t.get("departure"));
+        }
+        var route=ops.putRoute(request);var valid=OperationalRouteValidator.validate(route,data,ops.clockRate());
+        if(!valid.valid())throw new IllegalStateException(valid.errors().toString());
+        route=ops.publish(route.id(),route.revision());
+        var service=new JsonObject();service.addProperty("route",route.id().toString());service.addProperty("trainNumber",number);service.addProperty("maxCycles",cycles);
+        service.addProperty("departureSecond",((long)ops.seconds()+650)%86400);
+        ops.putService(service);
+        System.out.println("TRIAL_LINE published "+steps);
+    }
+    void assemble(){
+        List<BlockPos> parts=new ArrayList<>();int z=spawnZ;
+        for(int dz=-4;dz<=4;dz++)parts.add(pos(0,3,z+dz));
+        for(var p:parts)level.setBlockAndUpdate(p,Blocks.IRON_BLOCK.defaultBlockState());
+        for(int dz:List.of(-3,3)){
+            var p=pos(0,2,z+dz);parts.add(p);
+            level.setBlockAndUpdate(p,block("simurail:physics_bogey").setValue(BlockStateProperties.HORIZONTAL_FACING,Direction.SOUTH));
+        }
+        var deck=pos(0,4,z);parts.add(deck);level.setBlockAndUpdate(deck,PanelBlocks.CONTROL_PANEL.get().defaultBlockState());
+        var seat=deck.north();parts.add(seat);level.setBlockAndUpdate(seat,block("create:white_seat"));
+        var airPos=deck.south();parts.add(airPos);level.setBlockAndUpdate(airPos,block("railbrakes:l_auto_mv"));
+        for(int side:List.of(-1,1)){
+            for(int span=1;span<=2;span++){
+                var support=airPos.below().offset(side*span,0,0);
+                parts.add(support);level.setBlockAndUpdate(support,Blocks.IRON_BLOCK.defaultBlockState());
+            }
+            var input=airPos.offset(side*2,0,0);
+            parts.add(input);level.setBlockAndUpdate(input,block(side<0?"railbrakes:l_air_cp":"railbrakes:l_air_sg"));
+            var red=input.above();parts.add(red);level.setBlockAndUpdate(red,Blocks.REDSTONE_BLOCK.defaultBlockState());
+        }
+        for(int i=2;i<=3;i++){parts.add(deck.north(i));level.setBlockAndUpdate(deck.north(i),Blocks.REDSTONE_BLOCK.defaultBlockState());}
+        if(hookDirection!=null){
+            int dz=hookDirection.getStepZ();
+            var hook=deck.below().offset(0,0,5*dz);parts.add(hook);
+            level.setBlockAndUpdate(hook,block("simurail:automatic_coupler").setValue(BlockStateProperties.HORIZONTAL_FACING,hookDirection));
+            var bp=deck.offset(1,0,4*dz);parts.add(bp);level.setBlockAndUpdate(bp,block("railbrakes:bp_connector").setValue(BlockStateProperties.HORIZONTAL_FACING,hookDirection));
+            var support=bp.below();parts.add(support);level.setBlockAndUpdate(support,Blocks.IRON_BLOCK.defaultBlockState());
+            var box=deck.offset(0,0,4*dz);parts.add(box);level.setBlockAndUpdate(box,Blocks.BARREL.defaultBlockState());
+        }
+        train=SubLevelAssemblyHelper.assembleBlocks(level,deck,parts,BoundingBox3i.from(parts));train.setName(number);RailBrakesIntegrationSmoke.retain(train);
+        AbstractPanelBlockEntity panel=null;
+        for(var c:train.getPlot().getLoadedChunks())for(var be:c.getChunk().getBlockEntities().values())if(be instanceof AbstractPanelBlockEntity p)panel=p;
+        if(panel==null)throw new IllegalStateException("cab panel was not assembled");
+        panel.init();CouplingPanels.observe(panel);BlockPos plot=panel.getBlockPos();
+        cab=CouplingSmoke.module(panel,ReverserModules.TRAIN_CONTROL.get(),"master",0);
+        var power=CouplingSmoke.module(panel,ReverserModules.M_THROTTLE_CONTROLLER.get(),"power",3);
+        var brake=CouplingSmoke.module(panel,ReverserModules.M_BRAKE_CONTROLLER.get(),"brake",6);
+        CouplingControls.command(brake,lead?8:1);
+        var reverse=CouplingSmoke.module(panel,ReverserModules.KEYED_REVERSER.get(),"rev",9);
+        reverse.setItem(0,ReverserItems.KEYED_REVERSER_KEY.get().getDefaultInstance());
+        var bindings=CabBindings.get(level);
+        if(!bindings.bind(level,plot.north(),plot))throw new IllegalStateException("seat binding failed");
+        bindings.at(plot.north()).forward=Direction.SOUTH;bindings.setDirty();
+        cab.trainNumber.set(number);cab.serviceDeceleration.set(.35d);PhysicalTraction.saveSharedConfiguration(cab,new TractionSettings(true,400,30,40,20,1,.24,5),cab.vehicleParameters());
+        if(lead){CabScopeSmoke.mode(level,plot.north(2),cab,15);CouplingControls.command(reverse,1);}
+        if(hookDirection!=null){
+            int dz=hookDirection.getStepZ();
+            var socket=CouplingSmoke.module(panel,ReverserModules.COUPLING_SOCKET.get(),"end",12);
+            var config=socket.endConfig(0);config.enabled.set(true);config.brake.set("brake");
+            config.coupler.set(new Vec3(0,-1,5*dz));config.air.set(new Vec3(0,0,1));
+            config.bp.set(new Vec3(1,0,4*dz));config.supplies.set(new Vec3(0,0,4*dz));
+            endId=socket.socketId();
+            var end=VehicleEnds.resolve(level,endId);
+            var hook=(com.crystaelix.simurail.content.automatic_coupler.AutomaticCouplerBlockEntity)end.equipment(config.coupler);
+            hook.setCouplerType(com.crystaelix.simurail.content.SimurailCouplers.KNUCKLE);
+            var inv=end.inventory();
+            inv.setItem(0,new net.minecraft.world.item.ItemStack(BuiltInRegistries.ITEM.get(ResourceLocation.parse("railbrakes:brake_pipe")),8));
+            inv.setItem(1,new net.minecraft.world.item.ItemStack(BuiltInRegistries.ITEM.get(ResourceLocation.parse("reverser_addon:coupling_cable")),8));
+            if(!lead)CouplingControls.command(brake,1);
+        }
+        var air=(cn.wanggong.railbrakes.blockentity.AirBrakeBlockEntity)com.shanhaii.dashpanels.reverser.compat.SableDashpanelsAccess.findBlockEntity(level,plot.south());
+        for(int side:List.of(-1,1)){
+            var controller=air.getBlockPos().offset(side*2,0,0);
+            var source=controller.above();
+            var cable=edn.lakeopossmc.drivebysable.cable.CableNetworkManager.createConnection(level,source,controller,Direction.UP,
+                    edn.lakeopossmc.drivebysable.cable.CableNetworkManager.WORLD_CHANNEL,"");
+            if(!cable.isSuccess())throw new IllegalStateException("air enable wire "+cable);
+            edn.lakeopossmc.drivebysable.cable.CableNetworkManager.trySetSignalAt(level,source,
+                    edn.lakeopossmc.drivebysable.cable.CableNetworkManager.WORLD_CHANNEL,15);
+        }
+        air.applyBaseState(850,lead?500:380,lead?0:220,500);
+        var face=cn.wanggong.railbrakes.block.AirBrakeBlock.getFront(air.getBlockState());
+        edn.lakeopossmc.drivebysable.cable.CableNetworkManager.createConnection(level,plot,air.getBlockPos(),face,brake.getName(),"");
+        firstTick=level.getServer().getTickCount();lastChange=firstTick;
+    }
+    void enableAutomatic(){CabScopeSmoke.channel(level,cab.getParentPos().north(3),cab,"auto_mode",15);}
+    void monitor(GameTestHelper h){
+        if(run==null)run=RailwayOperations.get(level.getServer()).runs().stream().filter(r->r.trainNumber.equals("T03")).findFirst().orElse(null);
+        if(run==null){
+            if(level.getServer().getTickCount()-firstTick>200){h.fail("Automatic cab did not collect its published service");return;}
+            h.runAfterDelay(5,()->monitor(h));return;
+        }
+        int now=level.getServer().getTickCount();
+        var p=RailPosition.sample(level,cab.getParentPos(),Direction.SOUTH,0);
+        var xyz=train.logicalPose().position();var state=run.state+" "+run.reason;
+        if(!last.equals(state)||run.step!=previousStep||(now-firstTick)%100==0){
+            System.out.printf(Locale.ROOT,"TRIAL_OBS tick=%d step=%d actual=%d z=%.3f y=%.3f v=%.3f auto=%s cab=%d attached=%s %s%n",now-firstTick,run.step,run.actual.size(),xyz.z(),xyz.y(),p==null?0:p.speed(),cab.automatic(),cab.status(),p!=null,state);
+            if((now-firstTick)%100==0)System.out.println("TRIAL_EQUIPMENT "+PhysicalTraction.status(cab)+" pressures="+PhysicalTraction.pressures(train));
+            if(now-firstTick==100){
+                for(var holder:train.getPlot().getLoadedChunks())for(var be:holder.getChunk().getBlockEntities().values())
+                    if(be instanceof cn.wanggong.railbrakes.blockentity.AirControlBlockEntity ac)
+                        System.out.println("TRIAL_AIR "+ac.channel()+" value="+ac.inputSignal()+" sensed="+cn.wanggong.railbrakes.AirBrakeNetwork.fourSideSignal(ac.getLevel(),ac.getBlockPos(),ac.getBlockState())+" above="+ac.getLevel().getBlockState(ac.getBlockPos().above()));
+            }
+            last=state;
+        }
+        if(previousStep!=run.step){previousStep=run.step;lastChange=now;}
+        if(run.state.equals("COMPLETE")|| now-lastChange>650 || now-firstTick>8900){
+            System.out.println("TRIAL_FINISH "+state+" records="+new Gson().toJson(run.actual));
+            level.getServer().saveEverything(true,true,true);
+            if(run.state.equals("COMPLETE"))h.succeed();else h.fail("Three-station run stalled: "+state);
+            return;
+        }
+        h.runAfterDelay(5,()->monitor(h));
+    }
+}

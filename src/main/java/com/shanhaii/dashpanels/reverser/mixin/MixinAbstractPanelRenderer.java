@@ -15,6 +15,11 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 /** Applies the shared visual transform after DashPanels positions each module. */
 @Mixin(AbstractPanelRenderer.class)
 public abstract class MixinAbstractPanelRenderer {
+    @org.spongepowered.asm.mixin.injection.Inject(method="renderModules",at=@At("HEAD"))
+    private void sorr$cables(AbstractPanelBlockEntity panel,float partial,PoseStack pose,MultiBufferSource buffers,int light,int overlay,
+                              org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci){
+        com.shanhaii.dashpanels.reverser.content.client.CouplingCableRenderer.renderPanel(panel,partial,pose,buffers,light);
+    }
     @Redirect(
             method = "renderModules",
             at = @At(value = "INVOKE", target = "Lmoth/boxxed/panels/api/module/Module;render(Lmoth/boxxed/panels/api/panel/AbstractPanelBlockEntity;Lcom/mojang/blaze3d/vertex/PoseStack;FLnet/minecraft/client/renderer/MultiBufferSource;II)V")

@@ -1,0 +1,113 @@
+{
+  "loader": "neoforge:separate_transforms",
+  "gui_light": "front",
+  "base": {
+    "parent": "reverser_addon:block/coupling_socket_plug_lime",
+    "display": {
+      "firstperson_righthand": {
+        "rotation": [
+          0,
+          -90,
+          25
+        ],
+        "translation": [
+          1.2,
+          3.0,
+          1.2
+        ],
+        "scale": [
+          1.5,
+          1.5,
+          1.5
+        ]
+      },
+      "firstperson_lefthand": {
+        "rotation": [
+          0,
+          90,
+          -25
+        ],
+        "translation": [
+          -1.2,
+          3.0,
+          1.2
+        ],
+        "scale": [
+          1.5,
+          1.5,
+          1.5
+        ]
+      },
+      "thirdperson_righthand": {
+        "rotation": [
+          0,
+          90,
+          0
+        ],
+        "translation": [
+          0,
+          2,
+          0
+        ],
+        "scale": [
+          2,
+          2,
+          2
+        ]
+      },
+      "thirdperson_lefthand": {
+        "rotation": [
+          0,
+          90,
+          0
+        ],
+        "translation": [
+          0,
+          2,
+          0
+        ],
+        "scale": [
+          2,
+          2,
+          2
+        ]
+      }
+    }
+  },
+  "perspectives": {
+    "gui": {
+      "loader": "neoforge:composite",
+      "gui_light": "front",
+      "textures": {
+        "particle": "reverser_addon:block/speedmeter_base"
+      },
+      "transform": {
+        "origin": "corner",
+        "scale": [
+          3.7135854,
+          3.7135854,
+          3.7135854
+        ],
+        "translation": [
+          0.1518514,
+          0.1518514,
+          -0.0947543
+        ]
+      },
+      "display": {
+        "gui": {
+          "rotation": [
+            0,
+            -18,
+            0
+          ]
+        }
+      },
+      "children": {
+        "part_0": {
+          "parent": "reverser_addon:block/coupling_socket_plug_lime"
+        }
+      }
+    }
+  }
+}

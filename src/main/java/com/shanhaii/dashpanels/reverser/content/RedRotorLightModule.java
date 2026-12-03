@@ -2,6 +2,10 @@ package com.shanhaii.dashpanels.reverser.content;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
+import com.shanhaii.dashpanels.reverser.content.client.ModuleTransformGizmo;
+import moth.boxxed.panels.api.module.config.ModuleConfig;
+import net.minecraft.world.item.DyeColor;
+import static com.shanhaii.dashpanels.reverser.index.ReverserPreloadedModels.lampMaterial;
 import com.shanhaii.dashpanels.reverser.index.ReverserModules;
 import com.shanhaii.dashpanels.reverser.index.ReverserPreloadedModels;
 import com.shanhaii.omiyadashpanels.telemetry.NormalizedInstrument;
@@ -30,13 +34,25 @@ public final class RedRotorLightModule extends TransformableModule implements IO
     private static final float SPIN_CENTER_X = 2.0F / 16.0F;
     private static final float SPIN_CENTER_Y = 3.0F / 16.0F;
     private static final float SPIN_CENTER_Z = 2.0F / 16.0F;
-    private static final float DEGREES_PER_MILLISECOND = 0.36F;
+    private final LampNumberValue rpm = new LampNumberValue("rotor_rpm", 60, 0, 600);
+    private final moth.boxxed.panels.api.module.config.ModuleConfigValue.BooleanValue clockwise =
+            new moth.boxxed.panels.api.module.config.ModuleConfigValue.BooleanValue("rotor_clockwise", false);
 
     private double signal;
+    private final LampColorValue lightColor = new LampColorValue(DyeColor.RED);
 
     public RedRotorLightModule(int x, int y) {
         super(ReverserModules.RED_ROTOR_LIGHT.get(), x, y);
     }
+
+    @Override public void createConfig(ModuleConfig.Builder builder) {
+        builder.add(lightColor);
+        builder.add(rpm);
+        builder.add(clockwise);
+        super.createConfig(builder);
+    }
+
+    public DyeColor lightColor() { return lightColor.get(); }
 
     @Override
     public void setAnalog(int signal) {
@@ -72,23 +88,31 @@ public final class RedRotorLightModule extends TransformableModule implements IO
                        MultiBufferSource bufferSource, int packedLight, int packedOverlay) {
         poseStack.pushPose();
         ReverserPreloadedModels.RED_ROTOR_STAND.render(poseStack, RenderType.cutout(), packedLight);
-        ReverserPreloadedModels.RED_ROTOR_SHADE.render(poseStack,
-                RenderType.entityTranslucent(InventoryMenu.BLOCK_ATLAS), packedLight);
-        boolean lit = this.signal > 0;
-        if (lit) {
-            ReverserPreloadedModels.RED_ROTOR_CORE.render(poseStack, RenderType.cutout(), LightTexture.FULL_BRIGHT);
-            ReverserPreloadedModels.RED_ROTOR_CORE.render(poseStack, RenderType.eyes(InventoryMenu.BLOCK_ATLAS),
-                    LightTexture.FULL_BRIGHT);
-            poseStack.rotateAround(Axis.YP.rotationDegrees(clientSpinAngle()), SPIN_CENTER_X, SPIN_CENTER_Y, SPIN_CENTER_Z);
-            ReverserPreloadedModels.RED_ROTOR_BEAM.render(poseStack, RenderType.translucent(), LightTexture.FULL_BRIGHT);
-        } else {
-            ReverserPreloadedModels.RED_ROTOR_CORE.render(poseStack, RenderType.cutout(), packedLight);
+        var draft = (RedRotorLightModule) ModuleTransformGizmo.previewTransform(this);
+        DyeColor color = draft.lightColor();
+        var shade = lampMaterial(ReverserPreloadedModels.RED_ROTOR_SHADE, color);
+        shade.model().render(poseStack, RenderType.entityTranslucent(InventoryMenu.BLOCK_ATLAS), packedLight, shade.rgb());
+        float glow=com.shanhaii.dashpanels.reverser.content.client.IncandescentLamps.sample(this,0,signal>0);
+        com.shanhaii.dashpanels.reverser.content.client.IncandescentLamps.render(
+                lampMaterial(ReverserPreloadedModels.RED_ROTOR_CORE, color),
+                lampMaterial(ReverserPreloadedModels.RED_ROTOR_CORE_ON, color),
+                poseStack,bufferSource,packedLight,glow);
+        if (glow>.001f) {
+            var level = net.minecraft.client.Minecraft.getInstance().level;
+            double ticks = (level == null ? 0D : (double)level.getGameTime()) + partialTick;
+            poseStack.rotateAround(Axis.YP.rotationDegrees(draft.spinAngle(ticks)), SPIN_CENTER_X, SPIN_CENTER_Y, SPIN_CENTER_Z);
+            // JSON elements must remain within Minecraft's -16..32 bounds; expand around the original pivot here.
+            poseStack.translate(SPIN_CENTER_X,SPIN_CENTER_Y,SPIN_CENTER_Z);
+            poseStack.scale(2,2,2);
+            poseStack.translate(-SPIN_CENTER_X,-SPIN_CENTER_Y,-SPIN_CENTER_Z);
+            com.shanhaii.dashpanels.reverser.content.client.IncandescentLamps.draw(lampMaterial(ReverserPreloadedModels.RED_ROTOR_BEAM, color),
+                    poseStack,bufferSource,LightTexture.FULL_BRIGHT,glow,1,true);
         }
         poseStack.popPose();
     }
 
-    private static float clientSpinAngle() {
-        return (Util.getMillis() % 1000L) * DEGREES_PER_MILLISECOND;
+    public float spinAngle(double ticks) {
+        return (float)((ticks * rpm.get() * .3) % 360) * (clockwise.get() ? -1 : 1);
     }
 
     @Override

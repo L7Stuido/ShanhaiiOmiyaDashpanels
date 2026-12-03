@@ -1,0 +1,557 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Omiya Signals API",
+    "version": "0.1.3"
+  },
+  "servers": [
+    {
+      "url": "/api/v1"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "paths": {
+    "/session": {
+      "get": {
+        "summary": "Current player WebUI role and capabilities",
+        "responses": {
+          "200": {
+            "description": "Session identity"
+          },
+          "401": {
+            "description": "Invalid session token"
+          }
+        }
+      }
+    },
+    "/access": {
+      "get": {
+        "summary": "List player WebUI roles (server admin only)",
+        "responses": {
+          "200": {
+            "description": "Player role list"
+          },
+          "403": {
+            "description": "Admin token required"
+          }
+        }
+      },
+      "post": {
+        "summary": "Set a player's dispatcher or visitor role (server admin only)",
+        "responses": {
+          "200": {
+            "description": "Updated player role list"
+          },
+          "403": {
+            "description": "Admin token required"
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Server status"
+          }
+        }
+      }
+    },
+    "/topology": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Full railway topology"
+          }
+        }
+      }
+    },
+    "/state": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Live dispatch state"
+          }
+        }
+      }
+    },
+    "/sections": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Section closure updated"
+          }
+        }
+      }
+    },
+    "/signal-intervals": {
+      "post": {
+        "summary": "Create or update a directional signal interval",
+        "description": "endpointIds is an ordered array of at least two distinct boundaries. The first is the origin for up and the destination for down. A boundary is a topology node ID or edgeId#offset, with integer offset 1..999999999 in billionths of edge length from the lexically smaller node ID. Coverage merges one shortest path per unordered pair of boundaries, weighted by physical track length including partial tracks; the resulting union may contain at most 256 distinct physical tracks. Legacy startNodeId and endNodeId requests remain supported. Send id and name with optional group and color to relabel an existing interval without changing its route. Omitted group and color retain their saved values. State snapshots report stationId for intervals fully inside a station, including its boundary. Overlapping stations are resolved by smallest area, then UUID. The optional group is a subgroup within that station.",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {
+          "type":"object", "required":["name"],
+          "properties":{"id":{"type":"string","format":"uuid"},"name":{"type":"string"},"direction":{"enum":["up","down"]},
+            "previewKey":{"type":"string","description":"Key returned for the displayed directed spans. A changed path returns 409."},"topologyRevision":{"type":"integer","description":"Legacy fallback when previewKey is absent"},"group":{"type":"string","maxLength":64},"color":{"type":"string","pattern":"^#[0-9A-Fa-f]{6}$"},
+            "endpointIds":{"type":"array","minItems":2,"uniqueItems":true,"items":{"type":"string"}},
+            "startNodeId":{"type":"string"},"endNodeId":{"type":"string"},"closed":{"type":"boolean"}},
+          "anyOf":[{"required":["direction","endpointIds"]},{"required":["direction","startNodeId","endNodeId"]},
+                   {"required":["id"],"not":{"anyOf":[{"required":["direction"]},{"required":["endpointIds"]},{"required":["startNodeId"]},{"required":["endNodeId"]},{"required":["edgeIds"]},{"required":["closed"]}]}}]
+        }}}}
+      }
+    },
+    "/signal-intervals/preview": {
+      "post": {
+        "summary": "Preview the same shortest-path union used by signal interval saves",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"type":"object","required":["endpointIds"],"properties":{
+          "endpointIds":{"type":"array","minItems":2,"uniqueItems":true,"items":{"type":"string"}},"direction":{"enum":["up","down"],"default":"up"}
+        }}}}},
+        "responses": {"200":{"description":"Directed spans, distinct physical track count, previewKey and topology revision"},"400":{"description":"Invalid, disconnected or over-limit selection"}}
+      }
+    },
+    "/signal-intervals/{id}": {
+      "delete": {
+        "summary": "Delete signal interval"
+      }
+    },
+    "/switches": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Junction route updated"
+          }
+        }
+      }
+    },
+    "/train-groups": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Train group updated"
+          }
+        }
+      }
+    },
+    "/station-routes/open": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Station route opened"
+          }
+        }
+      }
+    },
+    "/station-routes/release": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Station route released after interlocking checks"
+          }
+        }
+      }
+    },
+    "/timetable": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Timetable entry created or updated"
+          }
+        }
+      }
+    },
+    "/timetable/{id}": {
+      "delete": {
+        "responses": {
+          "200": {
+            "description": "Timetable entry deleted"
+          }
+        }
+      }
+    },
+    "/logs": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Dispatch command log"
+          }
+        }
+      }
+    },
+    "/stations": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Station created or updated"
+          }
+        }
+      }
+    },
+    "/stations/{id}": {
+      "delete": {
+        "responses": {
+          "200": {
+            "description": "Station deleted"
+          }
+        }
+      }
+    },
+    "/lines": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Line created or updated"
+          }
+        }
+      }
+    },
+    "/lines/{id}": {
+      "delete": {
+        "responses": {
+          "200": {
+            "description": "Line deleted"
+          }
+        }
+      }
+    },
+    "/operations": {
+      "get": {
+        "summary": "Operational clock, routes, services and runs",
+        "responses": {
+          "200": {
+            "description": "Operational snapshot"
+          },
+          "401": {
+            "description": "Invalid token"
+          }
+        }
+      }
+    },
+    "/operations/depart-now": {
+      "post": {
+        "summary": "Dispatch a path-only test run for service id, or switch its active run to path-only",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "required": ["id"], "properties": {"id": {"type":"string","format":"uuid"}}, "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated operational snapshot"
+          },
+          "400": {
+            "description": "Invalid configuration"
+          },
+          "401": {
+            "description": "Invalid token"
+          }
+        }
+      }
+    },
+    "/operations/routes": {
+      "post": {
+        "summary": "Update operational routes",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated operational snapshot"
+          },
+          "400": {
+            "description": "Invalid configuration"
+          },
+          "401": {
+            "description": "Invalid token"
+          }
+        }
+      }
+    },
+    "/operations/services": {
+      "post": {
+        "summary": "Update operational services",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated operational snapshot"
+          },
+          "400": {
+            "description": "Invalid configuration"
+          },
+          "401": {
+            "description": "Invalid token"
+          }
+        }
+      }
+    },
+    "/operations/remove-service": {
+      "post": {
+        "summary": "Update operational remove-service",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated operational snapshot"
+          },
+          "400": {
+            "description": "Invalid configuration"
+          },
+          "401": {
+            "description": "Invalid token"
+          }
+        }
+      }
+    },
+    "/operations/pathfind": {
+      "post": {
+        "summary": "Find shortest directed track path between timetable points",
+        "description": "Dispatcher/admin only. Does not change switches or saved routes. Returns intermediate PASS positions plus the destination, cumulative distances in metres, and chosen start orientation. Initial ORIGIN may choose either direction; subsequent segments preserve direction unless reverse is true. Current signal aspects and turnout settings do not affect planning. At most 128 total route steps; search limited to 20000 directed states.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "start",
+                  "end",
+                  "maxPoints"
+                ],
+                "properties": {
+                  "start": {
+                    "type": "object",
+                    "required": [
+                      "edgeId",
+                      "fromNodeId",
+                      "position"
+                    ],
+                    "properties": {
+                      "edgeId": {
+                        "type": "string",
+                        "maxLength": 512
+                      },
+                      "fromNodeId": {
+                        "type": "string",
+                        "maxLength": 256
+                      },
+                      "position": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      }
+                    }
+                  },
+                  "end": {
+                    "type": "object",
+                    "required": [
+                      "edgeId",
+                      "fromNodeId",
+                      "position"
+                    ],
+                    "properties": {
+                      "edgeId": {
+                        "type": "string",
+                        "maxLength": 512
+                      },
+                      "fromNodeId": {
+                        "type": "string",
+                        "maxLength": 256
+                      },
+                      "position": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      }
+                    }
+                  },
+                  "reverse": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "allowStartReverse": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "targetDirected": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "maxPoints": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 127
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "start, points (edgeId/fromNodeId/position/distanceMeters), distanceMeters"
+          },
+          "400": {
+            "description": "Invalid, disconnected, unreachable, or limit exceeded"
+          },
+          "401": {
+            "description": "Invalid token"
+          },
+          "403": {
+            "description": "Read-only visitor"
+          }
+        }
+      }
+    },
+    "/operations/recordings/{id}": {
+      "get": {
+        "summary": "Read recorded journey mileage, actual traversals, work points and up to 100 operation events (visitor allowed)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 0
+            },
+            "description": "Zero-based page, clamped to the available range"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Recording summary, points, traversals, page/pages and events; location fractions use directed fromNodeId"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "404": {
+            "description": "Recording not found"
+          }
+        }
+      }
+    },
+    "/operations/finish-recording": {
+      "post": {
+        "summary": "Finish recording and create an unpublished route draft; also retries failed draft import. A high record input must return to zero before restarting.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "id"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated operations snapshot including recording summaries"
+          },
+          "400": {
+            "description": "Invalid recording or recording still active when deleting"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Dispatcher or admin required"
+          }
+        }
+      }
+    },
+    "/operations/remove-recording": {
+      "post": {
+        "summary": "Delete an inactive raw recording; existing route draft is retained.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "id"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated operations snapshot including recording summaries"
+          },
+          "400": {
+            "description": "Invalid recording or recording still active when deleting"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Dispatcher or admin required"
+          }
+        }
+      }
+    }
+  }
+}

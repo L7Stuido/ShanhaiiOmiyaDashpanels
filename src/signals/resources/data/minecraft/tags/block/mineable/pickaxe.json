@@ -1,0 +1,9 @@
+{
+  "replace": false,
+  "values": [
+    "omiyasignals:omiyasignal",
+    "omiyasignals:ats_safety_controller",
+    "omiyasignals:emergency_stop",
+    "omiyasignals:ats_s_responder"
+  ]
+}

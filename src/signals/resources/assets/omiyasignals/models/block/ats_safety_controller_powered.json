@@ -1,0 +1,6 @@
+{
+  "parent": "omiyasignals:block/ats_safety_controller",
+  "textures": {
+    "front": "omiyasignals:block/controller_front_powered"
+  }
+}

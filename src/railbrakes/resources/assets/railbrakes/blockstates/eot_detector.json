@@ -1,0 +1,1 @@
+{"variants":{"facing=north":{"model":"railbrakes:block/eot_detector"},"facing=east":{"model":"railbrakes:block/eot_detector","y":90},"facing=south":{"model":"railbrakes:block/eot_detector","y":180},"facing=west":{"model":"railbrakes:block/eot_detector","y":270}}}

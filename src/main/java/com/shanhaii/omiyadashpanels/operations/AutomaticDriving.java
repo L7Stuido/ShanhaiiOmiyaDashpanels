@@ -1,0 +1,558 @@
+package com.shanhaii.omiyadashpanels.operations;
+
+import com.shanhaii.dashpanels.reverser.content.*;
+import com.shanhaii.omiyadashpanels.cab.CabTelemetry;
+import com.shanhaii.dashpanels.reverser.traction.PhysicalTraction;
+import jp.omiyalab.omiyasignals.SignalRuntimeAccess;
+import jp.omiyalab.omiyasignals.data.DispatchSavedData;
+import jp.omiyalab.omiyasignals.rail.StationRouteService;
+import moth.boxxed.panels.api.module.Module;
+import moth.boxxed.panels.api.panel.AbstractPanelBlock;
+import net.minecraft.server.level.ServerLevel;
+import java.util.*;
+
+/** Server-owned timetable actuator using vehicle feedback and the driving desk's ATS switch. */
+public final class AutomaticDriving {
+    private static final Map<ServerLevel,Set<Module>> OWNED=new WeakHashMap<>();
+    /**
+     * Automatic mode is a physics authority.  The map is consumed by the
+     * SimuRail backend before it reads any cab handle, so a delayed valve or
+     * throttle packet cannot add a tick of latency to the consist command.
+     */
+    public record DirectCommand(double request,double brakeDemand,int direction) {
+        public DirectCommand {
+            request=Math.clamp(request,0,1);
+            brakeDemand=Math.clamp(brakeDemand,0,1);
+            direction=Integer.signum(direction);
+        }
+    }
+    private static final Map<TrainControlModule,DirectCommand> DIRECT=new IdentityHashMap<>();
+    private record EntryFailure(String edge,String from,long retryAt,String reason) {}
+    private static final Map<RailwayOperations.Run,EntryFailure> failedEntries=new WeakHashMap<>();
+    private static final StationRouteService ROUTES=new StationRouteService();
+    private static final double CONTROL_LATENCY_SECONDS=.10;
+    private static final double STOP_MARGIN_METERS=.35;
+    public static boolean owns(Module m){return m!=null&&CouplingPanels.root(m) instanceof ServerLevel level&&OWNED.getOrDefault(level,Set.of()).contains(m);}
+    public static DirectCommand directCommand(TrainControlModule controller){return DIRECT.get(controller);}
+    public static void clear(){OWNED.clear();DIRECT.clear();failedEntries.clear();AutomaticCoupling.clear();com.shanhaii.omiyadashpanels.telemetry.ReadingFreshness.clear();}
+    public static void tick(ServerLevel level) {
+        AutomaticCoupling.refreshLeases(level);
+        // The physical backend runs immediately after this method in the same
+        // server tick.  Replace the previous frame atomically so it never reads
+        // a delayed handle command.
+        DIRECT.clear();
+        var next=Collections.newSetFromMap(new IdentityHashMap<Module,Boolean>());
+        var ops=RailwayOperations.get(level.getServer());
+        var controllers=CouplingPanels.loaded(level).stream().flatMap(p->p.getModules().values().stream()).filter(m->m instanceof TrainControlModule).map(m->(TrainControlModule)m).toList();
+        for(var controller:controllers) {
+            // Physical automatic mode owns the consist even while waiting for a
+            // timetable.  A neutral direct frame prevents a stale brake/throttle
+            // handle from regaining authority during the handoff to automation.
+            if(controller.automatic()&&controller.traction().full()
+                    &&controller.status()!=TrainControlModule.ISOLATED&&!controller.isolateRequested())
+                direct(controller,0,0,0);
+            var view=TrainControlNetwork.view(level,controller);if(view==null)continue;
+            if(controller.status()!=TrainControlModule.ISOLATED && !controller.atsOutput.get().isBlank()) {
+                var leadDesk = view.transmitter();
+                boolean atsPowered = (leadDesk == null ? controller : leadDesk).atsEnabled();
+                boolean pulse=atsPowered && !controller.internalAts() && controller.sampleAts(level);
+                // ATS output follows this controller's own seat binding.
+                if(controller.status()!=TrainControlModule.CONFLICT) for(var m:view.controllable())
+                    if(m.getName().equals(controller.atsOutput.get())&&CouplingControls.read(m) instanceof Boolean)CouplingControls.command(m,pulse);
+            }
+            UUID id=((ModuleIdentity)(Object)controller).moduleId();
+            var local=view.controllable().stream().toList();
+            var throttle=PhysicalTraction.unique(local,PhysicalTraction::throttle,controller.autoThrottle.get());
+            var reverser=PhysicalTraction.unique(local,AutomaticDriving::isReverser,controller.autoReverser.get());
+            var brake=controller.autoBrake.get().isBlank() ? PhysicalTraction.unique(local,AutomaticDriving::isBrake,"")
+                    : role(local,controller.autoBrake.get());
+            var run=CabNavigation.matchingRun(level,controller);
+            if(controller.emergency()||controller.protection.tripped()) {
+                if(controller.traction().full())direct(controller,0,1,0);
+                else {
+                    if(controller.traction().enabled())for(var m:local)if(isBrake(m)){next.add(m);commandBrake(m,1,true);}
+                    if(throttle!=null){next.add(throttle);CouplingControls.command(throttle,0);}
+                    if(brake!=null){next.add(brake);commandBrake(brake,1,true);}
+                }
+                if(controller.emergency()&&run!=null&&(run.controller==null||run.controller.equals(id)))state(ops,run,"EMERGENCY","紧急输入已锁定；撤销输入后需确认并恢复运行");
+                if(run!=null)AutomaticCoupling.hold(level,ops,run);
+                continue;
+            }
+            if (controller.status()==TrainControlModule.ISOLATED || controller.isolateRequested()) continue;
+            boolean lead=controller.status()==TrainControlModule.TRANSMITTING&&controller.isTransmitter();
+            boolean collecting=lead&&(controller.automatic()||ManualTimetable.occupied(level,controller));
+            var currentBody=CouplingPanels.body(controller);
+            if(lead && currentBody!=null && (run==null||run.controller==null)){
+                var consist=consistBodies(level,controller,controllers);
+                var bound=ops.runs().stream().filter(r->r.controller!=null&&consist.contains(r.vehicle)
+                        &&(r.requiredVehicle==null||consist.contains(r.requiredVehicle))
+                        &&!Set.of("COMPLETE","CANCELLED").contains(r.state)).toList();
+                if(bound.size()>1)continue;
+                if(bound.size()==1){
+                    run=bound.getFirst();run.controller=id;run.vehicle=currentBody.getUniqueId();ManualTimetable.forget(run);ops.setDirty();
+                }
+            }
+            if(collecting && currentBody!=null&&(run==null||run.controller==null)){
+                String number=ControllerTrainIdentity.resolve(controller).number();
+                if(!controller.automatic()){
+                    var choices=ops.candidates(number,currentBody.getUniqueId());
+                    if(choices.size()!=1)continue;
+                    if(run==null)run=ops.select(choices.getFirst());
+                }else if(run==null)run=ops.prepareNext(number,currentBody.getUniqueId());
+            }
+            if(run==null && currentBody!=null)run=ops.runs().stream().filter(r->id.equals(r.controller)&&currentBody.getUniqueId().equals(r.vehicle)&&Set.of("COMPLETE","CANCELLED").contains(r.state)).max(java.util.Comparator.comparingLong(r->r.departure)).orElse(null);
+            if(run==null)continue;
+            if(run.controller!=null&&!run.controller.equals(id))continue;
+            if(run.controller==null && run.requiredVehicle!=null) {
+                var body=CouplingPanels.body(controller);
+                if(body==null || !run.requiredVehicle.equals(body.getUniqueId())) continue;
+            }
+            // Continue observing a bound body after manual takeover or cancellation so tickets can drain.
+            if(id.equals(run.controller) && run.vehicle!=null) {
+                var body=CouplingPanels.body(controller);
+                if(body!=null){run.lastSpeed=dev.ryanhcode.sable.Sable.HELPER.getVelocity(level,body,controller.getParentPos().getCenter()).length();run.lastObserved=(long)ops.seconds();OperationalChunkTickets.observe(level,run,controller.getParentPos());}
+            }
+            if(!controller.automatic()) {
+                if(lead&&run.route.published()&&!Set.of("COMPLETE","CANCELLED").contains(run.state)){
+                    if(run.controller==null){
+                        if(!collecting||currentBody==null)continue;
+                        var candidate=run;
+                        if(controllers.stream().filter(c->c.status()==TrainControlModule.TRANSMITTING
+                                &&(c.automatic()||ManualTimetable.occupied(level,c))&&CabNavigation.matchingRun(level,c)==candidate).count()!=1)continue;
+                        run.controller=id;run.vehicle=currentBody.getUniqueId();run.dimension=level.dimension().location().toString();ops.setDirty();
+                    }
+                    if(!run.operationStage.isEmpty()){run.operationStage="";run.endsSecured=false;ops.setDirty();}
+                    ManualTimetable.observe(level,ops,run,controller);
+                    if(controller.atsEnabled()&&controller.internalAts()&&controller.protection.cutTraction()&&!run.paused
+                            &&!Set.of("COMPLETE","CANCELLED","EMERGENCY","FAULT").contains(run.state)){
+                        var sample=atsSample(level,controller);
+                        if(sample!=null&&SignalRuntimeAccess.provider().signalForTrain(sample)==null){
+                            var problem=SignalRuntimeAccess.provider().diagnose(sample);
+                            if(problem.missingSignalBypassAvailable())state(ops,run,"BLOCKED",problem.message(),
+                                    new RailwayOperations.Issue("信号",problem.edge(),"",problem.section(),"","",true));
+                        }
+                    }
+                }
+                continue;
+            }
+            ManualTimetable.forget(run);
+            // A standby or conflicting automatic controller must not move a
+            // physical valve.  This was the source of the false BP fault on
+            // takeover.  Full/half simulation receives a direct zero command
+            // from the backend instead of falling back to stale handles.
+            boolean directMode=controller.traction().full();
+            if(controller.status()!=TrainControlModule.TRANSMITTING||!controller.isTransmitter()) {
+                if(run.controller==null && !controller.isTransmitter())continue;
+                if(directMode)direct(controller,0,0,0);else stop(throttle,brake);
+                AutomaticCoupling.hold(level,ops,run);state(ops,run,"BLOCKED","总控发射权未独占");continue;
+            }
+            if(!directMode && (!tractionType(throttle)||!isBrake(brake)||!isReverser(reverser)||!CouplingControls.ready(throttle)||!CouplingControls.ready(brake)||!CouplingControls.ready(reverser))) {
+                stop(throttle,brake);AutomaticCoupling.hold(level,ops,run);var missing=new ArrayList<String>();
+                if(!tractionType(throttle)||!CouplingControls.ready(throttle))missing.add("牵引手柄");
+                if(!isBrake(brake)||!CouplingControls.ready(brake))missing.add("制动手柄");
+                if(!isReverser(reverser)||!CouplingControls.ready(reverser))missing.add("换向器");
+                state(ops,run,"BLOCKED",String.join("、",missing)+"未就绪，请检查本驾驶位的绑定、重名和手柄或钥匙安装状态");continue;
+            }
+            for(var module:local)if(CouplingControls.supported(module)&&!view.modeSelectors().contains(module))next.add(module);
+            var cab=PhysicalTraction.cab(controller);
+            if(controller.traction().full()&&(cab==null||cab.forward==null)){direct(controller,0,1,0);state(ops,run,"BLOCKED","驾驶座位前方未校准");continue;}
+            var direction=controller.traction().enabled()?cab.forward:controller.parentBlockEntity.getBlockState().getValue(AbstractPanelBlock.FACING);
+            int travelSign=reverserSign(reverser);
+            if(travelSign==0)travelSign=1;
+            if(travelSign<0)direction=direction.getOpposite();
+            var p=RailPosition.sample(level,controller.getParentPos(),direction,controller.frontOffset.get());
+            if(p==null){halt(controller,throttle,brake);AutomaticCoupling.hold(level,ops,run);state(ops,run,"BLOCKED","实际轨道定位不可用");continue;}
+            if(run.requiredVehicle!=null&&!run.requiredVehicle.equals(p.vehicle())&&!consistBodies(level,controller,controllers).contains(run.requiredVehicle)||run.vehicle!=null&&!run.vehicle.equals(p.vehicle())){halt(controller,throttle,brake);state(ops,run,"FAULT","运行实例的机车身份不匹配");continue;}
+            if(run.controller==null){
+                var candidateRun=run;
+                long competing=controllers.stream().filter(c->(c.automatic()||ManualTimetable.occupied(level,c)) && c.status()==TrainControlModule.TRANSMITTING
+                        && CabNavigation.matchingRun(level,c)==candidateRun).count();
+                if(competing!=1){halt(controller,throttle,brake);state(ops,run,"BLOCKED","同车次存在多个自动总控，请明确车次");continue;}
+                if(!run.route.published()){halt(controller,throttle,brake);state(ops,run,"BLOCKED","路径尚未发布或来自旧版本草稿",RailwayOperations.Issue.track("路径",run.route.steps().get(run.step).edgeId()));continue;}
+                run.controller=id;run.vehicle=p.vehicle();run.dimension=level.dimension().location().toString();ops.setDirty();
+            }
+            if(run.vehicle==null && id.equals(run.controller)){
+                run.vehicle=p.vehicle();run.dimension=level.dimension().location().toString();ops.setDirty();
+            }
+            run.lastSpeed=Math.abs(p.speed());run.lastObserved=(long)ops.seconds();
+            OperationalChunkTickets.observe(level,run,controller.getParentPos());
+            if(run.paused||Set.of("FAULT","EMERGENCY","COMPLETE","CANCELLED").contains(run.state)){halt(controller,throttle,brake);AutomaticCoupling.hold(level,ops,run);continue;}
+            if(controller.directionInterlocked){
+                halt(controller,throttle,brake);
+                state(ops,run,"BRAKING","正在回零牵引并停车，等待总控确认行车方向");
+                continue;
+            }
+            execute(level,ops,run,controller,local,p,throttle,brake,reverser);
+        }
+        // Native traction is actuated through the local handles. Apply ATS after timetable commands.
+        for(var controller:controllers)if(controller.protection.cutTraction()&&!controller.traction().full()){
+            var view=TrainControlNetwork.view(level,controller);
+            if(view==null)continue;
+            for(var m:view.controllable()){
+                if(PhysicalTraction.throttle(m)){next.add(m);CouplingControls.command(m,0);}
+                if(controller.protection.tripped()&&isBrake(m)){next.add(m);commandBrake(m,1,true);}
+            }
+        }
+        for(var old:OWNED.getOrDefault(level,Set.of()))if(!next.contains(old)&&old.parentBlockEntity!=null&&!old.parentBlockEntity.isRemoved())CouplingControls.release(old);
+        OWNED.put(level,next);
+    }
+    private static Set<UUID> consistBodies(ServerLevel level,TrainControlModule lead,List<TrainControlModule> controllers){
+        var ids=new HashSet<UUID>();
+        for(var c:controllers){
+            var view=TrainControlNetwork.view(level,c);var body=CouplingPanels.body(c);
+            if(body!=null&&(c==lead||view!=null&&view.transmitter()==lead))ids.add(body.getUniqueId());
+        }
+        return ids;
+    }
+    private static void execute(ServerLevel level,RailwayOperations ops,RailwayOperations.Run run,TrainControlModule controller,List<Module> modules,
+                                RailPosition position,Module throttle,Module brake,Module reverser) {
+        var step=run.route.steps().get(run.step);long now=(long)ops.seconds();var signals=DispatchSavedData.get(level.getServer());
+        boolean directMode=controller.automatic()&&controller.traction().full();
+        List<com.simibubi.create.content.trains.graph.TrackEdge> planned;
+        try {
+            planned=plannedEdges(ops,run,position,modules,throttle,brake,reverser,controller,level.getGameTime());
+            var sample=jp.omiyalab.omiyasignals.compat.PhysicalSignalBridge.sample(level,controller.getParentPos());
+            ROUTES.lineAutomatic(signals,position.graph(),planned,run,level.getGameTime(),sample==null?"":sample.trainId(),
+                    Math.max(120,position.speed()*position.speed()/(2*controller.serviceDeceleration.get())+45),position.position());
+        } catch (StationRouteService.RouteBlocked conflict) {
+            halt(controller,throttle,brake);state(ops,run,"BLOCKED",conflict.getMessage(),conflict.issue);return;
+        } catch (IllegalArgumentException unavailable) {
+            halt(controller,throttle,brake);
+            var issue=unavailable instanceof VehicleUnavailable ? RailwayOperations.Issue.track("车辆","") : RailwayOperations.Issue.track("路径",step.edgeId());
+            state(ops,run,"BLOCKED",unavailable.getMessage(),issue);return;
+        }
+        var authority=controller.atsEnabled()?directedSignal(level,controller,position):null;
+        var scan=TrackPath.forward(position,100000,signals);
+        Double distance=TrackPath.distance(scan,step.edgeId(),step.fromNodeId(),step.position(),true);
+        if(distance==null){var reverse=TrackPath.reversed(position);if(reverse!=null){Double behind=TrackPath.distance(TrackPath.forward(reverse,10,signals),step.edgeId(),step.fromNodeId(),step.position(),false);if(behind!=null&&behind>=0&&behind<10)distance=-behind;}}
+        if(distance==null) distance=plannedDistance(planned,position,step);
+        if(distance==null){halt(controller,throttle,brake);state(ops,run,"BLOCKED",scan.ambiguous()?"前方道岔方向未确定，请检查通往目标点的进路":"目标轨道不可达，请核对路径点与实际行车方向",RailwayOperations.Issue.track("路径",step.edgeId()));return;}
+        double speed=Math.abs(position.speed());
+        run.distanceStep=run.step;run.distanceCycle=run.cycle;run.distanceKnown=true;run.lastSpeed=speed;run.remaining=distance;run.lastObserved=now;
+        if((step.action()==RailwayOperations.Action.ATTACH||step.action()==RailwayOperations.Action.DETACH)&&(Math.abs(distance)<=3||!run.operationStage.isEmpty())) {
+            if(!directMode)CouplingControls.command(throttle,0);
+            if(Set.of("CHARGE","DONE").contains(run.operationStage)&&!departurePermitted(level,ops,run,controller,throttle,brake,authority)){AutomaticCoupling.hold(level,ops,run);return;}
+            var result=AutomaticCoupling.tick(level,ops,run,step);
+            if(result.approach()) {
+                if(!signalPermits(level,ops,run,controller,authority)){signalStop(level,ops,run,controller,throttle,brake,authority);return;}
+                if(distance<-.75||!AutomaticCoupling.approachAligned(level,step,position)){halt(controller,throttle,brake);state(ops,run,"BLOCKED","调车接近方向未对准，或已越过连挂点");return;}
+                if(directMode)direct(controller,0,speed>.3?.3:0,run.reversalTarget==null?travelDirection(reverser):run.reversalTarget);
+                else if(speed>.3)commandBrake(brake,.3,false);else {commandBrake(brake,0,false);if(charged(modules)&&speed<.15)CouplingControls.command(throttle,1);}
+            }else if(!run.operationStage.equals("CHARGE")&&!run.operationStage.equals("DONE")) {
+                if(directMode)direct(controller,0,1,run.reversalTarget==null?travelDirection(reverser):run.reversalTarget);else commandBrake(brake,1,false);
+            }
+            state(ops,run,result.state(),result.reason());
+            if(result.complete()){
+                if(!departurePermitted(level,ops,run,controller,throttle,brake,authority)){AutomaticCoupling.hold(level,ops,run);return;}
+                if(step.action()==RailwayOperations.Action.ATTACH){
+                    for(UUID endId:new UUID[]{step.vehicleEndId(),step.targetEndId()}){var end=VehicleEnds.resolve(level,endId);if(end==null){AutomaticCoupling.hold(level,ops,run);return;}releaseBrake(end.brake());}
+                    if(!directMode&&!charged(modules)){state(ops,run,"CHARGING","等待连挂后实际制动缓解");return;}
+                }
+                run.state="WORKING";ops.completeAction(run.id,run.actionId(),run.step);
+            }return;
+        }
+        if(step.action()==RailwayOperations.Action.PASS&&distance<=1) {
+            if(distance < -10){halt(controller,throttle,brake);state(ops,run,"FAULT","通过点越过范围");return;}
+            run.state="RUNNING";ops.completeAction(run.id,run.actionId(),run.step);return;
+        }
+        // When automation collects a train already berthed manually, let it start under signal
+        // authority and keep that arrival until the vehicle physically clears the stop.
+        boolean manualStop=run.actionId().equals(run.manualArrivalAction)&&run.arrived>=0
+                &&(step.action()==RailwayOperations.Action.STOP||step.action()==RailwayOperations.Action.ORIGIN);
+        if(manualStop && distance<=.75){
+            if(distance<-.75&&speed>=.05){run.state="RUNNING";ops.completeAction(run.id,run.actionId(),run.step);return;}
+            if(!run.departureDue(now)){
+                halt(controller,throttle,brake);state(ops,run,"DWELL","等待发车时刻与最短停站");return;
+            }
+            if(!departurePermitted(level,ops,run,controller,throttle,brake,authority))return;
+            if(directMode)direct(controller,Math.min(.25,step.speedLimit()/Math.max(1,controller.traction().maxKmh())),0,travelDirection(reverser));
+            else{
+                commandBrake(brake,0,false);
+                if(!charged(modules)||!auxiliaryReady(controller)){state(ops,run,"CHARGING","等待发车缓解");return;}
+                if(reverserSign(reverser)==0&&!commandReverser(reverser,1)){halt(controller,throttle,brake);state(ops,run,"BLOCKED","等待换向器就绪");return;}
+                CouplingControls.command(throttle,1);
+            }
+            state(ops,run,"DEPARTING","等待车头实际驶离停车点");return;
+        }
+        boolean stopped=speed<.05;
+        if(step.action()!=RailwayOperations.Action.PASS&&Math.abs(distance)<=.75&&stopped) {
+            if(!directMode)CouplingControls.command(throttle,0);
+            if(run.arrived<0){run.arrived=now;ops.setDirty();}
+            if(!run.departureDue(now)){if(directMode)direct(controller,0,1,run.reversalTarget==null?1:run.reversalTarget);else commandBrake(brake,1,false);state(ops,run,"DWELL","等待出发时间与最小停站时间");return;}
+            if(step.action()==RailwayOperations.Action.REVERSE) {
+                if(directMode)direct(controller,0,1,run.reversalTarget==null?-1:run.reversalTarget);else commandBrake(brake,1,false);
+                var feedback=pressures(modules);
+                if(!directMode&&(feedback==null||feedback[1]<100)){state(ops,run,"BRAKING","换向前等待实时 BC ≥ 100 kPa 防溜确认");return;}
+                if(run.reversalTarget==null){int desired=-reverserSign(reverser);run.reversalTarget=desired==0?-1:desired;ops.setDirty();}
+                if(!directMode&&(!commandReverser(reverser,run.reversalTarget)||reverserSign(reverser)!=run.reversalTarget)){state(ops,run,"FAULT","换向器拒绝换向");return;}
+            }
+            if(step.action()!=RailwayOperations.Action.TERMINATE&&step.action()!=RailwayOperations.Action.REVERSE&&step.action()!=RailwayOperations.Action.LOOP) {
+                if(!departurePermitted(level,ops,run,controller,throttle,brake,authority))return;
+                if(!directMode) {
+                    commandBrake(brake,0,false);
+                    if(!charged(modules)){state(ops,run,"CHARGING","等待 BP ≥ 450 kPa 且 BC ≤ 30 kPa 的有效反馈");return;}
+                    if(!auxiliaryReady(controller)){state(ops,run,"CHARGING","正在补充副风缸，等待 AUX ≥ 400 kPa 再发车");return;}
+                    if(reverserSign(reverser)==0&&!commandReverser(reverser,1)){state(ops,run,"FAULT","换向器拒绝前进");return;}
+                }
+            }
+            if(step.action()==RailwayOperations.Action.TERMINATE||step.action()==RailwayOperations.Action.LOOP) {
+                if(directMode)direct(controller,0,1,run.reversalTarget==null?1:run.reversalTarget);else commandBrake(brake,1,false);
+            }
+            run.state="DWELL";ops.completeAction(run.id,run.actionId(),run.step);return;
+        }
+        if(step.action()!=RailwayOperations.Action.PASS&&distance<-.75){halt(controller,throttle,brake);state(ops,run,"FAULT","停车目标越标 "+String.format(Locale.ROOT,"%.2f m",-distance));return;}
+
+        var signal=controller.atsEnabled()?observedSignal(level,controller,authority):null;
+        if(!signalPermits(level,ops,run,controller,authority)){signalStop(level,ops,run,controller,throttle,brake,authority);return;}
+        var pressure=pressures(modules);
+        if(!directMode&&pressure==null){halt(controller,throttle,brake);state(ops,run,"BLOCKED","BP / BC 实时反馈不可用");return;}
+        if(!directMode&&pressure[0]<300){CouplingControls.command(throttle,0);commandBrake(brake,1,true);state(ops,run,"FAULT","制动管压力异常降低，请检查断管与紧急制动");return;}
+        double limit=step.speedLimit()/3.6;
+        int signalPower=signal==null?0:signal.power();
+        if(signalPower>=4)limit=Math.min(limit,25/3.6);else if(signalPower>=3)limit=Math.min(limit,45/3.6);
+        double target=step.action()==RailwayOperations.Action.PASS?limit:Math.min(limit,stopSpeed(distance,speed,controller.serviceDeceleration.get()));
+        if (step.action()==RailwayOperations.Action.PASS) {
+            for(int i=run.step+1;i<run.route.steps().size();i++){
+                var future=run.route.steps().get(i);
+                Double remaining=TrackPath.distance(scan,future.edgeId(),future.fromNodeId(),future.position(),true);
+                if(remaining==null) remaining=plannedDistance(planned,position,future);
+                if(remaining==null || remaining<distance) break;
+                boolean pass=future.action()==RailwayOperations.Action.PASS;
+                double endSpeed=pass ? future.speedLimit()/3.6 : 0;
+                target=Math.min(target,Math.sqrt(endSpeed*endSpeed+2*controller.serviceDeceleration.get()*availableBrakingDistance(remaining,speed)));
+                if(!pass) break;
+            }
+        }
+        if(!directMode&&reverserSign(reverser)==0 && speed<.05)commandReverser(reverser,1);
+        double error=target-speed;
+        int directDirection=run.reversalTarget==null?travelDirection(reverser):run.reversalTarget;
+        if(error<-.05){
+            double demand=brakingDemand(speed,target,distance,controller.serviceDeceleration.get());
+            if(directMode)direct(controller,0,demand,directDirection);
+            else {CouplingControls.command(throttle,0);commandServiceBrake(brake,Math.clamp(-error/2,.15,1),pressure);}
+        } else if(error>.05){
+            if(directMode)direct(controller,Math.clamp(target/(controller.traction().maxKmh()/3.6),0,1),0,directDirection);
+            else {commandBrake(brake,0,false);if(charged(modules))CouplingControls.command(throttle,(int)Math.clamp(Math.ceil(controller.traction().enabled()?target*3.6/controller.traction().maxKmh()*maxThrottle(throttle):error),1,maxThrottle(throttle)));else CouplingControls.command(throttle,0);}
+        } else {
+            if(directMode)direct(controller,0,0,directDirection);else {CouplingControls.command(throttle,0);commandBrake(brake,0,false);}
+        }
+        state(ops,run,run.step==0 && run.arrived<0?"APPROACH_ORIGIN":"RUNNING","目标 "+String.format(Locale.ROOT,"%.1f m · %.1f km/h",distance,target*3.6));
+    }
+    private static double stopSpeed(double distance,double speed,double deceleration){
+        return Math.sqrt(2*deceleration*availableBrakingDistance(distance,speed));
+    }
+    private static double availableBrakingDistance(double distance,double speed){
+        return Math.max(0,distance-STOP_MARGIN_METERS-Math.max(0,speed)*CONTROL_LATENCY_SECONDS);
+    }
+    private static double brakingDemand(double speed,double target,double distance,double maxDeceleration){
+        if(!(maxDeceleration>0)||!Double.isFinite(maxDeceleration)||speed<=target)return 0;
+        double available=availableBrakingDistance(distance,speed);
+        if(available<=1e-6)return 1;
+        double required=(speed*speed-target*target)/(2*available);
+        return Math.clamp(required/maxDeceleration,0,1);
+    }
+    private static Double plannedDistance(List<com.simibubi.create.content.trains.graph.TrackEdge> path,
+                                           RailPosition position,RailwayOperations.Step goal) {
+        double meters=-position.position();
+        for(var edge:path) {
+            if(jp.omiyalab.omiyasignals.rail.RailIds.edge(edge).equals(goal.edgeId())
+                    && jp.omiyalab.omiyasignals.rail.RailIds.node(edge.node1).equals(goal.fromNodeId()))
+                return meters+goal.position()*edge.getLength();
+            meters+=edge.getLength();
+        }
+        return null;
+    }
+
+    /** Follow the published edge sequence. Only the approach to its first point is freely planned. */
+    private static List<com.simibubi.create.content.trains.graph.TrackEdge> plannedEdges(
+            RailwayOperations ops,RailwayOperations.Run run,RailPosition position,List<Module> modules,Module throttle,Module brake,Module reverser,TrainControlModule controller,long tick) {
+        var current=position.edge();
+        String id=jp.omiyalab.omiyasignals.rail.RailIds.edge(current);
+        String from=jp.omiyalab.omiyasignals.rail.RailIds.node(current.node1);
+        List<String> ids=new ArrayList<>(), directions=new ArrayList<>();
+        var step=run.route.steps().get(run.step);
+        if(run.step==0 && !run.actionId().equals(run.manualArrivalAction) && (!id.equals(step.edgeId()) || !from.equals(step.fromNodeId()) || step.position()*current.getLength()<position.position()-.75)) {
+            boolean onPath=run.entryPath!=null && run.entryPath.stream().anyMatch(w->w.edgeId().equals(id)&&w.fromNodeId().equals(from));
+            if(!onPath){
+                var start=new OperationalPathfinder.Point(id,from,Math.clamp(position.position()/current.getLength(),0,1));
+                var end=new OperationalPathfinder.Point(step.edgeId(),step.fromNodeId(),step.position());
+                var failure=failedEntries.get(run);
+                if(failure!=null && failure.edge.equals(id) && failure.from.equals(from) && tick<failure.retryAt)
+                    throw new IllegalArgumentException(failure.reason);
+                OperationalPathfinder.Result result;
+                try {
+                    result=OperationalPathfinder.find(start,end,false,true,true);
+                    failedEntries.remove(run);
+                } catch(IllegalArgumentException e){
+                    failedEntries.put(run,new EntryFailure(id,from,tick+20,e.getMessage()));
+                    throw e;
+                }
+                if(!result.start().fromNodeId().equals(from)){
+                    halt(controller,throttle,brake);
+                    var feedback=pressures(modules);
+                    if(Math.abs(position.speed())>=.05 || feedback==null || feedback[1]<100)
+                        throw new VehicleUnavailable("驶向始发点前等待停稳并制动换向");
+                    int desired=reverserSign(reverser)<0?1:-1;
+                    if(!commandReverser(reverser,desired))
+                        throw new VehicleUnavailable("始发点在反方向，换向器未就绪");
+                    throw new VehicleUnavailable("已换向，重新确认始发进路");
+                }
+                run.entryPath=new ArrayList<>();
+                run.entryPath.add(new OperationalPathfinder.Waypoint(id,from,start.position(),0));
+                run.entryPath.addAll(result.points());ops.setDirty();
+            }
+            boolean reached=false;
+            for(var point:run.entryPath){
+                reached |= point.edgeId().equals(id)&&point.fromNodeId().equals(from);
+                if(reached){ids.add(point.edgeId());directions.add(point.fromNodeId());}
+            }
+        }
+        for(int i=run.step;i<run.route.steps().size();i++){
+            var point=run.route.steps().get(i);
+            ids.add(point.edgeId());directions.add(point.fromNodeId());
+            if(point.action()!=RailwayOperations.Action.PASS)break;
+        }
+        var edges=new ArrayList<com.simibubi.create.content.trains.graph.TrackEdge>();
+        edges.add(current);
+        for(int i=0;i<ids.size();i++){
+            String next=ids.get(i), dir=directions.get(i);
+            if(jp.omiyalab.omiyasignals.rail.RailIds.edge(current).equals(next) &&
+                    jp.omiyalab.omiyasignals.rail.RailIds.node(current.node1).equals(dir))continue;
+            var options=position.graph().getConnectionsFrom(current.node2).values();
+            var previous=current;
+            current=options.stream().filter(e->jp.omiyalab.omiyasignals.rail.RailIds.edge(e).equals(next)
+                    && jp.omiyalab.omiyasignals.rail.RailIds.node(e.node1).equals(dir)
+                    && OperationalPathfinder.canFollow(previous,e)).findFirst().orElse(null);
+            if(current==null){
+                // A through point can be crossed between two server ticks.
+                if(i==0 && step.action()==RailwayOperations.Action.PASS) break;
+                throw new IllegalArgumentException("计划路径与实际轨道或行驶方向不符");
+            }
+            edges.add(current);
+        }
+        return edges;
+    }
+    private static final class VehicleUnavailable extends IllegalArgumentException {
+        VehicleUnavailable(String reason){super(reason);}
+    }
+    private static Module role(List<Module> modules,String name){if(name.isBlank())return null;var matches=modules.stream().filter(m->m.getName().equals(name)).toList();return matches.size()==1?matches.getFirst():null;}
+    // A stationary responder has no velocity bearing. Read permission in the
+    // calibrated driving direction on the axle's graph, retaining the consist occupancy ID.
+    public static jp.omiyalab.omiyasignals.compat.PhysicalSignalSample atsSample(ServerLevel level,TrainControlModule controller){
+        var cab=PhysicalTraction.cab(controller);
+        var facing=cab!=null&&cab.forward!=null?cab.forward:controller.parentBlockEntity.getBlockState().getValue(AbstractPanelBlock.FACING);
+        var sign=PhysicalTraction.reverserSign(controller,PhysicalTraction.cabModules(controller));
+        var p=RailPosition.sample(level,controller.getParentPos(),sign!=null&&sign<0?facing.getOpposite():facing,controller.frontOffset.get());
+        if(p!=null)return directedSignal(level,controller,p);
+        return null;
+    }
+    private static jp.omiyalab.omiyasignals.compat.PhysicalSignalSample directedSignal(ServerLevel level,TrainControlModule c,RailPosition p){
+        var sample=jp.omiyalab.omiyasignals.compat.PhysicalSignalBridge.sample(level,c.getParentPos());
+        if(sample==null || Math.abs(p.speed())>.15)return sample;
+        var edge=p.edge();
+        return new jp.omiyalab.omiyasignals.compat.PhysicalSignalSample(sample.trainId(),sample.dimension(),
+                jp.omiyalab.omiyasignals.rail.RailIds.edge(edge),jp.omiyalab.omiyasignals.rail.RailIds.node(edge.node2),p.speed(),
+                jp.omiyalab.omiyasignals.rail.RailIds.fraction(edge,p.position()));
+    }
+    private static SignalRuntimeAccess.TrainSignal observedSignal(ServerLevel level,TrainControlModule c,jp.omiyalab.omiyasignals.compat.PhysicalSignalSample sample){
+        return sample==null?SignalRuntimeAccess.provider().sampleTrain(level,c.getParentPos()):SignalRuntimeAccess.provider().signalForTrain(sample);
+    }
+    private static boolean departurePermitted(ServerLevel level,RailwayOperations ops,RailwayOperations.Run run,TrainControlModule controller,Module throttle,Module brake,jp.omiyalab.omiyasignals.compat.PhysicalSignalSample authority){
+        if(!signalPermits(level,ops,run,controller,authority)){signalStop(level,ops,run,controller,throttle,brake,authority);return false;}
+        return true;
+    }
+    private static boolean signalPermits(ServerLevel level,RailwayOperations ops,RailwayOperations.Run run,TrainControlModule controller,jp.omiyalab.omiyasignals.compat.PhysicalSignalSample sample){
+        if(!controller.atsEnabled())return true;
+        var signal=observedSignal(level,controller,sample);
+        boolean bypass=ops.permitsMissing(run,sample,signal);
+        return signal!=null?signal.power()<6:bypass;
+    }
+    private static void signalStop(ServerLevel level,RailwayOperations ops,RailwayOperations.Run run,TrainControlModule controller,Module throttle,Module brake,jp.omiyalab.omiyasignals.compat.PhysicalSignalSample sample){
+        halt(controller,throttle,brake);
+        var problem=sample==null?new SignalRuntimeAccess.SignalProblem(
+                jp.omiyalab.omiyasignals.compat.PhysicalSignalBridge.unavailable(level,controller.getParentPos()),"","",true)
+                :SignalRuntimeAccess.provider().diagnose(sample);
+        state(ops,run,"BLOCKED",problem.message(),new RailwayOperations.Issue(problem.vehicle()?"车辆":"信号",problem.edge(),"",problem.section(),"","",problem.missingSignalBypassAvailable()));
+    }
+    private static boolean tractionType(Module m){return m instanceof ThrottleModule||m instanceof ElectricControllerModule||m instanceof MNotchControllerModule n&&n.isThrottle();}
+    private static boolean isReverser(Module module){return module instanceof KeyedReverserModule||module instanceof ReverserControllerModule;}
+    private static int reverserSign(Module module){
+        if(module instanceof KeyedReverserModule keyed)return Integer.signum(keyed.getPosition());
+        if(module instanceof ReverserControllerModule controller)return controller.getAnalog()>0?1:-1;
+        return 0;
+    }
+    private static boolean commandReverser(Module module,int direction){
+        if(module instanceof KeyedReverserModule)return CouplingControls.command(module,direction);
+        if(module instanceof ReverserControllerModule)return CouplingControls.command(module,direction>0);
+        return false;
+    }
+    public static boolean isBrake(Module m){return m instanceof MultiValveModule||m instanceof SingleValveModule||m instanceof MNotchControllerModule n&&!n.isThrottle();}
+    private static int maxThrottle(Module m){return m instanceof MNotchControllerModule n?n.getMaxPosition():m instanceof ElectricControllerModule?ElectricControllerModule.MAX_POSITION:ThrottleModule.MAX_POSITION;}
+    private static boolean auxiliaryReady(TrainControlModule c){
+        var body=CouplingPanels.body(c);
+        if(!c.traction().enabled()||body==null)return true;
+        for(var holder:body.getPlot().getLoadedChunks())for(var be:holder.getChunk().getBlockEntities().values())
+            if(be instanceof cn.wanggong.railbrakes.blockentity.AirBrakeBlockEntity air && air.isLocomotive()
+                    && !air.isSingleValveOnly() && air.getAuxiliaryPressure()<400)return false;
+        return true;
+    }
+    public static boolean charged(List<Module> modules) {var p=pressures(modules);return p!=null&&p[0]>=450&&p[1]<=30;}
+    public static double[] pressures(List<Module> modules) {
+        for(var m:modules)if(m instanceof TrainControlModule c&&c.traction().enabled()&&CouplingPanels.body(c) instanceof dev.ryanhcode.sable.sublevel.ServerSubLevel body){
+            var p=PhysicalTraction.pressures(body);return p.valid()&&p.masters()==1?new double[]{p.bp(),p.bc()}:null;
+        }
+        Double bp=null,bc=null;
+        for(Module m:modules)try {
+            if(!(m instanceof com.shanhaii.omiyadashpanels.telemetry.FloatReadingStore store))continue;
+            for(var r:CabTelemetry.sample("",m).readings())if(r.unit().equals("kPa")&&Double.isFinite(r.value())) {
+                // Channel labels for pressure instruments match their float sink channel names.
+                if(!store.readings$values().containsKey(r.channel())||!com.shanhaii.omiyadashpanels.telemetry.ReadingFreshness.fresh(m,r.channel()))continue;
+                if(r.channel().equals("BP"))bp=bp==null?r.value():Math.min(bp,r.value());
+                if(r.channel().equals("BC"))bc=bc==null?r.value():Math.max(bc,r.value());
+            }
+        }catch(RuntimeException failure){return null;}
+        return bp==null||bc==null?null:new double[]{bp,bc};
+    }
+    private static void direct(TrainControlModule controller,double request,double brakeDemand,int direction){
+        DIRECT.put(controller,new DirectCommand(request,brakeDemand,direction));
+    }
+    private static void halt(TrainControlModule controller,Module throttle,Module brake){
+        if(controller!=null&&controller.traction().full())direct(controller,0,1,0);
+        else stop(throttle,brake);
+    }
+    private static int travelDirection(Module reverser){
+        int sign=reverserSign(reverser);
+        return sign==0?1:sign;
+    }
+    public static void releaseBrake(Module brake){if(brake==null)return;if(CouplingControls.read(brake) instanceof Boolean)CouplingControls.command(brake,false);else if(isBrake(brake))commandBrake(brake,0,false);}
+    public static void stop(Module throttle,Module brake){if(throttle!=null)CouplingControls.command(throttle,0);if(brake!=null)commandBrake(brake,1,false);}
+    /** Close the service loop using actual pressure; lap prevents a service valve exhausting indefinitely. */
+    public static void commandServiceBrake(Module brake,double demand,double[] pressure) {
+        if(pressure==null||pressure.length<2){commandBrake(brake,demand,false);return;}
+        if(brake instanceof MultiValveModule) {
+            double target=500-150*Math.clamp(demand,0,1);
+            CouplingControls.command(brake,pressure[0]>target+8?1:pressure[0]<target-12?4:3);
+        }else if(brake instanceof SingleValveModule) {
+            double target=350*Math.clamp(demand,0,1);
+            CouplingControls.command(brake,pressure[1]<target-10?1:pressure[1]>target+15?3:2);
+        }else commandBrake(brake,demand,false);
+    }
+    private static void commandBrake(Module m,double demand,boolean emergency) {
+        if(m==null)return;
+        int notch=m instanceof MultiValveModule?(emergency?0:demand>0?1:4):m instanceof SingleValveModule?(emergency?0:demand>0?1:3):emergency?0:demand>0?8-(int)Math.clamp(Math.ceil(demand*7),1,7):8;
+        CouplingControls.command(m,notch);
+    }
+    static void state(RailwayOperations ops,RailwayOperations.Run run,String status,String reason){
+        var diagnostic=switch(status){
+            case "BLOCKED","FAULT","EMERGENCY","CHARGING","BRAKING","MANUAL" -> RailwayOperations.Issue.track("车辆","");
+            default -> null;
+        };
+        state(ops,run,status,reason,diagnostic);
+    }
+    private static void state(RailwayOperations ops,RailwayOperations.Run run,String status,String reason,RailwayOperations.Issue issue){
+        if(Set.of("FAULT","EMERGENCY","COMPLETE","CANCELLED").contains(run.state)&&!run.state.equals(status))return;
+        if(!status.equals(run.state)||!reason.equals(run.reason)||!Objects.equals(run.issue,issue)){
+            run.state=status;run.reason=reason;run.issue=issue;ops.setDirty();
+        }
+    }
+}

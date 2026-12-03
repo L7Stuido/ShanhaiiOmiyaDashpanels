@@ -1,0 +1,1 @@
+{"variants":{"facing=north":{"model":"railbrakes:block/ats_s"},"facing=east":{"model":"railbrakes:block/ats_s","y":90},"facing=south":{"model":"railbrakes:block/ats_s","y":180},"facing=west":{"model":"railbrakes:block/ats_s","y":270}}}

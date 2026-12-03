@@ -26,7 +26,7 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 import java.util.function.BiConsumer;
 
 /** One-shot ATS confirm/stop button with a 15 redstone pulse. */
-public final class ATSButtonModule extends TransformableModule implements IInput, IModuleLuaObject {
+public final class ATSButtonModule extends ShellColoredModule implements IInput, IModuleLuaObject {
     private static final float PRESS_DISTANCE = 0.05F / 16.0F;
     private static final float MODEL_CENTER_X = 1.0F / 16.0F;
     private static final float MODEL_CENTER_Z = 1.0F / 16.0F;
@@ -70,6 +70,8 @@ public final class ATSButtonModule extends TransformableModule implements IInput
         }
     }
 
+    void setRemotePressed(boolean pressed) { this.pulseTicks = pressed ? 2 : 0; }
+
     @Override
     public int getAnalog() {
         return pulseTicks > 0 ? 15 : 0;
@@ -94,7 +96,7 @@ public final class ATSButtonModule extends TransformableModule implements IInput
         // Flip the source-facing side in its original XY plane, then lay it flat.
         poseStack.rotateAround(Axis.YP.rotationDegrees(180.0F), MODEL_CENTER_X, MODEL_CENTER_Z, 0.0F);
         poseStack.mulPose(Axis.XN.rotationDegrees(90.0F));
-        (confirmer ? ReverserPreloadedModels.ATS_CONFIRM_BASE : ReverserPreloadedModels.ATS_STOP_BASE)
+        shellModel(confirmer ? ReverserPreloadedModels.ATS_CONFIRM_BASE : ReverserPreloadedModels.ATS_STOP_BASE)
                 .render(poseStack, RenderType.solid(), packedLight);
         poseStack.pushPose();
         if (pulseTicks > 0) {

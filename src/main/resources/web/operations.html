@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>运行时刻表 · RailwayDashpanels</title><link rel="stylesheet" href="/operations.css"></head>
+<body><header><div><small>RAILWAY OPERATIONS</small><h1>列车运行时刻表</h1></div><a href="/">返回信号调度 ↗</a></header>
+<main><section class="clock"><div><span class="label">运营时钟</span><strong id="clock">—</strong><span id="day">正在连接服务器</span></div><form id="clockForm"><label>现实秒 / 游戏日<input id="dayLength" type="number" min="60" max="604800" value="86400" required></label><label class="inline"><input id="paused" type="checkbox">暂停时钟</label><button>应用</button></form></section>
+<div class="notice">路径与排班可编辑、保存并生成运行记录。目前班次到点后等待车辆执行器接入，不会自动操纵列车。</div>
+<div id="message" role="status" aria-live="polite"></div>
+<div class="grid"><section><div class="section-head"><h2>运行路径</h2><button id="newRoute" class="secondary">＋ 新路径</button></div><select id="routes" aria-label="选择运行路径"><option value="">新建路径</option></select><form id="routeForm"><label>路径名称<input id="routeName" required maxlength="128" placeholder="例如：山海本线 · 上行"></label>
+<p class="hint">时间为相对始发的累计秒数，可跨越午夜。始发从 0 秒开始；末项选择终到或循环。</p>
+<div class="table-wrap"><table><thead><tr><th>作业</th><th>站点 / 作业位置</th><th>累计秒</th><th>回到项</th><th></th></tr></thead><tbody id="steps"></tbody></table></div>
+<div class="actions"><button type="button" id="addStep" class="secondary">＋ 添加步骤</button><button>保存路径版本</button><span id="revision" class="hint"></span></div></form></section>
+<section><div class="section-head"><h2>发车排班</h2><span class="tag">24 小时制</span></div><form id="serviceForm"><label>运行路径<select id="serviceRoute" required></select></label><div class="fields"><label>车次<input id="trainNumber" maxlength="64" placeholder="例如：G101" required></label><label>发车时间<input id="departure" type="time" step="1" value="06:00:00" required></label></div><label class="inline"><input id="daily" type="checkbox" checked>每日运行</label><button>添加班次</button></form><p class="hint">当天发车时刻已过时，从次日生效。正在运行的班次继续使用创建时的路径版本。</p><div id="services" class="list"></div></section></div>
+<section class="runs"><div class="section-head"><h2>运行记录</h2><span class="hint">每个班次拥有独立运行编号</span></div><div id="runs" class="list"></div></section>
+<dialog id="auth"><form id="authForm"><h2>连接信号调度</h2><p>使用现有 OmiyaSignals 访问令牌。</p><label>访问令牌<input id="token" type="password" required autocomplete="off"></label><button>连接</button></form></dialog>
+<datalist id="stations"></datalist></main><script src="/operations.js"></script></body></html>

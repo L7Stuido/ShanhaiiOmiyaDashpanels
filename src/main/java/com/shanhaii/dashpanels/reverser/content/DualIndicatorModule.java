@@ -26,7 +26,7 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 import java.util.function.BiConsumer;
 
 /** Two-channel VA/VV/AA indicator with vertically translating red bars. */
-public final class DualIndicatorModule extends TransformableModule implements IMultiOutput, IModuleLuaObject, NormalizedInstrument {
+public final class DualIndicatorModule extends ShellColoredModule implements IMultiOutput, IModuleLuaObject, NormalizedInstrument {
     public enum Variant {
         // VA/VV were authored with the face direction reversed. Their needle
         // meshes already use the correct zero position, so only the static
@@ -137,7 +137,7 @@ public final class DualIndicatorModule extends TransformableModule implements IM
         if (this.variant.rotateDial) {
             poseStack.rotateAround(Axis.YP.rotationDegrees(180.0F), MODEL_CENTER_X, MODEL_DEPTH, MODEL_CENTER_Z);
         }
-        baseModel().render(poseStack, RenderType.cutout(), packedLight);
+        shellModel(baseModel()).render(poseStack, RenderType.cutout(), packedLight);
         poseStack.pushPose();
         glowModel().render(poseStack, RenderType.cutout(), LightTexture.FULL_BRIGHT);
         glowModel().render(poseStack, emissive, LightTexture.FULL_BRIGHT);

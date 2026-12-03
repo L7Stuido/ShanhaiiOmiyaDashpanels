@@ -1,3 +1,43 @@
 {
-  "parent": "reverser_addon:block/red_rotor_base"
+  "loader": "neoforge:separate_transforms",
+  "gui_light": "front",
+  "base": {
+    "parent": "reverser_addon:block/red_rotor_base"
+  },
+  "perspectives": {
+    "gui": {
+      "loader": "neoforge:composite",
+      "gui_light": "front",
+      "textures": {
+        "particle": "reverser_addon:block/speedmeter_base"
+      },
+      "transform": {
+        "origin": "corner",
+        "scale": [
+          3.55,
+          3.55,
+          3.55
+        ],
+        "translation": [
+          -1.275,
+          0.05625,
+          -1.275
+        ]
+      },
+      "display": {
+        "gui": {
+          "rotation": [
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      "children": {
+        "part_0": {
+          "parent": "reverser_addon:block/red_rotor_base"
+        }
+      }
+    }
+  }
 }

@@ -39,6 +39,7 @@ public final class ControlAdapters {
     public static List<String> actions(Module module) {
         ControlAdapter adapter = custom(module);
         if (adapter != null) return List.copyOf(adapter.actions(module));
+        if (module instanceof TrainControlModule) return List.of("open_gui");
         if (module instanceof JoystickModule) return List.of("left", "right", "up", "down", "press");
         // Schema must exist before saved button-count config is loaded.
         if (module instanceof PushButtonModule) return BUTTONS;
@@ -59,6 +60,14 @@ public final class ControlAdapters {
         ControlAdapter adapter = custom(module);
         if (adapter != null) {
             adapter.apply(module, player, now, old, repeat);
+            return;
+        }
+        if (module instanceof TrainControlModule controller) {
+            // The binding is an edge-triggered action.  Keeping it in the normal
+            // seat session means it inherits the same body/cab authorization as
+            // every other hardware control.
+            if (edge(now, old, "open_gui"))
+                com.shanhaii.dashpanels.reverser.content.TrainControlMonitor.open(player, controller);
             return;
         }
         if (module instanceof JoystickModule stick) {
@@ -108,10 +117,10 @@ public final class ControlAdapters {
             tag.putBoolean("locker_released", active);
             update(throttle, player, tag);
         } else if (module instanceof ElectricControllerModule controller) {
-            int next = position(now, old, repeat, controller.getPosition(), 0, 15, 1);
+            int next = position(now, old, repeat, controller.getPosition(), 0, ElectricControllerModule.MAX_POSITION, 1);
             if (next != controller.getPosition()) updateInt(controller, player, "position", next);
         } else if (module instanceof MNotchControllerModule notch) {
-            int next = position(now, old, repeat, notch.getPosition(), 0, MNotchControllerModule.NOTCH_COUNT - 1, 1);
+            int next = position(now, old, repeat, notch.getPosition(), 0, notch.getMaxPosition(), 1);
             if (next != notch.getPosition()) updateInt(notch, player, "position", next);
         } else if (module instanceof KeyedReverserModule reverser) {
             if (reverser.isEmpty()) return;

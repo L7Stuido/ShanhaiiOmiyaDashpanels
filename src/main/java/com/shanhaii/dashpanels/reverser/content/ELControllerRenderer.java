@@ -89,7 +89,11 @@ public class ELControllerRenderer implements BlockEntityRenderer<ELControllerBlo
             float aroundX = ((int) module.getSize().x) / 32.0f;
             float aroundY = ((int) module.getSize().y) / 32.0f;
             poseStack.rotateAround(Axis.YP.rotationDegrees(180), aroundX, 0.0f, aroundY);
+            poseStack.pushPose();
+            if (module instanceof CouplingSocketModule || module instanceof TrainControlModule)
+                ModuleTransformUtil.apply(module, poseStack);
             module.render(panel, poseStack, partialTick, bufferSource, packedLight, packedOverlay);
+            poseStack.popPose();
             if (hitPanel && !spectator && !guiHidden) {
                 poseStack.rotateAround(Axis.YP.rotationDegrees(180), aroundX, 0.0f, aroundY);
                 ModuleHitResult localHit = null;
@@ -143,6 +147,10 @@ public class ELControllerRenderer implements BlockEntityRenderer<ELControllerBlo
     private static Pair<Double, Vec3> clipModule(ELControllerBlockEntity panel, Direction direction,
                                                    Module module, LocalPlayer player, float partialTick,
                                                    Vector3d eye, Vector3d view) {
+        if (module instanceof CouplingSocketModule socket) {
+            return com.shanhaii.dashpanels.reverser.content.client.CouplingSocketHit.clip(socket,
+                    SableCompanion.INSTANCE.getEyePositionInterpolated(player, partialTick), player.getViewVector(partialTick), partialTick);
+        }
         ELControllerSurface surface = ELControllerSurface.forModule(module);
         if (surface == null) {
             return null;

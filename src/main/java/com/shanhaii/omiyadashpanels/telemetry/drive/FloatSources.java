@@ -8,12 +8,12 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 
-import java.lang.reflect.Method;
-import java.util.ArrayList;
+import cn.wanggong.railbrakes.api.RailDataSource;
+import cn.wanggong.railbrakes.blockentity.PressureOutputBlockEntity;
+import cn.wanggong.railbrakes.compat.ExternalRailDataSources;
 import java.util.List;
-import java.util.Optional;
 
-/** Optional RailBrakes contracts; no hard references to brake, CEE or Simulated classes. */
+/** Typed bundled RailBrakes contracts; CEE and Simulated remain optional adapters. */
 public final class FloatSources {
     public record Sample(double value, String unit, double maximum) {
         public boolean valid() {
@@ -21,10 +21,6 @@ public final class FloatSources {
                     && unit != null && unit.length() <= 64;
         }
     }
-
-    private static final Class<?> NATIVE = optionalClass("cn.wanggong.railbrakes.api.RailDataSource");
-    private static final Class<?> EXTERNAL = optionalClass("cn.wanggong.railbrakes.compat.ExternalRailDataSources");
-    private static final String PRESSURE_OUTPUT = "cn.wanggong.railbrakes.blockentity.PressureOutputBlockEntity";
 
     private FloatSources() {}
 
@@ -49,25 +45,21 @@ public final class FloatSources {
     }
 
     public static boolean hasNativeContract(BlockEntity entity) {
-        return entity != null && NATIVE != null && NATIVE.isInstance(entity);
+        return entity instanceof RailDataSource;
     }
 
     public static List<String> channels(Level level, BlockPos pos) {
-        BlockEntity entity = blockEntity(level, pos);
+        return channels(level, blockEntity(level, pos));
+    }
+
+    private static List<String> channels(Level level, BlockEntity entity) {
         if (entity == null) return List.of();
         try {
-            if (hasNativeContract(entity)) {
-                return stringList(NATIVE.getMethod("railData$sourceChannels", Level.class, BlockPos.class)
-                        .invoke(entity, level, pos));
-            }
-            if (entity.getClass().getName().equals(PRESSURE_OUTPUT)) {
-                return List.of((String) entity.getClass().getMethod("getChannelName").invoke(entity));
-            }
-            if (EXTERNAL != null) {
-                return stringList(EXTERNAL.getMethod("channels", Level.class, BlockPos.class)
-                        .invoke(null, context(level, entity), pos));
-            }
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            if (entity instanceof RailDataSource source)
+                return source.railData$sourceChannels(context(level, entity), entity.getBlockPos());
+            if (entity instanceof PressureOutputBlockEntity output) return List.of(output.getChannelName());
+            return ExternalRailDataSources.channels(entity);
+        } catch (RuntimeException | LinkageError unavailable) {
             // Missing optional adapters are not fatal on either side.
         }
         return List.of();
@@ -75,69 +67,39 @@ public final class FloatSources {
 
     /** Reads native RailDataSource first; adapter fallback is only for non-native blocks. */
     public static Sample read(Level level, BlockPos pos, String channel) {
+        return read(level, blockEntity(level, pos), channel);
+    }
+
+    public static Sample read(Level level, BlockEntity entity, String channel) {
         if (level == null || level.isClientSide() || channel == null) return null;
-        BlockEntity entity = blockEntity(level, pos);
-        if (entity == null || !channels(level, pos).contains(channel)) return null;
+        if (entity == null || entity.isRemoved() || !channels(level, entity).contains(channel)) return null;
         try {
             Sample sample;
-            if (hasNativeContract(entity)) {
-                sample = new Sample(nativeNumber(entity, "railData$getValue", level, pos, channel),
-                        (String) nativeMethod("railData$getUnit").invoke(entity, level, pos, channel),
-                        nativeNumber(entity, "railData$getMaximum", level, pos, channel));
-            } else if (entity.getClass().getName().equals(PRESSURE_OUTPUT)) {
+            if (entity instanceof RailDataSource source) {
+                var context = context(level, entity);var pos = entity.getBlockPos();
+                sample = new Sample(source.railData$getValue(context, pos, channel),
+                        source.railData$getUnit(context, pos, channel), source.railData$getMaximum(context, pos, channel));
+            } else if (entity instanceof PressureOutputBlockEntity output) {
                 double maximum = switch (channel) {
                     case "MR" -> 900;
                     case "BP", "AUX" -> 500;
                     case "BC", "IBC" -> 400;
                     default -> Double.NaN;
                 };
-                sample = new Sample(((Number) entity.getClass().getMethod("getPressure").invoke(entity)).doubleValue(),
-                        "kPa", maximum);
-            } else if (EXTERNAL != null) {
-                Object result = EXTERNAL.getMethod("read", Level.class, BlockPos.class, String.class)
-                        .invoke(null, context(level, entity), pos, channel);
-                if (!(result instanceof Optional<?> optional) || optional.isEmpty()) return null;
-                Object reading = optional.get();
-                sample = new Sample(number(reading, "value"),
-                        (String) reading.getClass().getMethod("unit").invoke(reading), number(reading, "maximum"));
-            } else return null;
+                sample = new Sample(output.getPressure(), "kPa", maximum);
+            } else {
+                var reading = ExternalRailDataSources.read(entity, channel).orElse(null);
+                if (reading == null) return null;
+                sample = new Sample(reading.value(), reading.unit(), reading.maximum());
+            }
             return sample.valid() ? sample : null;
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+        } catch (RuntimeException | LinkageError unavailable) {
             return null;
         }
-    }
-
-    private static Method nativeMethod(String name) throws NoSuchMethodException {
-        return NATIVE.getMethod(name, Level.class, BlockPos.class, String.class);
-    }
-
-    private static double nativeNumber(Object instance, String name, Level level, BlockPos pos, String channel)
-            throws ReflectiveOperationException {
-        return ((Number) nativeMethod(name).invoke(instance, level, pos, channel)).doubleValue();
-    }
-
-    private static double number(Object instance, String name) throws ReflectiveOperationException {
-        return ((Number) instance.getClass().getMethod(name).invoke(instance)).doubleValue();
     }
 
     private static Level context(Level fallback, BlockEntity entity) {
         return entity.getLevel() == null ? fallback : entity.getLevel();
     }
 
-    private static List<String> stringList(Object value) {
-        if (!(value instanceof List<?> raw)) return List.of();
-        List<String> result = new ArrayList<>();
-        for (Object item : raw) {
-            if (item instanceof String channel && !channel.isBlank() && channel.length() <= 256) result.add(channel);
-        }
-        return List.copyOf(result);
-    }
-
-    private static Class<?> optionalClass(String name) {
-        try {
-            return Class.forName(name, false, FloatSources.class.getClassLoader());
-        } catch (ClassNotFoundException | LinkageError absent) {
-            return null;
-        }
-    }
 }

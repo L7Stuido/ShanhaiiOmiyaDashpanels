@@ -1,0 +1,15 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="MIT"
+[[mods]]
+modId="coupling_smoke"
+version="1"
+displayName="Coupling verification (development only)"
+[[mods]]
+modId="dbs_samples"
+version="1"
+displayName="Saved DBS blueprint verification (development only)"
+[[mods]]
+modId="cab_scope_smoke"
+version="1"
+displayName="Cab scope verification (development only)"

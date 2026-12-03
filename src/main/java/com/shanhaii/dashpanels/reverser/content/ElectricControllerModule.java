@@ -30,11 +30,11 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 
 import java.util.function.BiConsumer;
 
-/** A sixteen-detent tram main controller with a rotating handle. */
+/** Six positions (off + five power notches) across the original 270-degree sweep. */
 public final class ElectricControllerModule extends TransformableModule
         implements IExternalUpdatable, IInput, IModuleLuaObject {
     public static final int MIN_POSITION = 0;
-    public static final int MAX_POSITION = 15;
+    public static final int MAX_POSITION = 5;
     public static final float SWEEP_ANGLE = 270.0F;
     public static final float DETENT_ANGLE = SWEEP_ANGLE / MAX_POSITION;
 
@@ -71,6 +71,7 @@ public final class ElectricControllerModule extends TransformableModule
     @Override
     public boolean saveData(CompoundTag tag, HolderLookup.Provider registries) {
         tag.putInt("position", this.position);
+        tag.putInt("traction_notches", 5);
         tag.putFloat("render_angle", this.renderAngle);
         tag.putFloat("last_render_angle", this.lastRenderAngle);
         return super.saveData(tag, registries);
@@ -78,7 +79,9 @@ public final class ElectricControllerModule extends TransformableModule
 
     @Override
     public boolean loadData(CompoundTag tag, HolderLookup.Provider registries) {
-        this.position = Mth.clamp(tag.getInt("position"), MIN_POSITION, MAX_POSITION);
+        int saved = tag.getInt("position");
+        if (tag.getInt("traction_notches") != 5) saved = Math.round(Mth.clamp(saved, 0, 15) / 3F);
+        this.position = Mth.clamp(saved, MIN_POSITION, MAX_POSITION);
         this.renderAngle = tag.contains("render_angle") ? tag.getFloat("render_angle") : this.targetRenderAngle();
         this.lastRenderAngle = tag.contains("last_render_angle")
                 ? tag.getFloat("last_render_angle") : this.renderAngle;
@@ -122,7 +125,7 @@ public final class ElectricControllerModule extends TransformableModule
 
     @Override
     public int getAnalog() {
-        return this.position;
+        return this.position * 3;
     }
 
     @Override

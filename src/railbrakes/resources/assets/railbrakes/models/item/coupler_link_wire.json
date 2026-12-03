@@ -1,0 +1,6 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "railbrakes:item/coupler_link_wire"
+  }
+}

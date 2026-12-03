@@ -1,6 +1,21 @@
 {
-  "parent": "minecraft:item/generated",
-  "textures": {
-    "layer0": "minecraft:item/lead"
+  "loader": "neoforge:separate_transforms",
+  "gui_light": "front",
+  "base": {
+    "parent": "minecraft:item/generated",
+    "textures": {
+      "layer0": "minecraft:item/lead"
+    },
+    "loader": "neoforge:item_layers"
+  },
+  "perspectives": {
+    "gui": {
+      "parent": "minecraft:item/generated",
+      "loader": "neoforge:item_layers",
+      "gui_light": "front",
+      "textures": {
+        "layer0": "reverser_addon:item/telemetry_cable"
+      }
+    }
   }
 }

@@ -1,0 +1,78 @@
+{
+  "ambientocclusion": false,
+  "textures": {
+    "0": "reverser_addon:block/train_control_red_on",
+    "particle": "reverser_addon:block/train_control_red_on"
+  },
+  "elements": [
+    {
+      "from": [
+        5,
+        2.65,
+        1
+      ],
+      "to": [
+        5.75,
+        3.4,
+        1.05
+      ],
+      "shade": false,
+      "faces": {
+        "north": {
+          "uv": [
+            4,
+            10,
+            5,
+            11
+          ],
+          "texture": "#0"
+        },
+        "east": {
+          "uv": [
+            5,
+            10,
+            6,
+            11
+          ],
+          "texture": "#0"
+        },
+        "south": {
+          "uv": [
+            6,
+            10,
+            7,
+            11
+          ],
+          "texture": "#0"
+        },
+        "west": {
+          "uv": [
+            7,
+            10,
+            8,
+            11
+          ],
+          "texture": "#0"
+        },
+        "up": {
+          "uv": [
+            9,
+            11,
+            8,
+            10
+          ],
+          "texture": "#0"
+        },
+        "down": {
+          "uv": [
+            10,
+            10,
+            9,
+            11
+          ],
+          "texture": "#0"
+        }
+      }
+    }
+  ]
+}

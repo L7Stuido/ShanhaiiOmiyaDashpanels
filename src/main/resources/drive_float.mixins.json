@@ -5,10 +5,16 @@
   "plugin": "com.shanhaii.dashpanels.reverser.mixin.DriveFloatMixinPlugin",
   "mixins": [
     "MixinFloatCableNetworkManager",
+    "MixinCabCableOutput",
+    "MixinDriveCurrentPlot",
+    "MixinBrakeCurrentPlot",
     "MixinDashPanelBidirectionalIo",
     "MixinFloatDashPanelSink",
     "MixinFloatElectricGaugeSource",
-    "MixinFloatVelocitySensorSource"
+    "MixinFloatVelocitySensorSource",
+    "MixinDrivePanelGeometry"
   ],
-  "injectors": { "defaultRequire": 0 }
+  "injectors": {
+    "defaultRequire": 0
+  }
 }

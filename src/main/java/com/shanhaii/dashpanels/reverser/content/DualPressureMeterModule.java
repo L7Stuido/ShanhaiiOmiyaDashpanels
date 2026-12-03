@@ -26,7 +26,7 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 import java.util.function.BiConsumer;
 
 /** Two-channel BC/BP or MR/AUI pressure meter. */
-public final class DualPressureMeterModule extends TransformableModule implements IMultiOutput, IModuleLuaObject, NormalizedInstrument {
+public final class DualPressureMeterModule extends ShellColoredModule implements IMultiOutput, IModuleLuaObject, NormalizedInstrument {
     public enum Variant {
         BC_BP("BC", "BP"),
         MR_AUI("MR", "AUI");
@@ -136,7 +136,7 @@ public final class DualPressureMeterModule extends TransformableModule implement
                 DIAL_PLACEMENT_OFFSET);
         poseStack.mulPose(Axis.XN.rotationDegrees(90.0F));
         poseStack.rotateAround(Axis.ZP.rotationDegrees(180.0F), DIAL_CENTER_X, DIAL_CENTER_Y, DIAL_DEPTH);
-        baseModel().render(poseStack, RenderType.cutout(), packedLight);
+        shellModel(baseModel()).render(poseStack, RenderType.cutout(), packedLight);
 
         poseStack.pushPose();
         poseStack.translate(0.0F, 0.0F, GLOW_OFFSET);
@@ -152,7 +152,7 @@ public final class DualPressureMeterModule extends TransformableModule implement
         // the dial surface or the emissive pass.
         poseStack.pushPose();
         poseStack.translate(0.0F, 0.0F, TEXT_OFFSET);
-        textModel().render(poseStack, RenderType.cutout(), packedLight);
+        shellModel(textModel()).render(poseStack, RenderType.cutout(), packedLight);
         poseStack.popPose();
 
         renderNeedle(poseStack, emissive, firstSignal(partialTick), FIRST_NEEDLE_OFFSET, packedLight, true);

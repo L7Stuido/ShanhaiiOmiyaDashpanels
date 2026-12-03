@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#080a0c">
+  <title>Omiya Signals</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <div><strong>OMIYA</strong><span>SIGNALS</span></div>
+    </div>
+    <nav class="modes" aria-label="操作模式">
+      <button class="mode active" data-mode="inspect" title="查看地图"><span aria-hidden="true">⌖</span>地图</button>
+      <button class="mode" data-mode="section" title="选择信号区间"><span aria-hidden="true">▰</span>区间</button>
+      <button class="mode" data-mode="signal" title="配置行车信号"><span aria-hidden="true">●</span>信号</button>
+      <button class="mode" data-mode="switch" title="控制道岔"><span aria-hidden="true">⑂</span>道岔</button>
+      <button class="mode" data-mode="station" title="框选站点范围"><span aria-hidden="true">□</span>站点</button>
+      <button class="mode" data-mode="line" title="选择线路端点"><span aria-hidden="true">⌁</span>线路</button>
+      <button class="mode" data-mode="operations" title="编辑运行路径与时间排班"><span aria-hidden="true">◷</span>时刻表</button>
+    </nav>
+    <div class="web-role" id="webRole" hidden></div>
+    <button class="access-button" id="accessButton" type="button" hidden>权限管理</button>
+    <button class="access-button" id="httpBackup" type="button" hidden>直连 HTTP</button>
+    <div class="connection" id="connection"><i></i><span>连接中</span></div>
+  </header>
+
+  <main class="workspace">
+    <aside class="rail-panel" id="railPanel">
+      <section>
+        <div class="panel-heading"><h2>运行列车</h2><span id="trainCount">0</span></div>
+        <div class="compact-list" id="trainList"></div>
+      </section>
+      <section>
+        <div class="panel-heading"><h2>线路</h2><span id="lineCount">0</span></div>
+        <div class="compact-list" id="lineList"></div>
+      </section>
+      <section>
+        <div class="panel-heading"><h2>站点</h2><span id="stationCount">0</span></div>
+        <div class="compact-list" id="stationList"></div>
+      </section>
+      <section>
+        <div class="panel-heading"><h2>信号区间</h2><span id="signalSectionCount">0</span></div>
+        <div class="compact-list" id="signalSectionList"></div>
+      </section>
+      <section>
+        <div class="panel-heading"><h2>运行图</h2><span id="timetableCount">0</span></div>
+        <div class="compact-list" id="timetableList"></div>
+      </section>
+      <section>
+        <div class="panel-heading"><h2>调度日志</h2><span id="logCount">0</span></div>
+        <div class="compact-list" id="logList"></div>
+      </section>
+      <section>
+        <div class="panel-heading"><h2>急停警报</h2><span id="emergencyStopCount">0</span></div>
+        <div class="compact-list" id="emergencyStopList"></div>
+      </section>
+    </aside>
+
+    <section class="map-shell" id="mapShell">
+      <canvas id="railMap" aria-label="铁路调度地图"></canvas>
+      <div class="map-tools" aria-label="地图工具">
+        <button id="zoomIn" title="放大" aria-label="放大">+</button>
+        <button id="zoomOut" title="缩小" aria-label="缩小">−</button>
+        <button id="fitMap" title="显示全部" aria-label="显示全部">⌗</button>
+        <button id="togglePanel" title="线路列表" aria-label="线路列表">☰</button>
+      </div>
+      <div class="scale-indicator"><span id="scaleBar"></span><b id="scaleText">100 m</b></div>
+      <div class="mode-hint" id="modeHint">地图查看</div>
+      <section class="station-schematic" id="stationSchematic" hidden>
+        <header>
+          <div><span>八向站场示意</span><strong id="schematicTitle">车站联锁图</strong></div>
+          <button id="closeSchematic" title="关闭示意图" aria-label="关闭示意图">×</button>
+        </header>
+        <canvas id="schematicCanvas" aria-label="八向站场示意图"></canvas>
+        <footer><span><i class="schematic-key base"></i>轨道</span><span><i class="schematic-key track"></i>股道</span><span><i class="schematic-key route"></i>进路</span><span><i class="schematic-key locked"></i>锁闭</span></footer>
+      </section>
+    </section>
+
+    <aside class="inspector" id="inspector">
+      <div class="inspector-empty">
+        <span>⌖</span>
+        <strong>未选择对象</strong>
+      </div>
+    </aside>
+  </main>
+
+  <footer class="statusbar">
+    <span><i class="legend free"></i>空闲</span>
+    <span><i class="legend occupied"></i>占用</span>
+    <span><i class="legend reserved"></i>预留</span>
+    <span><i class="legend closed"></i>封锁</span>
+    <span><i class="legend route"></i>道岔进路</span>
+    <span class="coordinates" id="coordinates">X 0 · Z 0</span>
+    <span id="serverTick">TICK 0</span>
+  </footer>
+
+  <dialog id="authDialog">
+    <form method="dialog" id="authForm">
+      <div class="dialog-mark"><span></span></div>
+      <h1>调度台认证</h1>
+      <label for="tokenInput">访问令牌</label>
+      <input id="tokenInput" type="password" autocomplete="current-password" required>
+      <p class="auth-error" id="authError"></p>
+      <button value="default" type="submit">连接服务器</button>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status"></div>
+  <script src="/line-coverage.js"></script>
+  <script src="/app.js"></script>
+  <script src="/railway-timetable.js"></script>
+</body>
+</html>

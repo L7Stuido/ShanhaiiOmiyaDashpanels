@@ -1,6 +1,7 @@
 package com.shanhaii.omiyadashpanels.telemetry;
 
 import com.shanhaii.dashpanels.reverser.compat.SableDashpanelsAccess;
+import com.shanhaii.dashpanels.reverser.content.DualPressureMeterModule;
 import com.shanhaii.omiyadashpanels.telemetry.api.*;
 import dev.ryanhcode.sable.companion.SableCompanion;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
@@ -47,7 +48,8 @@ public final class FloatInstrumentBridge {
         Endpoint endpoint = endpoint(level, pos, channel);
         if (endpoint == null || level.isClientSide()) return Double.NaN;
         Module module = endpoint.module;
-        if (endpoint.extension.isEmpty() && module instanceof IFloatInput input) return input.getAnalogFloat();
+        if (endpoint.extension.isEmpty() && module instanceof IFloatInput input)
+            return com.shanhaii.dashpanels.reverser.content.CabOutputAuthority.publishedFloat(module, channel, input.getAnalogFloat());
         double[] result = {Double.NaN};
         if (module instanceof IMultiFloatInput input) {
             input.getFloatValues((name, reader) -> {
@@ -55,7 +57,7 @@ public final class FloatInstrumentBridge {
             });
         }
         // Integer-only control modules retain their legacy representation in Drive.
-        return result[0];
+        return com.shanhaii.dashpanels.reverser.content.CabOutputAuthority.publishedFloat(module, channel, result[0]);
     }
 
     public static boolean acceptsFloatSinkValue(Level level, BlockPos pos, String channel,
@@ -82,18 +84,37 @@ public final class FloatInstrumentBridge {
     }
 
     private static boolean accepted(Module module, String channel, FloatReadingStore.Reading reading) {
+        return resolvedReading(module, channel, reading) != null;
+    }
+
+    public record DisplayReading(double value, String unit, double minimum, double maximum) {}
+
+    /** Resolve the same physical units/range for both needles and the cab readout. */
+    public static DisplayReading resolvedReading(Module module, String channel, FloatReadingStore.Reading reading) {
         InstrumentChannelConfig mapping = mapping(module, channel);
-        if (mapping == null || mapping.legacy() || !mapping.validRange() || !reading.valid()
-                || !channels(module).contains(channel)) return false;
+        if (mapping == null || reading == null || !mapping.validRange() || !reading.valid()
+                || !channels(module).contains(channel)) return null;
+        // Existing pressure gauges were saved with the generic 0..15 defaults. A real
+        // pressure source supplies its own units and range; no NBT/config migration is needed.
+        if (mapping.legacy()) {
+            if (!(module instanceof DualPressureMeterModule)) return null;
+            double value = InstrumentMath.convert(reading.value(), reading.unit(), "kPa");
+            double maximum = InstrumentMath.convert(reading.maximum(), reading.unit(), "kPa");
+            return Double.isFinite(value) && Double.isFinite(maximum) && maximum > 0
+                    ? new DisplayReading(value, "kPa", 0, maximum) : null;
+        }
         if (!reading.sourceChannel().isEmpty() && !mapping.sourceChannel().isEmpty()
-                && !mapping.sourceChannel().equals(reading.sourceChannel())) return false;
-        return Double.isFinite(InstrumentMath.convert(reading.value(), reading.unit(), mapping.type().unit()));
+                && !mapping.sourceChannel().equals(reading.sourceChannel())) return null;
+        double converted = InstrumentMath.convert(reading.value(), reading.unit(), mapping.type().unit());
+        return Double.isFinite(converted)
+                ? new DisplayReading(converted, mapping.type().unit(), mapping.minimum(), mapping.maximum()) : null;
     }
 
     public static boolean applyModule(Module module, String channel, FloatReadingStore.Reading reading) {
         if (module.parentBlockEntity == null || module.parentBlockEntity.getLevel() == null
                 || module.parentBlockEntity.getLevel().isClientSide() || !accepted(module, channel, reading)) return false;
         if (!(module instanceof FloatReadingStore store)) return false;
+        ReadingFreshness.touch(module,channel);
         boolean changed = !reading.equals(store.readings$values().put(channel, reading));
         display(module, channel, reading);
         if (changed) dirty(module.parentBlockEntity);
@@ -110,11 +131,10 @@ public final class FloatInstrumentBridge {
     }
 
     private static void display(Module module, String channel, FloatReadingStore.Reading reading) {
-        if (!accepted(module, channel, reading)) return;
-        InstrumentChannelConfig mapping = mapping(module, channel);
-        double converted = InstrumentMath.convert(reading.value(), reading.unit(), mapping.type().unit());
-        double normalized = InstrumentMath.normalize(converted, mapping.minimum(), mapping.maximum());
-        setDisplay(module, channel, normalized, converted);
+        DisplayReading resolved = resolvedReading(module, channel, reading);
+        if (resolved == null) return;
+        double normalized = InstrumentMath.normalize(resolved.value(), resolved.minimum(), resolved.maximum());
+        setDisplay(module, channel, normalized, resolved.value());
     }
 
     private static void setDisplay(Module module, String channel, double normalized, double converted) {

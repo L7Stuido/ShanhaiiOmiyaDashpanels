@@ -1,0 +1,685 @@
+package cn.wanggong.railbrakes;
+
+import cn.wanggong.railbrakes.block.AirBrakeBlock;
+import cn.wanggong.railbrakes.blockentity.AirBrakeBlockEntity;
+import cn.wanggong.railbrakes.blockentity.BpConnectorBlockEntity;
+import cn.wanggong.railbrakes.EndOfTrainNetwork;
+import cn.wanggong.railbrakes.blockentity.LocomotiveAirBlockEntity;
+import cn.wanggong.railbrakes.blockentity.PneumaticEndpointBlockEntity;
+import cn.wanggong.railbrakes.compat.DriveBySableRedstone;
+import cn.wanggong.railbrakes.registry.ModBlocks;
+import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.sublevel.SubLevel;
+import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.OptionalInt;
+
+/**
+ * Server-side pressure network. Nodes are kept by identity so they remain addressable
+ * while Sable moves their containing sub-level. Port matching is done in logical world
+ * space, which is what lets two vehicle sub-levels share a BP connection.
+ */
+public final class AirBrakeNetwork {
+    // Earlier tuning was already at half speed. A further fourfold reduction gives 1/8 of the original rates.
+    private static final double PRESSURE_RATE_SCALE = 0.125;
+    private static final double OPEN_VALVE_LEAK_RATE = 240.0 * PRESSURE_RATE_SCALE;
+    private static final double MIN_LEAK_PRESSURE = 0.5;
+    private static final Object LOCK = new Object();
+    private static final Set<AirBrakeBlockEntity> NODES =
+            Collections.newSetFromMap(new IdentityHashMap<>());
+    private static long lastGameTime = Long.MIN_VALUE;
+
+    private AirBrakeNetwork() { }
+
+    public static void register(final AirBrakeBlockEntity node) {
+        synchronized (LOCK) {
+            if (NODES.contains(node)) return;
+            NODES.removeIf(old -> old != node && old.getLevel() == node.getLevel() && old.getBlockPos().equals(node.getBlockPos()));
+            NODES.add(node);
+        }
+    }
+
+    public static void unregister(final AirBrakeBlockEntity node) {
+        synchronized (LOCK) {
+            NODES.remove(node);
+        }
+    }
+
+    private static List<AirBrakeBlockEntity> snapshotNodes() {
+        synchronized (LOCK) {
+            return List.copyOf(NODES);
+        }
+    }
+
+    /** Finds the closest air node mounted on the same Sable physical body as a pressure reader. */
+    public static AirBrakeBlockEntity findAirInSamePhysicalBody(final PneumaticEndpointBlockEntity endpoint) {
+        return endpoint.getLevel() == null ? null
+                : findAirInSamePhysicalBody(endpoint.getLevel(), endpoint.getBlockPos());
+    }
+
+    public static AirBrakeBlockEntity findAirInSamePhysicalBody(final Level endpointLevel, final BlockPos pos) {
+        if (endpointLevel == null) return null;
+        final SubLevel body = Sable.HELPER.getContaining(endpointLevel, pos);
+        AirBrakeBlockEntity nearest = null;
+        double nearestDistance = Double.MAX_VALUE;
+        for (final AirBrakeBlockEntity node : snapshotNodes()) {
+            if (node.isRemoved() || node.getLevel() == null
+                    || node.getLevel().isClientSide() != endpointLevel.isClientSide()
+                    || !samePhysicalBody(endpointLevel, pos, body, node)) continue;
+            final double distance = node.getBlockPos().distSqr(pos);
+            if (distance < nearestDistance) {
+                nearest = node;
+                nearestDistance = distance;
+            }
+        }
+        return nearest;
+    }
+
+    /** Copies one locomotive's brake-rate controls across its connected pneumatic consist. */
+    public static void synchronizeChargeSpeedSettings(final AirBrakeBlockEntity source) {
+        if (source == null || source.getLevel() == null || source.getLevel().isClientSide()) return;
+        final Set<AirBrakeBlockEntity> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+        final ArrayList<AirBrakeBlockEntity> pending = new ArrayList<>();
+        visited.add(source);
+        pending.add(source);
+        for (int index = 0; index < pending.size(); index++) {
+            final AirBrakeBlockEntity current = pending.get(index);
+            if (current.isRemoved() || current.getLevel() == null
+                    || !sameRootLevel(source, current)) continue;
+            current.copyChargeSpeedSettingsFrom(source);
+            for (final Direction face : new Direction[]{AirBrakeBlock.getFront(current.getBlockState()),
+                    AirBrakeBlock.getBack(current.getBlockState())}) {
+                for (final AirBrakeBlockEntity connected : PneumaticLinkManager.findAirEndpoints(current, face)) {
+                    if (visited.add(connected)) pending.add(connected);
+                }
+            }
+        }
+    }
+
+    /** Hook for Sable's physics tick; normal block-entity ticks use the same guarded entry point. */
+    public static void physicsTick(final SubLevelPhysicsSystem physicsSystem, final double timeStep) {
+        tick(physicsSystem.getLevel());
+    }
+
+    public static void tick(final Level tickingLevel) {
+        if (tickingLevel.isClientSide()) return;
+        final long gameTime = tickingLevel.getGameTime();
+        if (gameTime == lastGameTime) return;
+        lastGameTime = gameTime;
+
+        final List<AirBrakeBlockEntity> nodes = new ArrayList<>();
+        for (final AirBrakeBlockEntity node : snapshotNodes()) {
+            if (!node.isRemoved() && node.getLevel() != null
+                    && node.getLevel().isClientSide() == tickingLevel.isClientSide()) nodes.add(node);
+        }
+        PneumaticLinkManager.breakStretchedLinks(tickingLevel);
+        final Set<AirBrakeBlockEntity> valveLeakNodes = findValveLeakNodes(tickingLevel);
+        if (nodes.isEmpty()) return;
+
+        final UnionFind groups = new UnionFind(nodes.size());
+        final List<Port> ports = new ArrayList<>(nodes.size() * 2);
+        final List<Link> links = new ArrayList<>();
+        final Map<AirBrakeBlockEntity, Integer> indexes = new IdentityHashMap<>();
+        for (int i = 0; i < nodes.size(); i++) {
+            final AirBrakeBlockEntity node = nodes.get(i);
+            indexes.put(node, i);
+            ports.add(createPort(i, node, AirBrakeBlock.getFront(node.getBlockState())));
+            ports.add(createPort(i, node, AirBrakeBlock.getBack(node.getBlockState())));
+            updateMultiValveInput(node);
+        }
+
+        // Front/rear faces are the two physical cable ends. A port pair can belong to
+        // different Sable sub-levels; world-space matching is intentional here.
+        for (int i = 0; i < ports.size(); i++) {
+            for (int j = i + 1; j < ports.size(); j++) {
+                final Port a = ports.get(i);
+                final Port b = ports.get(j);
+                if (a.nodeIndex == b.nodeIndex || a.direction == b.direction) continue;
+                if (!a.node.isPneumaticPortOpen(a.direction) || !b.node.isPneumaticPortOpen(b.direction)) continue;
+                if (a.point.distanceToSqr(b.point) > 0.09) continue;
+                if (a.normal.dot(b.normal) > -0.5) continue;
+                if (sameRootLevel(a.node, b.node)) {
+                    groups.union(a.nodeIndex, b.nodeIndex);
+                    links.add(new Link(a.nodeIndex, b.nodeIndex));
+                }
+            }
+        }
+
+        for (final Port port : ports) {
+            for (final AirBrakeBlockEntity endpoint : PneumaticLinkManager.findAirEndpoints(port.node, port.direction)) {
+                final Integer linkedIndex = indexes.get(endpoint);
+                if (linkedIndex != null && linkedIndex != port.nodeIndex) {
+                    groups.union(port.nodeIndex, linkedIndex);
+                    links.add(new Link(port.nodeIndex, linkedIndex));
+                }
+            }
+        }
+
+        final Map<Integer, List<AirBrakeBlockEntity>> components = new java.util.HashMap<>();
+        for (int i = 0; i < nodes.size(); i++) {
+            components.computeIfAbsent(groups.find(i), ignored -> new ArrayList<>()).add(nodes.get(i));
+        }
+
+        for (final List<AirBrakeBlockEntity> component : components.values()) {
+            final List<LeadAudioIntent> audioIntents = simulateCommands(component);
+            if (containsAny(component, valveLeakNodes)) applyOpenValveLeak(component);
+            equalize(component, groups, links, nodes);
+            updateCylinders(component);
+            updateLeadPneumaticAudio(audioIntents);
+            for (final AirBrakeBlockEntity node : component) {
+                node.markOutputChangedIfNeeded();
+                if (gameTime % 4 == 0) node.sync();
+                else node.setChanged();
+            }
+        }
+    }
+
+    /**
+     * A BPconnector vents only from its front cock. The rear side identifies the vehicle pipe
+     * section which loses pressure; all nodes in its resulting BP component are then exhausted.
+     */
+    private static Set<AirBrakeBlockEntity> findValveLeakNodes(final Level tickingLevel) {
+        final Set<AirBrakeBlockEntity> leakingNodes =
+                Collections.newSetFromMap(new IdentityHashMap<>());
+        for (final BpConnectorBlockEntity connector : PneumaticLinkManager.getBpConnectors(tickingLevel)) {
+            // An open cock with no hose is not by itself an audible leak: a discharged
+            // or completely isolated pipe contains no air to exhaust.  Resolve the
+            // rear-side graph first and only arm the leak once it has real BP pressure.
+            final Set<AirBrakeBlockEntity> rearNodes =
+                    Collections.newSetFromMap(new IdentityHashMap<>());
+            final Direction rear = AirBrakeBlock.getBack(connector.getBlockState());
+            final AirBrakeBlockEntity adjacent = PneumaticLinkManager.findAdjacentAir(connector, rear);
+            if (adjacent != null) rearNodes.add(adjacent);
+            rearNodes.addAll(PneumaticLinkManager.findAirEndpoints(connector, rear));
+            final boolean hasBrakePipeAir = rearNodes.stream()
+                    .anyMatch(node -> node.getBpPressure() > MIN_LEAK_PRESSURE);
+            final boolean leaking = connector.hasOpenUncoupledValve() && hasBrakePipeAir;
+            connector.setValveLeakActive(leaking);
+            if (!leaking) continue;
+
+            leakingNodes.addAll(rearNodes);
+        }
+        leakingNodes.addAll(EndOfTrainNetwork.ventingAirNodes(tickingLevel));
+        return leakingNodes;
+    }
+
+    private static boolean containsAny(final List<AirBrakeBlockEntity> component,
+                                       final Set<AirBrakeBlockEntity> candidates) {
+        for (final AirBrakeBlockEntity node : component) {
+            if (candidates.contains(node)) return true;
+        }
+        return false;
+    }
+
+    /** An open, uncoupled cock is a rapid atmospheric exhaust, not an implicit pressure sink. */
+    private static void applyOpenValveLeak(final List<AirBrakeBlockEntity> component) {
+        for (final AirBrakeBlockEntity node : component) {
+            final double nextBp = Math.max(0, node.getBpPressure() - OPEN_VALVE_LEAK_RATE);
+            node.applyBaseState(node.getMrPressure(), nextBp, node.getBcPressure(), node.getAuxiliaryPressure());
+            // The pressure drop trips each car's control valve, but the audible emergency exhaust
+            // belongs to the BPconnector, whose client audio state is synchronised separately.
+            node.setEmergency(true);
+        }
+    }
+
+    private static int readIndependentCommand(final AirBrakeBlockEntity node) {
+        if (!node.isLocomotive() || node.isSteppedAutomatic()) return 0;
+        final int command = independentCommand(node);
+        switch (command) {
+            case 0, 3, 6 -> node.setIndependentPressure(0);
+            case 11 -> applyIndependentBrake(node, 8 * PRESSURE_RATE_SCALE);
+            case 15 -> applyIndependentBrake(node, AirBrakeBlockEntity.BC_MAX);
+            default -> { }
+        }
+        return command;
+    }
+
+    /** Independent brake air is admitted from MR, then exhausted on release. */
+    private static void applyIndependentBrake(final AirBrakeBlockEntity node, final double requestedIncrease) {
+        final double room = AirBrakeBlockEntity.BC_MAX - node.getIndependentPressure();
+        final double available = Math.max(0, node.getMrPressure() - 450) * 0.08;
+        final double actual = Math.min(room, Math.min(requestedIncrease, available));
+        node.setIndependentPressure(node.getIndependentPressure() + actual);
+        node.applyBaseState(node.getMrPressure() - actual * 0.45,
+                node.getBpPressure(), node.getBcPressure(), node.getAuxiliaryPressure());
+    }
+
+    private static List<LeadAudioIntent> simulateCommands(final List<AirBrakeBlockEntity> component) {
+        final List<LeadAudioIntent> audioIntents = new ArrayList<>();
+        double muPressure = 0;
+        boolean hasLeadLocomotive = false;
+        for (final AirBrakeBlockEntity node : component) {
+            if (!node.isLocomotive()) {
+                // C_AIR has a dedicated right-side emergency override.
+                final boolean carEmergency = emergencySignal(node) >= 8;
+                node.setEmergency(carEmergency);
+                if (carEmergency) AirBrakeAudio.updateEmergency(node, true);
+                else AirBrakeAudio.clearPneumaticAudio(node);
+                continue;
+            }
+            if (com.shanhaii.dashpanels.reverser.content.CabOutputAuthority.holdBrakes(node.getLevel(), node.getBlockPos())) {
+                // Disabled/conflicting cabs withdraw their electrical commands. A zero
+                // SV or stepped-brake input must not release already applied brakes.
+                AirBrakeAudio.clearPneumaticAudio(node);
+                continue;
+            }
+            final int role = roleSignal(node);
+            final boolean lead = role >= 8;
+            node.setMuMode(!lead);
+            updateCompressor(node, compressorSignal(node) >= 8);
+
+            node.setEmergency(false);
+            if (!lead) {
+                // A remote locomotive follows independent pressure silently; its own
+                // SV brake application must never use the self-valve service sample.
+                AirBrakeAudio.clearPneumaticAudio(node);
+                continue;
+            }
+
+            hasLeadLocomotive = true;
+            final int singleValveCommand = readIndependentCommand(node);
+            // The lead unit's single valve is the MU command source.
+            muPressure = Math.max(muPressure, node.getIndependentPressure());
+
+            final int command = autoCommand(node);
+            final double oldBp = node.getBpPressure();
+            double newBp = oldBp;
+            if (node.isSteppedAutomatic()) {
+                newBp = applySteppedAutomatic(node, command);
+            } else {
+                switch (command) {
+                    case 2 -> newBp = chargeBp(node, oldBp, 60 * PRESSURE_RATE_SCALE);
+                    case 5 -> newBp = chargeBp(node, oldBp, 15 * PRESSURE_RATE_SCALE);
+                    case 8, 11, 0 -> { }
+                    case 13 -> newBp = Math.max(0, oldBp - 15 * PRESSURE_RATE_SCALE);
+                    case 15 -> {
+                        newBp = Math.max(0, oldBp - 120 * PRESSURE_RATE_SCALE);
+                        node.setEmergency(true);
+                    }
+                    default -> { }
+                }
+                node.applyBaseState(node.getMrPressure(), newBp, node.getBcPressure(), node.getAuxiliaryPressure());
+            }
+
+            // The single valve never produces a brake-application sound. Its two
+            // release detents use the requested release samples, while self-valve
+            // service and emergency exhaust take priority when both controls move.
+            final boolean multiValveRelease = newBp > oldBp + 0.001;
+            final boolean multiValveService = !node.isEmergency() && newBp < oldBp - 0.001
+                    && (node.isSteppedAutomatic() || command == 13);
+            final boolean multiValveEmergency = node.isEmergency() && newBp < oldBp - 0.001;
+            audioIntents.add(new LeadAudioIntent(node, singleValveCommand == 6,
+                    singleValveCommand == 3, multiValveRelease, multiValveService,
+                    multiValveEmergency, node.getBcPressure()));
+        }
+
+        for (final AirBrakeBlockEntity node : component) {
+            if (node.isLocomotive() && node.isMuMode() && !node.isSteppedAutomatic()
+                    && !com.shanhaii.dashpanels.reverser.content.CabOutputAuthority.holdBrakes(node.getLevel(), node.getBlockPos())) {
+                followIndependentCommand(node, hasLeadLocomotive ? muPressure : 0);
+            }
+        }
+        return audioIntents;
+    }
+
+    /** A remote locomotive follows the lead's IBC command using its own main reservoir. */
+    private static void followIndependentCommand(final AirBrakeBlockEntity node, final double targetPressure) {
+        final double beforePressure = node.getIndependentPressure();
+        if (targetPressure > beforePressure + 0.001) {
+            applyIndependentBrake(node, targetPressure - beforePressure);
+        } else if (targetPressure < beforePressure - 0.001) {
+            node.setIndependentPressure(Math.max(targetPressure,
+                    beforePressure - 35 * PRESSURE_RATE_SCALE));
+        }
+    }
+
+    /**
+     * Submit one mutually exclusive audible state after BC has actually been updated.
+     * SV release sounds therefore follow real local-cylinder exhaust instead of a held detent.
+     */
+    private static void updateLeadPneumaticAudio(final List<LeadAudioIntent> intents) {
+        for (final LeadAudioIntent intent : intents) {
+            final AirBrakeBlockEntity node = intent.node();
+            final boolean bcExhausting = node.getBcPressure() < intent.bcBefore() - 0.001;
+            if (intent.emergency()) {
+                AirBrakeAudio.updateEmergency(node, true);
+            } else if (intent.mvService()) {
+                AirBrakeAudio.updateMvService(node, true);
+            } else if (intent.mvRelease() || (intent.svRunningRelease() && bcExhausting)) {
+                AirBrakeAudio.updateMvRelease(node, true);
+            } else if (intent.svRelease() && bcExhausting) {
+                AirBrakeAudio.updateSingleRelease(node, true);
+            } else {
+                AirBrakeAudio.clearPneumaticAudio(node);
+            }
+        }
+    }
+
+    private record LeadAudioIntent(AirBrakeBlockEntity node, boolean svRunningRelease,
+                                   boolean svRelease, boolean mvRelease, boolean mvService,
+                                   boolean emergency, double bcBefore) { }
+
+    private static final double BP_CHARGE_SOURCE_RATIO = 0.1;
+    public static final double STEPPED_B7_BP = 70.0;
+
+    private static double chargeBp(final AirBrakeBlockEntity node, final double bp, final double requested) {
+        final double room = Math.max(0, AirBrakeBlockEntity.BP_NORMAL - bp);
+        final double available = Math.min(requested, Math.max(0, node.getMrPressure() - 450) * 0.05)
+                * node.bpChargeSpeedMultiplier();
+        final double actual = Math.min(room, available);
+        final double cost = actual * BP_CHARGE_SOURCE_RATIO;
+        node.applyBaseState(node.getMrPressure() - cost, bp + actual, node.getBcPressure(),
+                Math.max(0, node.getAuxiliaryPressure() - cost));
+        return bp + actual;
+    }
+
+    /** 0 = running (500), 1-7 = B1-B7 (down to 70), 8 = emergency (0). */
+    public static int steppedNotch(final int signal) {
+        if (signal <= 1) return 0;
+        if (signal >= 15) return 8;
+        return Math.min(7, signal / 2);
+    }
+
+    public static double steppedTargetBp(final int signal) {
+        final int notch = steppedNotch(signal);
+        if (notch <= 0) return AirBrakeBlockEntity.BP_NORMAL;
+        if (notch >= 8) return 0;
+        return AirBrakeBlockEntity.BP_NORMAL - notch * (AirBrakeBlockEntity.BP_NORMAL - STEPPED_B7_BP) / 7.0;
+    }
+
+    private static double applySteppedAutomatic(final AirBrakeBlockEntity node, final int signal) {
+        final double oldBp = node.getBpPressure();
+        final boolean emergency = signal >= 15;
+        node.setEmergency(emergency);
+        final double target = steppedTargetBp(signal);
+        final double newBp;
+        if (oldBp > target + 0.001) {
+            final double rate = (emergency ? 120 : 15) * PRESSURE_RATE_SCALE;
+            newBp = Math.max(target, oldBp - rate);
+            node.applyBaseState(node.getMrPressure(), newBp, node.getBcPressure(), node.getAuxiliaryPressure());
+        } else if (oldBp < target - 0.001) {
+            return chargeBp(node, oldBp, Math.min(60 * PRESSURE_RATE_SCALE, target - oldBp));
+        } else {
+            newBp = oldBp;
+        }
+        return newBp;
+    }
+
+    /** Compressor redstone enables the governor; the governor itself cycles on MR pressure. */
+    private static void updateCompressor(final AirBrakeBlockEntity node, final boolean enabled) {
+        final boolean wasRunning = node.isCompressorRunning();
+        boolean running = node.isCompressorRunning();
+        if (!enabled) running = false;
+        else if (!running && node.getMrPressure() <= AirBrakeBlockEntity.MR_COMPRESSOR_START) running = true;
+        else if (running && node.getMrPressure() >= AirBrakeBlockEntity.MR_NORMAL) running = false;
+        if (running) {
+            final double nextMr = Math.min(AirBrakeBlockEntity.MR_NORMAL,
+                    node.getMrPressure() + 16 * PRESSURE_RATE_SCALE * node.compressorSpeedMultiplier());
+            node.applyBaseState(nextMr, node.getBpPressure(), node.getBcPressure(), node.getAuxiliaryPressure());
+            if (nextMr >= AirBrakeBlockEntity.MR_NORMAL) running = false;
+        }
+        node.setCompressorRunning(running);
+        if (wasRunning != running) node.sync();
+    }
+
+    private static void equalize(final List<AirBrakeBlockEntity> component, final UnionFind groups,
+                                 final List<Link> links, final List<AirBrakeBlockEntity> nodes) {
+        final double chargeMultiplier = pressureChargeMultiplier(component);
+        for (final Link link : links) {
+            if (groups.find(link.firstIndex) != groups.find(link.secondIndex)) continue;
+            final AirBrakeBlockEntity first = nodes.get(link.firstIndex);
+            final AirBrakeBlockEntity second = nodes.get(link.secondIndex);
+            if (!component.contains(first) || !component.contains(second)) continue;
+            final double bpFlow = (first.getBpPressure() - second.getBpPressure())
+                    * 0.18 * PRESSURE_RATE_SCALE * chargeMultiplier;
+            first.applyBaseState(first.getMrPressure(), first.getBpPressure() - bpFlow,
+                    first.getBcPressure(), first.getAuxiliaryPressure());
+            second.applyBaseState(second.getMrPressure(), second.getBpPressure() + bpFlow,
+                    second.getBcPressure(), second.getAuxiliaryPressure());
+        }
+    }
+
+    /** A lead release command uses the configured compressor capacity across the connected BP line. */
+    private static double pressureChargeMultiplier(final List<AirBrakeBlockEntity> component) {
+        int multiplier = 1;
+        for (final AirBrakeBlockEntity node : component) {
+            if (!node.isLocomotive() || roleSignal(node) < 8
+                    || com.shanhaii.dashpanels.reverser.content.CabOutputAuthority.holdBrakes(
+                    node.getLevel(), node.getBlockPos())) continue;
+            final int command = autoCommand(node);
+            final boolean charging = node.isSteppedAutomatic()
+                    ? node.getBpPressure() < steppedTargetBp(command) - 0.001
+                    : command == 2 || command == 5;
+            if (charging) multiplier = Math.max(multiplier, node.bpChargeSpeedMultiplier());
+        }
+        return multiplier;
+    }
+
+    private static void updateCylinders(final List<AirBrakeBlockEntity> component) {
+        for (final AirBrakeBlockEntity node : component) {
+            if (!node.isLocomotive()) {
+                updateCarCylinder(node);
+                continue;
+            }
+
+            double automatic = Math.max(0, Math.min(1, (500 - node.getBpPressure()) / 150.0)) * 400;
+            if (node.isEmergency()) automatic = AirBrakeBlockEntity.BC_MAX;
+            final boolean leadOrMu = roleSignal(node) >= 8 || node.isMuMode()
+                    || com.shanhaii.dashpanels.reverser.content.CabOutputAuthority.holdBrakes(node.getLevel(), node.getBlockPos());
+            double direct = leadOrMu ? node.getIndependentPressure() : 0;
+            // An auxiliary reservoir with no stored air cannot create automatic brake pressure.
+            automatic *= node.getAuxiliaryPressure() / AirBrakeBlockEntity.BP_NORMAL;
+            final double target = Math.max(automatic, direct);
+            final double oldBc = node.getBcPressure();
+            final double bcChange = target - oldBc;
+            final double nextBc = oldBc + (bcChange >= 0
+                    ? Math.min(25 * PRESSURE_RATE_SCALE * node.bcChargeSpeedMultiplier(), bcChange)
+                    : Math.max(-35 * PRESSURE_RATE_SCALE, bcChange));
+
+            double nextBp = node.getBpPressure();
+            double nextAux = node.getAuxiliaryPressure();
+            if (nextBc > oldBc && direct <= automatic) {
+                // Control-valve admission consumes stored auxiliary-reservoir air.
+                nextAux = Math.max(0, nextAux - (nextBc - oldBc) * 1.05);
+            }
+            if (nextBp >= 490 && nextBc <= 1 && nextAux < AirBrakeBlockEntity.BP_NORMAL) {
+                // AUX is recharged through BP, not from an implicit source. The
+                // small BP loss is later restored by the locomotive's MR supply.
+                final double recharge = Math.min(Math.min(5.0 * PRESSURE_RATE_SCALE
+                                        * node.auxiliaryChargeSpeedMultiplier(),
+                                AirBrakeBlockEntity.BP_NORMAL - nextAux),
+                        Math.max(0, nextBp - 470) * 0.04 * node.auxiliaryChargeSpeedMultiplier());
+                nextAux += recharge;
+                nextBp -= recharge * BP_CHARGE_SOURCE_RATIO;
+            }
+            node.applyBaseState(node.getMrPressure(), nextBp, nextBc, nextAux);
+        }
+    }
+
+    /** C_AIR has no MR or AUX: BP directly commands its cylinder from 400 at 0 BP to 0 at 500 BP. */
+    private static void updateCarCylinder(final AirBrakeBlockEntity node) {
+        final double automatic = node.isEmergency() ? AirBrakeBlockEntity.BC_MAX
+                : AirBrakeBlockEntity.BC_MAX * Math.max(0, Math.min(1,
+                (AirBrakeBlockEntity.BP_NORMAL - node.getBpPressure()) / AirBrakeBlockEntity.BP_NORMAL));
+        final double oldBc = node.getBcPressure();
+        final double bcChange = automatic - oldBc;
+        final double nextBc = oldBc + (bcChange >= 0
+                ? Math.min(25 * PRESSURE_RATE_SCALE * node.bcChargeSpeedMultiplier(), bcChange)
+                : Math.max(-35 * PRESSURE_RATE_SCALE, bcChange));
+        node.applyBaseState(0, node.getBpPressure(), nextBc, 0);
+    }
+
+    /** The L_AIR_MV main node reads its self valve from its four control faces. */
+    public static int autoCommand(final AirBrakeBlockEntity node) {
+        if (node.getLevel() != null && node.getLevel().isClientSide()) return node.clientInput("auto");
+        if (node.isSingleValveOnly()) return 0;
+        if (node.isSteppedAutomatic() || node.getBlockState().is(ModBlocks.L_AIR_MV.get())) {
+            if (node instanceof LocomotiveAirBlockEntity locomotive && locomotive.isMultiValveCutOut()) return 0;
+            return mainModuleSignal(node);
+        }
+        return command(node, AirControlNetwork.ControlChannel.AUTO, () -> 0);
+    }
+
+    public static int independentCommand(final AirBrakeBlockEntity node) {
+        if (node.getLevel() != null && node.getLevel().isClientSide()) return node.clientInput("independent");
+        if (node.isSteppedAutomatic()) return 0;
+        return AirControlNetwork.signalFor(node, AirControlNetwork.ControlChannel.INDEPENDENT).orElse(0);
+    }
+
+    public static boolean isSingleValveCutOut(final AirBrakeBlockEntity node) {
+        return AirControlNetwork.isCutOut(node, AirControlNetwork.ControlChannel.INDEPENDENT);
+    }
+
+    public static boolean isMultiValveCutOut(final AirBrakeBlockEntity node) {
+        return node instanceof LocomotiveAirBlockEntity locomotive && locomotive.isMultiValveCutOut();
+    }
+
+    public static int roleSignal(final AirBrakeBlockEntity node) {
+        if (node.isSingleValveOnly()) return 15;
+        return command(node, AirControlNetwork.ControlChannel.ROLE, () -> node.rightSignal());
+    }
+
+    public static int compressorSignal(final AirBrakeBlockEntity node) {
+        if (node.isSingleValveOnly()) return 15;
+        return command(node, AirControlNetwork.ControlChannel.COMPRESSOR, () -> node.leftSignal());
+    }
+
+    public static int cutInSignal(final AirBrakeBlockEntity node) {
+        if (node.getBlockState().is(ModBlocks.C_AIR_CI.get())) return mainModuleSignal(node);
+        return command(node, AirControlNetwork.ControlChannel.CUT_IN, () -> node.leftSignal());
+    }
+
+    public static int emergencySignal(final AirBrakeBlockEntity node) {
+        return command(node, AirControlNetwork.ControlChannel.EMERGENCY, () -> node.rightSignal());
+    }
+
+    private static int command(final AirBrakeBlockEntity node, final AirControlNetwork.ControlChannel channel,
+                               final java.util.function.IntSupplier legacy) {
+        if (node.getLevel() != null && node.getLevel().isClientSide()) return node.clientInput(channel.name().toLowerCase(java.util.Locale.ROOT));
+        final OptionalInt modular = AirControlNetwork.signalFor(node, channel);
+        return modular.isPresent() ? modular.getAsInt() : legacy.getAsInt();
+    }
+
+    /**
+     * Reads only the four control faces of a modular node. The FACING front and
+     * rear are pneumatic ports and must never contribute redstone power; this is
+     * important when adjacent modules are arranged in a front-to-rear row.
+     */
+    public static int mainModuleSignal(final AirBrakeBlockEntity node) {
+        int signal = fourSideSignal(node.getLevel(), node.getBlockPos(), node.getBlockState());
+        // An explicitly attached Drive wire is an electrical input even on a pipe
+        // face. Adjacent vanilla redstone retains the four-side pneumatic layout.
+        if (node.isSteppedAutomatic()) for (final Direction face : Direction.values())
+            signal = Math.max(signal, DriveBySableRedstone.signalAt(node.getLevel(), node.getBlockPos(), face));
+        return signal;
+    }
+
+    private static void updateMultiValveInput(final AirBrakeBlockEntity node) {
+        if (node instanceof LocomotiveAirBlockEntity locomotive) {
+            locomotive.updateMultiValveInput(mainModuleSignal(node));
+        }
+    }
+
+    /** Reads the strongest signal on UP, DOWN, LEFT, or RIGHT only. */
+    public static int fourSideSignal(final Level level, final BlockPos pos, final BlockState state) {
+        if (level == null) return 0;
+        final Direction front = AirBrakeBlock.getFront(state);
+        final Direction left = front.getCounterClockWise();
+        final Direction right = front.getClockWise();
+        int strongest = 0;
+        for (final Direction side : new Direction[]{Direction.UP, Direction.DOWN, left, right}) {
+            final BlockPos source = pos.relative(side);
+            // Query the source only in the direction facing this block. Do not
+            // use getBestNeighborSignal(), which also includes front/rear ports.
+            strongest = Math.max(strongest, level.getSignal(source, side));
+            strongest = Math.max(strongest, level.getDirectSignal(source, side));
+            strongest = Math.max(strongest, DriveBySableRedstone.signalAt(level, pos, side));
+        }
+        return Math.min(15, strongest);
+    }
+
+    private static boolean sameRootLevel(final AirBrakeBlockEntity firstNode,
+                                         final AirBrakeBlockEntity secondNode) {
+        final Level first = rootLevel(firstNode);
+        final Level second = rootLevel(secondNode);
+        if (first == second) return true;
+        if (first instanceof ServerLevel firstServer && second instanceof ServerLevel secondServer) {
+            return firstServer.getServer() == secondServer.getServer()
+                    && firstServer.dimension().equals(secondServer.dimension());
+        }
+        return false;
+    }
+
+    private static boolean samePhysicalBody(final Level endpointLevel, final BlockPos endpointPos,
+                                            final SubLevel endpointBody, final AirBrakeBlockEntity node) {
+        final SubLevel nodeBody = Sable.HELPER.getContaining(node.getLevel(), node.getBlockPos());
+        if (endpointBody != null || nodeBody != null) {
+            return endpointBody != null && nodeBody != null && endpointBody.getUniqueId().equals(nodeBody.getUniqueId());
+        }
+        final SubLevel endpointSub = Sable.HELPER.getContaining(endpointLevel, endpointPos);
+        final Level endpointRoot = endpointSub == null ? endpointLevel : endpointSub.getLevel();
+        return endpointRoot == rootLevel(node);
+    }
+
+    /** Resolve a Sable sub-level to the actual Minecraft world that owns it. */
+    private static Level rootLevel(final AirBrakeBlockEntity node) {
+        final Level level = node.getLevel();
+        if (level == null) return null;
+        final SubLevel subLevel = Sable.HELPER.getContaining(level, node.getBlockPos());
+        return subLevel == null ? level : subLevel.getLevel();
+    }
+
+    private static Level rootLevel(final PneumaticEndpointBlockEntity endpoint) {
+        final Level level = endpoint.getLevel();
+        if (level == null) return null;
+        final SubLevel subLevel = Sable.HELPER.getContaining(level, endpoint.getBlockPos());
+        return subLevel == null ? level : subLevel.getLevel();
+    }
+
+    private static Port createPort(final int index, final AirBrakeBlockEntity node, final Direction direction) {
+        final Vec3 center = Vec3.atCenterOf(node.getBlockPos());
+        final Vec3 localPoint = center.add(direction.getStepX() * 0.5, direction.getStepY() * 0.5, direction.getStepZ() * 0.5);
+        final Vec3 localNormal = localPoint.subtract(center).normalize();
+        final SubLevel subLevel = Sable.HELPER.getContaining(node.getLevel(), node.getBlockPos());
+        if (subLevel != null) {
+            final Vec3 worldCenter = subLevel.logicalPose().transformPosition(center);
+            final Vec3 worldPoint = subLevel.logicalPose().transformPosition(localPoint);
+            return new Port(index, node, direction, worldPoint, worldPoint.subtract(worldCenter).normalize());
+        }
+        return new Port(index, node, direction, localPoint, localNormal);
+    }
+
+    private record Port(int nodeIndex, AirBrakeBlockEntity node, Direction direction, Vec3 point, Vec3 normal) { }
+
+    private record Link(int firstIndex, int secondIndex) { }
+
+    private static final class UnionFind {
+        private final int[] parent;
+
+        private UnionFind(final int size) {
+            this.parent = new int[size];
+            for (int i = 0; i < size; i++) parent[i] = i;
+        }
+
+        private int find(final int value) {
+            if (parent[value] != value) parent[value] = find(parent[value]);
+            return parent[value];
+        }
+
+        private void union(final int a, final int b) {
+            parent[find(a)] = find(b);
+        }
+    }
+}

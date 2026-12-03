@@ -31,11 +31,52 @@ import java.util.List;
  * arrives late or points at a stale global position.
  */
 @Mixin(AbstractPanelBlockEntity.class)
-public abstract class MixinAbstractPanelBlockEntity {
+public abstract class MixinAbstractPanelBlockEntity implements com.shanhaii.dashpanels.reverser.content.PanelTransformAccess,
+        com.shanhaii.dashpanels.reverser.content.PanelNameAccess {
+    @org.spongepowered.asm.mixin.Unique
+    private com.shanhaii.dashpanels.reverser.content.PanelTransform sorr$transform = com.shanhaii.dashpanels.reverser.content.PanelTransform.IDENTITY;
+    @Override public com.shanhaii.dashpanels.reverser.content.PanelTransform panelTransform() { return sorr$transform; }
+    @Override public void panelTransform(com.shanhaii.dashpanels.reverser.content.PanelTransform value) { sorr$transform = value; }
+    @org.spongepowered.asm.mixin.Unique
+    private String sorr$panelName = "";
+    @Override public String panelName() { return sorr$panelName; }
+    @Override public void panelName(String value) {
+        if (value == null) value = "";
+        sorr$panelName = value.strip().substring(0, Math.min(128, value.strip().length()));
+    }
+    @Inject(method = "saveExternal", at = @At("TAIL"))
+    private void sorr$saveTransform(net.minecraft.nbt.CompoundTag tag, net.minecraft.core.HolderLookup.Provider registries,
+                                    org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+        tag.put("sorr_panel_transform", sorr$transform.save());
+        tag.putString("sorr_panel_name", sorr$panelName);
+    }
+    @Inject(method = "loadAdditional", at = @At("TAIL"))
+    private void sorr$loadTransform(net.minecraft.nbt.CompoundTag tag, net.minecraft.core.HolderLookup.Provider registries,
+                                    org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+        sorr$transform = com.shanhaii.dashpanels.reverser.content.PanelTransform.load(tag.getCompound("sorr_panel_transform"));
+        panelName(tag.getString("sorr_panel_name"));
+    }
+    /** Include displaced socket geometry in normal block-entity frustum tests. */
+    public net.minecraft.world.phys.AABB getRenderBoundingBox() {
+        var panel=(AbstractPanelBlockEntity)(Object)this;
+        var bounds=com.shanhaii.dashpanels.reverser.content.PanelGeometry.bounds(panel);
+        return panel.getLevel()!=null&&panel.getLevel().isClientSide()
+                ?com.shanhaii.dashpanels.reverser.content.client.CouplingCableRenderer.renderBounds(panel,bounds):bounds;
+    }
+
     @Inject(method = "onItemUse", at = @At("HEAD"), cancellable = true)
     private void shanhaii$tryKeyedModules(ItemStack stack, BlockState state, Level level, BlockPos pos,
                                           Player player, BlockHitResult hitResult,
                                           CallbackInfoReturnable<ItemInteractionResult> cir) {
+        if (level.isClientSide() && moth.boxxed.panels.api.module.ModuleType.isRegisteredModule(stack.getItem())) {
+            cir.setReturnValue(moth.boxxed.panels.api.module.PlacementManager.tryPlaceModule()
+                    ? ItemInteractionResult.SUCCESS : ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION);
+            return;
+        }
+        if (!level.isClientSide() && player != null && !isKeyedItem(stack)
+                && !stack.is(moth.boxxed.panels.index.PanelTags.Items.WRENCH) && couplingLocked(player, false)) {
+            cir.setReturnValue(ItemInteractionResult.FAIL); return;
+        }
         if (level.isClientSide() || stack.isEmpty() || player == null || !isKeyedItem(stack)) {
             return;
         }
@@ -82,12 +123,18 @@ public abstract class MixinAbstractPanelBlockEntity {
                 return;
             }
         }
+        // Do not fall through to the native selected-module path after a lock
+        // rejected the item; that path does not apply our authority checks.
+        cir.setReturnValue(ItemInteractionResult.FAIL);
     }
 
     @Inject(method = "onUse", at = @At("HEAD"), cancellable = true)
     private void shanhaii$tryKeyedExtraction(BlockState state, Level level, BlockPos pos, Player player,
                                               BlockHitResult hitResult,
                                               CallbackInfoReturnable<InteractionResult> cir) {
+        if (!level.isClientSide() && player != null && couplingLocked(player, player.isShiftKeyDown())) {
+            cir.setReturnValue(InteractionResult.FAIL); return;
+        }
         if (level.isClientSide() || player == null || !player.isShiftKeyDown()) {
             return;
         }
@@ -121,7 +168,21 @@ public abstract class MixinAbstractPanelBlockEntity {
         }
     }
 
+    private boolean couplingLocked(Player player, boolean keyInteraction) {
+        AbstractPanelBlockEntity panel = (AbstractPanelBlockEntity) (Object) this;
+        String selected = panel.getSelectedModule(player);
+        Module module = selected == null ? null : panel.getModule(selected);
+        if (!(keyInteraction ? com.shanhaii.dashpanels.reverser.content.TrainControlNetwork.keyInteractionLocked(module)
+                : com.shanhaii.dashpanels.reverser.content.TrainControlNetwork.locked(module))) return false;
+        player.displayClientMessage(net.minecraft.network.chat.Component.translatable("message.reverser_addon.coupling_locked"), true);
+        // Undo predicted local button/lever movement, even if the authoritative value has not changed.
+        if (player instanceof net.minecraft.server.level.ServerPlayer server && panel.getUpdatePacket() != null)
+            server.connection.send(panel.getUpdatePacket());
+        return true;
+    }
+
     private static ItemInteractionResult tryItemUse(Module module, ItemStack stack, Level level, Player player) {
+        if (com.shanhaii.dashpanels.reverser.content.TrainControlNetwork.keyInteractionLocked(module)) return ItemInteractionResult.FAIL;
         try {
             return module.onItemUse(new ModuleHitResult(Vec3.ZERO), stack, level, player);
         } catch (RuntimeException ignored) {
@@ -130,6 +191,7 @@ public abstract class MixinAbstractPanelBlockEntity {
     }
 
     private static InteractionResult tryUse(Module module, Level level, Player player) {
+        if (com.shanhaii.dashpanels.reverser.content.TrainControlNetwork.keyInteractionLocked(module)) return InteractionResult.FAIL;
         try {
             return module.onUse(new ModuleHitResult(Vec3.ZERO), level, player);
         } catch (RuntimeException ignored) {

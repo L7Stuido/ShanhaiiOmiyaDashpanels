@@ -41,7 +41,7 @@ import java.util.function.BiConsumer;
  * Cab EOT controller: lead/tail BP, match lamp, latching dump-valve command.
  * Comparison stays on the panel; it never writes the brake network.
  */
-public final class EOTControllerModule extends TransformableModule
+public final class EOTControllerModule extends ShellColoredModule
         implements IMultiOutput, IMultiInput, IMultiFloatInput, IModuleLuaObject, NormalizedInstrument {
     public static final String LEAD_BP = "lead_bp";
     public static final String EOT_BP = "eot_bp";
@@ -179,7 +179,7 @@ public final class EOTControllerModule extends TransformableModule
         poseStack.translate(0.0F, DIAL_DEPTH + DIAL_SURFACE_OFFSET + DIAL_HEIGHT_CORRECTION, DIAL_PLACEMENT_OFFSET);
         poseStack.mulPose(Axis.XN.rotationDegrees(90.0F));
         poseStack.rotateAround(Axis.ZP.rotationDegrees(180.0F), DIAL_CENTER_X, DIAL_CENTER_Y, DIAL_DEPTH);
-        ReverserPreloadedModels.PRESSURE_BC_BP_BASE.render(poseStack, RenderType.cutout(), packedLight);
+        shellModel(ReverserPreloadedModels.PRESSURE_BC_BP_BASE).render(poseStack, RenderType.cutout(), packedLight);
 
         poseStack.pushPose();
         poseStack.translate(0.0F, 0.0F, GLOW_OFFSET);
@@ -192,7 +192,7 @@ public final class EOTControllerModule extends TransformableModule
 
         poseStack.pushPose();
         poseStack.translate(0.0F, 0.0F, TEXT_OFFSET);
-        ReverserPreloadedModels.PRESSURE_BC_BP_TEXT.render(poseStack, RenderType.cutout(), packedLight);
+        shellModel(ReverserPreloadedModels.PRESSURE_BC_BP_TEXT).render(poseStack, RenderType.cutout(), packedLight);
         poseStack.popPose();
 
         renderNeedle(poseStack, emissive, lerp(partialTick, this.lastRenderLead, this.renderLead),

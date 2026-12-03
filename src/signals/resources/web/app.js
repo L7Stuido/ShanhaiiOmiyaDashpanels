@@ -1,0 +1,2634 @@
+"use strict";
+
+const canvas = document.getElementById("railMap");
+const ctx = canvas.getContext("2d");
+const shell = document.getElementById("mapShell");
+const inspector = document.getElementById("inspector");
+const railPanel = document.getElementById("railPanel");
+const authDialog = document.getElementById("authDialog");
+const tokenInput = document.getElementById("tokenInput");
+const authError = document.getElementById("authError");
+const toast = document.getElementById("toast");
+const accessButton = document.getElementById("accessButton");
+const webRole = document.getElementById("webRole");
+const stationSchematic = document.getElementById("stationSchematic");
+const schematicCanvas = document.getElementById("schematicCanvas");
+const schematicCtx = schematicCanvas.getContext("2d");
+
+const state = {
+  token: "",
+  session: { name: "", role: "visitor", admin: false, readOnly: true },
+  access: null,
+  topology: null,
+    live: { sections: [], signalSections: [], emergencyStops: [], trains: [], players: [], stations: [], lines: [], switches: {}, activeStationRoutes: [], timetable: [], logs: [], counts: {} },
+  sectionById: new Map(),
+  segmentsByEdge: new Map(),
+  nodeById: new Map(),
+  signalDraft: null,
+  signalPicker: null,
+  activeEmergencyIds: new Set(),
+  mode: "inspect",
+  selected: null,
+  selectedLineEdges: new Set(),
+  lineEndpoints: new Set(),
+  collapsedGroups: { trains: new Set(), stations: new Set(), signals: new Set() },
+  view: { x: 0, y: 0, scale: 1 },
+  pointer: null,
+  drag: null,
+  selection: null,
+  stationPolygonDraft: [],
+  stationPolygonTarget: null,
+  stationEdgeAssignment: null,
+  stationRouteApproach: null,
+  connected: false,
+  transport: new URLSearchParams(location.search).get("game") === "1" ? "game" : "http",
+  fitted: false,
+  topologyLoading: false,
+  lastSessionCheck: 0,
+};
+
+const modeNames = {
+  inspect: "地图查看",
+  section: "选择信号区间",
+  signal: "配置行车信号",
+  switch: "选择道岔节点",
+  station: "多边形车站选区",
+  line: "点击两个或更多端点，再点一次可取消",
+  access: "管理 WebUI 权限",
+  operations: "点击起点和后续目标自动寻路 · 右键路径点编辑作业与时间",
+};
+
+const protectedModes = new Set(["section", "signal", "switch", "station", "line", "access"]);
+
+function initialToken() {
+  const params = new URLSearchParams(location.search);
+  const queryToken = params.get("token");
+  const hash = new URLSearchParams(location.hash.replace(/^#/, ""));
+  const hashToken = hash.get("token");
+  if (hashToken) {
+    localStorage.setItem("omiyasignals.token", hashToken);
+    history.replaceState(null, "", location.pathname + location.search);
+    return hashToken;
+  }
+  if (queryToken) {
+    localStorage.setItem("omiyasignals.token", queryToken);
+    history.replaceState(null, "", location.pathname);
+    return queryToken;
+  }
+  return localStorage.getItem("omiyasignals.token") || "";
+}
+
+async function api(path, options = {}) {
+  const headers = new Headers(options.headers || {});
+  headers.set("Authorization", `Bearer ${state.token}`);
+  if (options.body) headers.set("Content-Type", "application/json");
+  const response = await fetch(path, { ...options, headers, cache: "no-store" });
+  const transport = response.headers.get("X-Omiya-Transport");
+  if (transport === "game" || transport === "http-backup") state.transport = transport;
+  if (response.status === 401) {
+    setConnection(false);
+    authError.textContent = "令牌无效";
+    if (!authDialog.open) authDialog.showModal();
+    throw new Error("认证失败");
+  }
+  const body = await response.json().catch(() => { throw new Error("调度响应不完整，请刷新状态"); });
+  if (!response.ok) throw Object.assign(new Error(body.message || `HTTP ${response.status}`), {status:response.status});
+  return body;
+}
+
+async function bootstrap() {
+  state.token = initialToken();
+  if (!state.token) {
+    authDialog.showModal();
+    return;
+  }
+  if (state.transport === "game") {
+    try {
+      const session = await api("/bridge/session");
+      if (session.backup) {
+        const button = document.getElementById("httpBackup");
+        button.hidden = false;
+        button.onclick = () => location.assign(session.backup);
+      }
+    } catch (error) { notify(error.message, true); }
+  }
+  await connect();
+}
+
+async function connect() {
+  try {
+    await api("/api/v1/health");
+    setConnection(true);
+    if (authDialog.open) authDialog.close();
+    authError.textContent = "";
+    await Promise.all([loadTopology(), loadSession(), loadState()]);
+    beginPolling();
+  } catch (error) {
+    if (!authDialog.open) authDialog.showModal();
+  }
+}
+
+async function loadSession() {
+  const session = await api("/api/v1/session");
+  state.session = session;
+  state.lastSessionCheck = Date.now();
+  updateSessionUi();
+}
+
+let pollTimer;
+function beginPolling() {
+  clearInterval(pollTimer);
+  let pending = false;
+  pollTimer = setInterval(async () => {
+    if (pending) return;
+    pending = true;
+    try { await loadState(); } finally { pending = false; }
+  }, 1000);
+}
+
+async function loadTopology() {
+  if (state.topologyLoading) return;
+  state.topologyLoading = true;
+  try {
+    state.topology = await api("/api/v1/topology");
+    state.nodeById = new Map(state.topology.nodes.map(node => [node.id, node]));
+    state.segmentsByEdge.clear();
+    for (const segment of state.topology.segments) {
+      if (!state.segmentsByEdge.has(segment.edgeId)) state.segmentsByEdge.set(segment.edgeId, []);
+      state.segmentsByEdge.get(segment.edgeId).push(segment);
+    }
+    if (state.mode === "line" && state.lineEndpoints.size) updateLineCoverage();
+    if (state.mode === "signal" && !state.signalDraft?.preview) updateSignalEndpoints();
+    state.fitted = false;
+    fitMap();
+    draw();
+  } catch (error) {
+    notify(error.message, true);
+  } finally {
+    state.topologyLoading = false;
+  }
+}
+
+async function loadState() {
+  try {
+    const live = await api("/api/v1/state");
+    if (!state.topology || live.topologyRevision !== state.topology.revision) loadTopology();
+    state.live = live;
+    if (Date.now() - state.lastSessionCheck > 5000) await loadSession();
+    state.sectionById = new Map((live.sections || []).map(section => [section.id, section]));
+    updateEmergencyNotifications();
+    updateSignalLiveStatus();
+    setConnection(true);
+    updateLists();
+    updateInspector(false);
+    document.getElementById("serverTick").textContent = `TICK ${live.serverTick || 0}`;
+    draw();
+  } catch (error) {
+    setConnection(false);
+  }
+}
+
+function updateSessionUi() {
+  const session = state.session || {};
+  const labels = { admin: "服务器管理", dispatcher: "调度员", visitor: "游客（只读）" };
+  webRole.textContent = labels[session.role] || "游客（只读）";
+  webRole.hidden = false;
+  webRole.className = `web-role ${session.role || "visitor"}`;
+  accessButton.hidden = !session.admin;
+  document.body.classList.toggle("readonly", Boolean(session.readOnly));
+}
+
+function setConnection(online) {
+  state.connected = online;
+  const element = document.getElementById("connection");
+  element.className = `connection ${online ? "online" : "offline"}`;
+  const link = { game:"游戏连接", "http-backup":"HTTP 备用", http:"HTTP 直连" }[state.transport];
+  element.querySelector("span").textContent = online ? link : link + " · 离线";
+}
+
+function resizeCanvas() {
+  const rect = shell.getBoundingClientRect();
+  const ratio = Math.min(devicePixelRatio || 1, 2);
+  const width = Math.max(1, Math.round(rect.width * ratio));
+  const height = Math.max(1, Math.round(rect.height * ratio));
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+    canvas.style.width = `${rect.width}px`;
+    canvas.style.height = `${rect.height}px`;
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    draw();
+  }
+}
+
+function fitMap() {
+  if (!state.topology) return;
+  const bounds = state.topology.bounds;
+  const rect = shell.getBoundingClientRect();
+  const width = Math.max(100, bounds.maxX - bounds.minX);
+  const height = Math.max(100, bounds.maxZ - bounds.minZ);
+  state.view.scale = clamp(Math.min((rect.width - 90) / width, (rect.height - 90) / height), 0.02, 18);
+  state.view.x = rect.width / 2 - ((bounds.minX + bounds.maxX) / 2) * state.view.scale;
+  state.view.y = rect.height / 2 - ((bounds.minZ + bounds.maxZ) / 2) * state.view.scale;
+  state.fitted = true;
+  draw();
+}
+
+function fitBounds(minX, minZ, maxX, maxZ, padding = 26) {
+  const rect = shell.getBoundingClientRect();
+  const width = Math.max(1, maxX - minX);
+  const height = Math.max(1, maxZ - minZ);
+  state.view.scale = clamp(Math.min(
+    (rect.width - padding * 2) / width,
+    (rect.height - padding * 2) / height
+  ), 0.02, 100);
+  state.view.x = rect.width / 2 - ((minX + maxX) / 2) * state.view.scale;
+  state.view.y = rect.height / 2 - ((minZ + maxZ) / 2) * state.view.scale;
+  draw();
+}
+
+function focusStation(station) {
+  const rect = shell.getBoundingClientRect();
+  const panelWidth = !stationSchematic.hidden && innerWidth > 760
+    ? stationSchematic.getBoundingClientRect().width + 38 : 0;
+  const availableWidth = Math.max(120, rect.width - panelWidth);
+  const width = Math.max(1, station.maxX - station.minX);
+  const height = Math.max(1, station.maxZ - station.minZ);
+  state.view.scale = clamp(Math.min(
+    (availableWidth - 52) / width,
+    (rect.height - 52) / height
+  ), 0.02, 100);
+  state.view.x = availableWidth / 2 - ((station.minX + station.maxX) / 2) * state.view.scale;
+  state.view.y = rect.height / 2 - ((station.minZ + station.maxZ) / 2) * state.view.scale;
+  draw();
+}
+
+function worldToScreen(x, z) {
+  return { x: x * state.view.scale + state.view.x, y: z * state.view.scale + state.view.y };
+}
+
+function screenToWorld(x, y) {
+  return { x: (x - state.view.x) / state.view.scale, z: (y - state.view.y) / state.view.scale };
+}
+
+function draw() {
+  const rect = shell.getBoundingClientRect();
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.restore();
+  if (!state.topology) return;
+
+  drawGrid(rect.width, rect.height);
+  drawStations();
+  drawTracks();
+  drawSignalIntervals();
+  drawJunctions();
+  drawSignalNodes();
+  drawSignals();
+  drawTrains();
+  drawPlayers();
+  drawEmergencyStops();
+  drawSelection();
+  window.RailwayTimetable?.draw();
+  drawStationSchematic();
+  updateScale();
+}
+
+function drawEmergencyStops() {
+  for (const stop of activeEmergencyStops()) {
+    if (stop.dimension !== (state.topology?.dimension || "minecraft:overworld")) continue;
+    const p = worldToScreen(stop.x, stop.z);
+    const radius = (stop.radius || 100) * state.view.scale;
+    ctx.save();
+    ctx.strokeStyle = "#ff5265";
+    ctx.fillStyle = "rgba(255,48,79,.10)";
+    ctx.lineWidth = 2;
+    ctx.setLineDash([8, 5]);
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#ff5265";
+    ctx.fillRect(p.x - 4, p.y - 4, 8, 8);
+    ctx.font = "600 11px Segoe UI";
+    ctx.fillText(`紧急停止 · ${stop.radius || 100} m`, p.x + 10, p.y - 10);
+    ctx.restore();
+  }
+}
+
+function activeEmergencyStops() {
+  return (state.live.emergencyStops || []).filter(stop => stop.active);
+}
+
+function updateEmergencyNotifications() {
+  const active = activeEmergencyStops();
+  const triggered = active.filter(stop => !state.activeEmergencyIds.has(stop.id));
+  state.activeEmergencyIds = new Set(active.map(stop => stop.id));
+  if (triggered.length) notify(`紧急停止警报：${triggered.length} 处新增急停`, true);
+  if (state.selected?.kind === "emergency" && !state.activeEmergencyIds.has(state.selected.item.id)) {
+    state.selected = null;
+    closeInspector();
+  }
+}
+
+function drawGrid(width, height) {
+  const target = 90 / state.view.scale;
+  const step = gridStep(target);
+  const origin = screenToWorld(0, 0);
+  const end = screenToWorld(width, height);
+  ctx.save();
+  ctx.strokeStyle = "#11161a";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let x = Math.floor(origin.x / step) * step; x <= end.x; x += step) {
+    const p = worldToScreen(x, 0);
+    ctx.moveTo(Math.round(p.x) + .5, 0);
+    ctx.lineTo(Math.round(p.x) + .5, height);
+  }
+  for (let z = Math.floor(origin.z / step) * step; z <= end.z; z += step) {
+    const p = worldToScreen(0, z);
+    ctx.moveTo(0, Math.round(p.y) + .5);
+    ctx.lineTo(width, Math.round(p.y) + .5);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+function gridStep(target) {
+  const power = 10 ** Math.floor(Math.log10(Math.max(target, .01)));
+  const ratio = target / power;
+  return (ratio < 2 ? 2 : ratio < 5 ? 5 : 10) * power;
+}
+
+function lineEdgeColors() {
+  const colors = new Map();
+  for (const line of state.live.lines || []) {
+    for (const edge of line.edgeIds) colors.set(edge, line.color);
+  }
+  return colors;
+}
+
+function trackEdgeIds(track) {
+  if (Array.isArray(track?.edgeIds)) return track.edgeIds;
+  return track?.edgeId ? [track.edgeId] : [];
+}
+
+function activeSwitchEdges() {
+  const edges = new Set();
+  for (const junction of state.topology?.junctions || []) {
+    const routeId = state.live.switches?.[junction.id];
+    if (!routeId) continue;
+    const route = junction.routes.find(candidate => candidate.id === routeId);
+    if (!route) continue;
+    edges.add(route.firstEdgeId);
+    edges.add(route.secondEdgeId);
+  }
+  return edges;
+}
+
+function stationRoutes(stationId) {
+  return (state.live.activeStationRoutes || []).filter(route => route.stationId === stationId);
+}
+
+function routePhaseName(phase) {
+  return { set: "锁闭", approach: "接近锁闭", occupied: "占用", delay: "延时解锁" }[phase] || phase || "锁闭";
+}
+
+function drawTracks() {
+  const lineColors = lineEdgeColors();
+  const switchEdges = activeSwitchEdges();
+  const selectedStation = state.selected?.kind === "station" ? state.selected.item : null;
+  const stationApproachEdges = new Set((selectedStation?.approaches || []).map(item => item.edgeId));
+  const stationTrackEdges = new Set((selectedStation?.tracks || []).flatMap(trackEdgeIds));
+  const editingTrackEdges = new Set(
+    state.stationEdgeAssignment?.kind === "track" ? state.stationEdgeAssignment.edgeIds || [] : []
+  );
+  const selectedLine = state.selected?.kind === "line" ? state.selected.item : null;
+  const selectedLineEdges = state.mode === "line" ? state.selectedLineEdges : new Set(selectedLine?.edgeIds || []);
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+
+  // Draw the locked switch route as a wider underlay so section states remain visible.
+  for (const segment of state.topology.segments) {
+    if (selectedLine && selectedLineEdges.has(segment.edgeId)) strokePoints(segment.points, selectedLine.color, 10);
+    if (stationApproachEdges.has(segment.edgeId)) strokePoints(segment.points, "#5d86de", 8);
+    if (stationTrackEdges.has(segment.edgeId)) strokePoints(segment.points, "#51b8d8", 8);
+    if (editingTrackEdges.has(segment.edgeId)) strokePoints(segment.points, "#bff4ff", 12);
+    if (switchEdges.has(segment.edgeId)) {
+      strokePoints(segment.points, "#55c878", 7);
+    }
+  }
+
+  for (const segment of state.topology.segments) {
+    const section = segment.groupId ? state.sectionById.get(segment.groupId) : null;
+    const selected = state.selected?.kind === "segment" && state.selected.item.id === segment.id;
+    const lineSelected = state.selectedLineEdges.has(segment.edgeId);
+    let color = lineColors.get(segment.edgeId) || "#58636d";
+    let width = lineColors.has(segment.edgeId) ? 3.4 : switchEdges.has(segment.edgeId) ? 2.8 : 2;
+    if (section?.reserved) color = "#5d86de";
+    if (section?.occupied) color = "#f0b84b";
+    if (section?.emergency || section?.closed || section?.routeLocked) color = "#e34b4b";
+    if (lineSelected) { color = selectedLine?.color || "#51b8d8"; width = selectedLine ? 5.5 : 5; }
+    if (selected) { color = "#ffffff"; width = 5; }
+    strokePoints(segment.points, color, width, section?.emergency || section?.closed || section?.routeLocked ? [7, 5] : []);
+  }
+}
+
+function strokePoints(points, color, width, dash = []) {
+  if (!points || points.length < 2) return;
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.setLineDash(dash);
+  ctx.beginPath();
+  points.forEach((point, index) => {
+    const screen = worldToScreen(point.x, point.z);
+    if (index === 0) ctx.moveTo(screen.x, screen.y);
+    else ctx.lineTo(screen.x, screen.y);
+  });
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawStations() {
+  for (const station of state.live.stations || []) {
+    const polygon = station.polygon || rectanglePolygon(station);
+    if (polygon.length < 3) continue;
+    const points = polygon.map(point => worldToScreen(point.x, point.z));
+    ctx.save();
+    ctx.fillStyle = hexAlpha(station.color, 0.08);
+    ctx.strokeStyle = hexAlpha(station.color, 0.75);
+    ctx.lineWidth = state.selected?.item?.id === station.id ? 2.5 : 1;
+    ctx.beginPath();
+    points.forEach((point, index) => index === 0 ? ctx.moveTo(point.x, point.y) : ctx.lineTo(point.x, point.y));
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    if (state.view.scale > .3) {
+      ctx.fillStyle = station.color;
+      ctx.font = "600 11px Segoe UI";
+      const label = worldToScreen(station.minX, station.minZ);
+      ctx.fillText(station.name, label.x + 5, label.y + 14);
+    }
+    ctx.restore();
+  }
+}
+
+function drawJunctions() {
+  for (const junction of state.topology.junctions) {
+    const p = worldToScreen(junction.x, junction.z);
+    const active = state.live.switches?.[junction.id];
+    ctx.save();
+    ctx.fillStyle = active ? "#55c878" : "#11161a";
+    ctx.strokeStyle = state.selected?.item?.id === junction.id ? "#ffffff" : "#8d98a2";
+    ctx.lineWidth = state.selected?.item?.id === junction.id ? 2.5 : 1.5;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, active ? 5 : 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function drawSignals() {
+  if (state.view.scale < .18) return;
+  for (const signal of state.topology.signals) {
+    const p = worldToScreen(signal.x, signal.z);
+    const closed = signal.groups.some(id => { const s = state.sectionById.get(id); return s?.closed || s?.emergency; });
+    const occupied = signal.groups.some(id => state.sectionById.get(id)?.occupied);
+    ctx.fillStyle = closed ? "#e34b4b" : occupied ? "#f0b84b" : "#55c878";
+    ctx.fillRect(p.x - 2, p.y - 2, 4, 4);
+  }
+}
+
+function signalAspect(section) {
+  return section?.closed || section?.emergency || section?.valid === false ? 9 : Number(section?.aspect ?? 9);
+}
+
+function aspectColor(aspect) {
+  return ({ 0: "#55c878", 3: "#d9d34b", 6: "#f0b84b", 9: "#e34b4b" })[aspect] || "#e34b4b";
+}
+
+function aspectName(aspect) {
+  return ({ 0: "绿灯", 3: "绿黄灯", 6: "黄灯", 9: "红灯" })[aspect] || "红灯";
+}
+
+const defaultSignalColor = "#8095AC";
+
+function sameSignalEndpoints(draft, section) {
+  const saved = section?.endpointIds;
+  return saved && saved.length === draft.endpointIds.length && saved.every((id,i) => id === draft.endpointIds[i]);
+}
+
+function drawSignalIntervals() {
+  const sections = state.live.signalSections || [];
+  const selected = state.selected?.kind === "signalSection" ? sections.find(s => s.id === state.selected.item.id) : null;
+  const draft = state.mode === "signal" ? state.signalDraft : null;
+  function paint(section, focused) {
+    const aspect = aspectColor(signalAspect(section));
+    const color = (focused && draft ? draft.color : section.color) || defaultSignalColor;
+    const dash = section.closed || section.emergency || section.valid === false ? [7,5] : [];
+    for (const span of section.spans || []) for (const segment of state.segmentsByEdge.get(span.edgeId) || []) {
+      const points = signalSpanPoints(segment, span);
+      strokePoints(points, color, focused ? 9 : 7);
+      strokePoints(points, aspect, focused ? 4 : 3, dash);
+      drawDirectionArrow(points, aspect);
+    }
+  }
+  for (const section of sections) if (section !== selected) paint(section, false);
+  const showPreview = draft?.preview;
+  if (selected && !showPreview) paint(selected, true);
+  if (showPreview) {
+    for (const span of draft.preview.spans) for (const segment of state.segmentsByEdge.get(span.edgeId) || [])
+      strokePoints(signalSpanPoints(segment, span), draft.color || defaultSignalColor, 4, [6,4]);
+  }
+}
+
+function signalBoundaryPosition(id) {
+  const cut = signalCut(id);
+  if (!cut) return state.nodeById.get(id);
+  for (const segment of state.segmentsByEdge.get(cut.edgeId) || []) {
+    const f = segment.fromNodeId < segment.toNodeId ? cut.fraction : 1-cut.fraction;
+    if (f >= segment.startFraction-1e-10 && f <= segment.endFraction+1e-10)
+      return signalSegmentPoint(segment, f);
+  }
+  return null;
+}
+
+function drawDirectionArrow(points, color) {
+  if (points.length < 2) return;
+  const lengths = points.slice(1).map((point, index) => Math.hypot(point.x - points[index].x, point.z - points[index].z));
+  const total = lengths.reduce((sum, length) => sum + length, 0);
+  if (total * state.view.scale < 22) return;
+  let remaining = total / 2;
+  for (let index = 0; index < lengths.length; index++) {
+    if (lengths[index] < remaining) { remaining -= lengths[index]; continue; }
+    const first = points[index], second = points[index + 1];
+    const t = lengths[index] ? remaining / lengths[index] : 0;
+    const point = worldToScreen(first.x + (second.x - first.x) * t, first.z + (second.z - first.z) * t);
+    ctx.save();
+    ctx.translate(point.x, point.y);
+    ctx.rotate(Math.atan2(second.z - first.z, second.x - first.x));
+    ctx.strokeStyle = "#030405";
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(-5, -5); ctx.lineTo(2, 0); ctx.lineTo(-5, 5);
+    ctx.stroke();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+    break;
+  }
+}
+
+function drawSignalNodes() {
+  const lineMode = state.mode === "line";
+  if (!lineMode && state.mode !== "signal") return;
+  for (const node of state.topology.nodes || []) {
+    if (node.dimension !== (state.topology.dimension || "minecraft:overworld")) continue;
+    const start = lineMode && state.lineEndpoints.has(node.id);
+
+    const p = worldToScreen(node.x, node.z);
+    ctx.save();
+    ctx.fillStyle = start ? "#55c878" : "#101317";
+    ctx.strokeStyle = start ? "#ffffff" : "#9daab4";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, start ? 6 : 3.5, 0, Math.PI * 2);
+    ctx.fill(); ctx.stroke();
+    if (start) {
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "600 11px Segoe UI";
+      ctx.fillText("端点", p.x + 10, p.y - 8);
+    }
+    ctx.restore();
+  }
+  if (!lineMode) (state.signalDraft?.endpointIds || []).forEach((id,index) => {
+    const world = signalBoundaryPosition(id);
+    if (!world) return;
+    const p = worldToScreen(world.x,world.z);
+    ctx.save();
+    ctx.beginPath(); ctx.arc(p.x,p.y,6,0,2*Math.PI);
+    ctx.fillStyle=index===0 ? "#55c878" : "#f0b84b"; ctx.fill();
+    ctx.strokeStyle="#fff"; ctx.stroke();
+    ctx.fillStyle="#fff"; ctx.font="600 11px Segoe UI";
+    ctx.fillText(index===0 ? "起点" : "端点 "+(index+1),p.x+9,p.y-7);
+    ctx.restore();
+  });
+}
+
+function trackWidth() {
+  return 2;
+}
+
+function drawCarBody(car, color, selected) {
+  const front = worldToScreen(car.frontX ?? car.x, car.frontZ ?? car.z);
+  const back = worldToScreen(car.backX ?? car.x, car.backZ ?? car.z);
+  const dx = front.x - back.x;
+  const dy = front.y - back.y;
+  const length = Math.hypot(dx, dy);
+  const width = Math.max(4, trackWidth() * 2 * state.view.scale);
+  ctx.save();
+  if (length < 2) {
+    ctx.fillStyle = color;
+    ctx.strokeStyle = selected ? "#e34b4b" : "#050607";
+    ctx.lineWidth = selected ? 2 : 1;
+    ctx.fillRect(front.x - width / 2, front.y - width / 2, width, width);
+    ctx.strokeRect(front.x - width / 2, front.y - width / 2, width, width);
+    ctx.restore();
+    return;
+  }
+  ctx.translate((front.x + back.x) / 2, (front.y + back.y) / 2);
+  ctx.rotate(Math.atan2(dy, dx));
+  ctx.fillStyle = color;
+  ctx.strokeStyle = selected ? "#e34b4b" : "#050607";
+  ctx.lineWidth = selected ? 2 : 1;
+  ctx.beginPath();
+  ctx.rect(-length / 2, -width / 2, length, width);
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawTrains() {
+  for (const train of state.live.trains || []) {
+    if (train.dimension !== "minecraft:overworld") continue;
+    const selected = state.selected?.item?.id === train.id;
+    const color = train.type === "physics" ? (train.atsActive ? train.color || "#51b8d8" : "#8e99a4") : "#f0f3f5";
+    const cars = train.cars && train.cars.length
+      ? train.cars
+      : [{
+          x: train.x, y: train.y, z: train.z,
+          frontX: train.headX ?? train.x, frontY: train.headY ?? train.y, frontZ: train.headZ ?? train.z,
+          backX: train.tailX ?? train.x, backY: train.tailY ?? train.y, backZ: train.tailZ ?? train.z,
+        }];
+    ctx.save();
+    cars.forEach(car => drawCarBody(car, color, selected));
+    const label = train.trainNumber || train.name;
+    if ((state.view.scale > .45 || selected) && label) {
+      const first = cars[0];
+      const front = worldToScreen(first.frontX ?? train.headX ?? train.x, first.frontZ ?? train.headZ ?? train.z);
+      const back = worldToScreen(first.backX ?? train.tailX ?? train.x, first.backZ ?? train.tailZ ?? train.z);
+      const dx = front.x - back.x;
+      const dy = front.y - back.y;
+      const length = Math.hypot(dx, dy) || 1;
+      const offset = Math.max(14, trackWidth() * 2 * state.view.scale + 8);
+      const x = front.x + dx / length * offset;
+      const y = front.y + dy / length * offset;
+      ctx.fillStyle = "#080a0c";
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1;
+      ctx.font = "700 11px Consolas, Segoe UI";
+      const textWidth = ctx.measureText(label).width;
+      ctx.fillRect(x - 3, y - 11, textWidth + 6, 14);
+      ctx.strokeRect(x - 3, y - 11, textWidth + 6, 14);
+      ctx.fillStyle = color;
+      ctx.fillText(label, x, y);
+    }
+    ctx.restore();
+  }
+}
+
+function drawPlayers() {
+  for (const player of state.live.players || []) {
+    if (player.dimension !== "minecraft:overworld") continue;
+    const point = worldToScreen(player.x, player.z);
+    const selected = state.selected?.kind === "player" && state.selected.item.id === player.id;
+    ctx.save();
+    ctx.translate(point.x, point.y);
+    ctx.fillStyle = "#55c878";
+    ctx.strokeStyle = selected ? "#ffffff" : "#07110a";
+    ctx.lineWidth = selected ? 2.5 : 1.5;
+    ctx.beginPath();
+    ctx.arc(0, -3, 3, 0, Math.PI * 2);
+    ctx.moveTo(-4, 5);
+    ctx.lineTo(0, 0);
+    ctx.lineTo(4, 5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#dff8e6";
+    ctx.font = "600 10px Segoe UI";
+    ctx.fillText(`${player.name} · ${shortId(player.id)} · ${Math.round(player.x)}, ${Math.round(player.y)}, ${Math.round(player.z)}`, 8, 3);
+    ctx.restore();
+  }
+}
+
+function drawSelection() {
+  if (state.mode === "station" && state.stationPolygonDraft.length) {
+    const points = state.stationPolygonDraft.map(point => worldToScreen(point.x, point.z));
+    const preview = state.pointer ? state.pointer : points.at(-1);
+    ctx.save();
+    ctx.fillStyle = "#51b8d81c";
+    ctx.strokeStyle = "#51b8d8";
+    ctx.setLineDash([5, 4]);
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    points.forEach((point, index) => index === 0 ? ctx.moveTo(point.x, point.y) : ctx.lineTo(point.x, point.y));
+    if (preview) ctx.lineTo(preview.x, preview.y);
+    if (points.length >= 3) ctx.lineTo(points[0].x, points[0].y);
+    ctx.stroke();
+    for (const point of points) {
+      ctx.beginPath();
+      ctx.arc(point.x, point.y, 4, 0, Math.PI * 2);
+      ctx.fillStyle = "#51b8d8";
+      ctx.fill();
+    }
+    ctx.restore();
+    return;
+  }
+  if (!state.selection) return;
+  const a = state.selection.start;
+  const b = state.selection.end;
+  ctx.save();
+  ctx.fillStyle = "#51b8d81c";
+  ctx.strokeStyle = "#51b8d8";
+  ctx.setLineDash([5, 4]);
+  ctx.lineWidth = 1;
+  ctx.fillRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+  ctx.strokeRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+  ctx.restore();
+}
+
+function currentSelectedStation() {
+  if (state.selected?.kind !== "station") return null;
+  return (state.live.stations || []).find(station => station.id === state.selected.item.id) || state.selected.item;
+}
+
+// Build a topology-based eight-direction schematic and retain a path for each
+// source segment so selection and signal state still map to real track ids.
+function stationLayout(segments, width, height) {
+
+  const links = [], nodes = new Map(), chains = [], paths = new Map();
+
+  const pointKey = (s, end) => {
+
+    const f = end ? s.endFraction ?? 1 : s.startFraction ?? 0;
+
+    return f === 0 ? s.fromNodeId : f === 1 ? s.toNodeId : s.edgeId + "#" + f;
+
+  };
+
+  for (const s of segments) {
+
+    if (s.points.length < 2) continue;
+
+    const a = pointKey(s,false), b = pointKey(s,true), link = {s,a,b};
+
+    for (const id of [a,b]) {
+
+      if (!nodes.has(id)) nodes.set(id,[]);
+
+      nodes.get(id).push(link);
+
+    }
+
+    links.push(link);
+
+  }
+
+  const used = new Set();
+
+  function walk(first, start) {
+
+    const points = [], intervals = [], meters = [];
+
+    let id = start, link = first, length = 0;
+
+    while (link && !used.has(link)) {
+
+      used.add(link);
+
+      const forward = link.a === id, raw = forward ? link.s.points : [...link.s.points].reverse();
+
+      const begin = length;
+
+      for (const p of raw) {
+
+        const prev = points.at(-1);
+
+        const gap = prev ? Math.hypot(p.x-prev.x,p.z-prev.z,p.y-prev.y) : 0;
+
+        if (prev && gap < 1e-6) continue;
+
+        length += gap;
+
+        points.push(p); meters.push(length);
+
+      }
+
+      intervals.push({s:link.s, begin, end:length,forward});
+
+      id = forward ? link.b : link.a;
+
+      const adjacent = nodes.get(id);
+
+      link = adjacent.length === 2 ? adjacent.find(e=>!used.has(e)) : null;
+
+    }
+
+    if (points.length < 2) return;
+
+    const anchors = new Set([0, points.length-1]);
+
+    const tolerance = Math.min(18,Math.max(1.2,length*.065));
+
+    const ranges = [[0,points.length-1]];
+
+    while (ranges.length) {
+
+      const [a,b] = ranges.pop(), p=points[a], q=points[b], dx=q.x-p.x, dz=q.z-p.z;
+
+      let best=tolerance, cut=-1;
+
+      for(let i=a+1;i<b;i++){
+
+        const v=points[i], t=Math.max(0,Math.min(1,((v.x-p.x)*dx+(v.z-p.z)*dz)/(dx*dx+dz*dz||1)));
+
+        const error=Math.hypot(v.x-p.x-t*dx,v.z-p.z-t*dz);
+
+        if(error>best){best=error;cut=i;}
+
+      }
+
+      if(cut>=0){anchors.add(cut);ranges.push([a,cut],[cut,b]);}
+
+    }
+
+    chains.push({start,end:id,points,meters,intervals,anchors:[...anchors].sort((a,b)=>a-b)});
+
+  }
+
+  for (const [id,adjacent] of nodes) if(adjacent.length!==2)
+
+    for(const link of adjacent) if(!used.has(link)) walk(link,id);
+
+  for(const link of links) if(!used.has(link)) walk(link,link.a);
+
+
+
+  // Open chains can usually be straightened between junctions. Keep intermediate
+
+  // anchors on rings, return curves and parallel alternatives with the same ends.
+
+  const parallel=new Map();
+
+  for(const ch of chains){
+
+    const key=JSON.stringify([ch.start,ch.end].sort());
+
+    parallel.set(key,(parallel.get(key)||0)+1);
+
+  }
+
+  for(const ch of chains){
+
+    const p=ch.points[0], q=ch.points.at(-1);
+
+    const count=parallel.get(JSON.stringify([ch.start,ch.end].sort()));
+
+    const dx=q.x-p.x,dz=q.z-p.z,distance=Math.hypot(dx,dz);
+
+    if(count===1 && ch.start!==ch.end && distance>.5*ch.meters.at(-1)) {
+
+      ch.anchors=[0,ch.points.length-1];
+
+    } else if(count>1 && distance && ch.anchors.length===2){
+
+      // A shallow siding can fall below the simplification tolerance. Keep its
+
+      // greatest lateral offset so the two usable tracks remain distinguishable.
+
+      let widest=.001,at=-1;
+
+      for(let i=1;i<ch.points.length-1;i++){
+
+        const v=ch.points[i], offset=Math.abs(dx*(v.z-p.z)-dz*(v.x-p.x))/distance;
+
+        if(offset>widest){widest=offset;at=i;}
+
+      }
+
+      if(at>=0) ch.anchors.splice(1,0,at);
+
+    }
+
+  }
+
+  // Rotate the dominant track direction onto the horizontal grid, then independently
+
+  // compress station length and fan out neighbouring tracks.
+
+  let xx=0, zz=0, xz=0;
+
+  for(const {points,anchors} of chains) for(let i=1;i<anchors.length;i++){
+
+    const a=points[anchors[i-1]], b=points[anchors[i]], x=b.x-a.x, z=b.z-a.z, d=Math.hypot(x,z)||1;
+
+    xx+=x*x/d;zz+=z*z/d;xz+=x*z/d;
+
+  }
+
+  const angle=.5*Math.atan2(2*xz,xx-zz), c=Math.cos(angle), s=Math.sin(angle);
+
+  const coords=p=>[p.x*c+p.z*s, p.z*c-p.x*s];
+
+  const projected=chains.flatMap(ch=>ch.anchors.map(i=>coords(ch.points[i])));
+
+  if(!projected.length) return paths;
+
+  function axis(index) {
+
+    const values=[...new Set(projected.map(p=>p[index]))].sort((a,b)=>a-b);
+
+    const slots=new Map(); let slot=0, prev=values[0];
+
+    for(const v of values){
+
+      const gap=v-prev;
+
+      if(gap>.25){ slot+=Math.max(1, Math.min(8,Math.round(Math.sqrt(gap))));prev=v; }
+
+      slots.set(v,slot);
+
+    }
+
+    return {slots,span:slot};
+
+  }
+
+  const xAxis=axis(0), yAxis=axis(1);
+
+  const unit=Math.max(.1,Math.min((width-50)/Math.max(1,xAxis.span),(height-50)/Math.max(1,yAxis.span)));
+
+  const project=p=>{const [x,y]=coords(p);return {x:(width-xAxis.span*unit)/2+xAxis.slots.get(x)*unit,
+
+    y:(height-yAxis.span*unit)/2+yAxis.slots.get(y)*unit};};
+
+  for(const ch of chains){
+
+    const vertices=[];
+
+    const projectedAnchors=ch.anchors.map(i=>project(ch.points[i]));
+
+    // A free approach stub needs only one of the eight headings. Junctions stay fixed.
+
+    if(projectedAnchors.length===2 && ch.start!==ch.end &&
+
+        (nodes.get(ch.start).length===1 || nodes.get(ch.end).length===1)){
+
+      const free=nodes.get(ch.end).length===1?1:0, a=projectedAnchors[1-free], b=projectedAnchors[free];
+
+      const dx=b.x-a.x,dy=b.y-a.y,theta=Math.round(Math.atan2(dy,dx)/(Math.PI/4))*Math.PI/4;
+
+      const ux=Math.cos(theta),uy=Math.sin(theta);
+
+      let reach=dx*ux+dy*uy;
+
+      if(Math.abs(ux)>1e-6) reach=Math.min(reach,((ux>0?width-24:24)-a.x)/ux);
+
+      if(Math.abs(uy)>1e-6) reach=Math.min(reach,((uy>0?height-24:24)-a.y)/uy);
+
+      // Two different approach stubs must not collapse into the same ray.
+
+      const occupied=chains.some(other=>{
+
+        if(other===ch)return false;
+
+        const joint=free===1?ch.start:ch.end;
+
+        const side=other.start===joint?1:other.end===joint?other.anchors.length-2:-1;
+
+        if(side<0)return false;
+
+        const c=project(other.points[other.anchors[side]]);
+
+        const angle=Math.atan2(c.y-a.y,c.x-a.x);
+
+        return Math.cos(angle-theta)>Math.cos(Math.PI/8+.001);
+
+      });
+
+      if(!occupied && reach>unit*.5) projectedAnchors[free]={x:a.x+ux*reach,y:a.y+uy*reach};
+
+    }
+
+    const siding=ch.start!==ch.end && parallel.get(JSON.stringify([ch.start,ch.end].sort()))>1;
+
+    for(let i=0;i<ch.anchors.length;i++){
+
+      const k=ch.anchors[i], p=projectedAnchors[i], m=ch.meters[k];
+
+      if(vertices.length){
+
+        const a=vertices.at(-1);
+
+        const bend=siding && i===1 ? octilinearBend(p,a) : octilinearBend(a,p);
+
+        if(bend){const d=Math.hypot(bend.x-a.x,bend.y-a.y), e=Math.hypot(p.x-bend.x,p.y-bend.y);
+
+          vertices.push({...bend,m:a.m+(m-a.m)*d/(d+e)});}
+
+      }
+
+      vertices.push({...p,m});
+
+    }
+
+    function at(m){
+
+      const i=vertices.findIndex(v=>v.m>=m);
+
+      if(i<=0)return vertices[i<0?vertices.length-1:0];
+
+      const a=vertices[i-1],b=vertices[i],t=(m-a.m)/(b.m-a.m||1);
+
+      return {x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t};
+
+    }
+
+    for(const {s,begin,end,forward} of ch.intervals){
+
+      const verticesOnSegment=[at(begin),...vertices.filter(v=>v.m>begin&&v.m<end),at(end)];
+
+      paths.set(s,forward?verticesOnSegment:verticesOnSegment.reverse());
+
+    }
+
+  }
+
+  return paths;
+
+}
+
+let cachedStationLayout;
+function drawStationSchematic() {
+  if (stationSchematic.hidden || !state.topology) return;
+  const station = currentSelectedStation();
+  if (!station) {
+    stationSchematic.hidden = true;
+    return;
+  }
+  document.getElementById("schematicTitle").textContent = station.name;
+
+  const rect = schematicCanvas.getBoundingClientRect();
+  if (rect.width < 2 || rect.height < 2) return;
+  const ratio = Math.min(devicePixelRatio || 1, 2);
+  schematicCanvas.width = Math.round(rect.width * ratio);
+  schematicCanvas.height = Math.round(rect.height * ratio);
+  schematicCtx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  schematicCtx.clearRect(0, 0, rect.width, rect.height);
+
+  const polygon = station.polygon || rectanglePolygon(station);
+  const configuredEdges = new Set([
+    ...(station.approaches || []).map(item => item.edgeId),
+    ...(station.tracks || []).flatMap(trackEdgeIds),
+  ]);
+  const segments = (state.topology.segments || []).filter(segment =>
+    configuredEdges.has(segment.edgeId)
+    || (segment.points || []).some(point => pointInPolygon(point.x, point.z, polygon))
+  );
+
+  schematicCtx.save();
+  schematicCtx.strokeStyle = "#101a21";
+  schematicCtx.lineWidth = 1;
+  schematicCtx.setLineDash([2, 6]);
+  for (let x = 24; x < rect.width; x += 36) {
+    schematicCtx.beginPath(); schematicCtx.moveTo(x, 0); schematicCtx.lineTo(x, rect.height); schematicCtx.stroke();
+  }
+  for (let y = 24; y < rect.height; y += 36) {
+    schematicCtx.beginPath(); schematicCtx.moveTo(0, y); schematicCtx.lineTo(rect.width, y); schematicCtx.stroke();
+  }
+  schematicCtx.restore();
+
+  if (!segments.length) {
+    schematicCtx.fillStyle = "#687681";
+    schematicCtx.font = "12px Segoe UI";
+    schematicCtx.textAlign = "center";
+    schematicCtx.fillText("站界内暂无铁路拓扑", rect.width / 2, rect.height / 2);
+    return;
+  }
+
+  const layoutKey=JSON.stringify([station.id,polygon,[...configuredEdges],rect.width,rect.height]);
+  if(cachedStationLayout?.topology!==state.topology || cachedStationLayout.key!==layoutKey){
+    cachedStationLayout={topology:state.topology,key:layoutKey,layout:stationLayout(segments,rect.width,rect.height)};
+  }
+  const layout=cachedStationLayout.layout;
+  const approachEdges = new Set((station.approaches || []).map(item => item.edgeId));
+  const trackEdges = new Set((station.tracks || []).flatMap(trackEdgeIds));
+  const routes = stationRoutes(station.id);
+  const routeEdges = new Set(routes.flatMap(route => route.pathEdgeIds || []));
+  const editingEdges = new Set(state.stationEdgeAssignment?.kind === "track" ? state.stationEdgeAssignment.edgeIds || [] : []);
+
+  const styled = segments.map(segment => {
+    const section = segment.groupId ? state.sectionById.get(segment.groupId) : null;
+    let color = "#c7d0d2", width = 2.2, priority = 0;
+    if (approachEdges.has(segment.edgeId)) { color = "#5d86de"; width = 3.5; priority = 1; }
+    if (trackEdges.has(segment.edgeId)) { color = "#51b8d8"; width = 4; priority = 2; }
+    if (section?.routeLocked) { color = "#e34b4b"; width = 4.5; priority = 3; }
+    if (routeEdges.has(segment.edgeId)) { color = "#55c878"; width = 5.5; priority = 4; }
+    if (editingEdges.has(segment.edgeId)) { color = "#d5f8ff"; width = 7; priority = 5; }
+    if (routes.some(r=>r.crossingEdges?.includes(segment.edgeId))) { color="#e34b4b"; width=4.5; }
+    if (section?.occupied) { color="#f0b84b"; width=5; }
+    return { segment, color, width, priority, elevation:segment.points.reduce((n,p)=>n+p.y,0)/segment.points.length };
+  }).sort((left, right) => left.elevation-right.elevation || left.priority-right.priority);
+
+  for (const item of styled) {
+    const points = item.segment.points || [];
+    if (points.length < 2) continue;
+    schematicCtx.save();
+    schematicCtx.strokeStyle = item.color;
+    schematicCtx.lineWidth = item.width;
+    schematicCtx.lineCap = "square";
+    schematicCtx.lineJoin = "miter";
+    if (item.priority >= 4) { schematicCtx.shadowColor = item.color; schematicCtx.shadowBlur = 8; }
+    schematicCtx.beginPath();
+    const path=layout.get(item.segment);
+    if(!path?.length){schematicCtx.restore();continue;}
+    schematicCtx.moveTo(path[0].x,path[0].y);
+    for(const p of path.slice(1)) schematicCtx.lineTo(p.x,p.y);
+    // A narrow dark casing makes the upper line legible at a flyover.
+    schematicCtx.save();
+    schematicCtx.strokeStyle="#101a21"; schematicCtx.lineWidth=item.width+3;
+    schematicCtx.stroke(); schematicCtx.restore();
+    schematicCtx.stroke();
+    schematicCtx.restore();
+  }
+
+  for(const signal of state.topology.signals||[]){
+    const segment=segments.find(s=>s.edgeId===signal.edgeId && (() => {
+      const f=s.fromNodeId===signal.fromNodeId?signal.fraction:1-signal.fraction;
+      return Math.abs(f-s.startFraction)<1e-5 || Math.abs(f-s.endFraction)<1e-5;
+    })());
+    if(!segment)continue;
+    const path=layout.get(segment);
+    if(!path?.length)continue;
+    const f=segment.fromNodeId===signal.fromNodeId?signal.fraction:1-signal.fraction;
+    const p=Math.abs(f-segment.startFraction)<1e-5?path[0]:path.at(-1);
+    schematicCtx.fillStyle=signal.groups.some(id=>state.sectionById.get(id)?.occupied)?"#e2675d":"#89cfa6";
+    schematicCtx.fillRect(p.x-2,p.y-7,4,4);
+  }
+  for (const track of station.tracks || []) {
+    const points = segments.filter(segment => trackEdgeIds(track).includes(segment.edgeId)).flatMap(seg=>layout.get(seg)||[]);
+    if (!points.length) continue;
+    const center = points[Math.floor(points.length/2)];
+    schematicCtx.font = "600 10px Segoe UI";
+    schematicCtx.fillStyle = "#071014";
+    schematicCtx.fillRect(center.x - 4, center.y - 10, schematicCtx.measureText(track.name).width + 10, 15);
+    schematicCtx.fillStyle = "#bfeff8";
+    schematicCtx.textAlign = "left";
+    schematicCtx.fillText(track.name, center.x, center.y + 1);
+  }
+
+  for (const approach of station.approaches || []) {
+    const points = segments.filter(segment => segment.edgeId === approach.edgeId).flatMap(seg=>layout.get(seg)||[]);
+    if (!points.length) continue;
+    const point = points[Math.floor(points.length / 2)];
+    schematicCtx.fillStyle = "#aebff5";
+    schematicCtx.font = "700 10px Segoe UI";
+    schematicCtx.textAlign = "center";
+    schematicCtx.fillText(`${approach.direction === "up" ? "▲" : "▼"} ${approach.name}`, point.x, point.y - 8);
+  }
+}
+
+function octilinearBend(first, second) {
+
+  const dx = second.x - first.x;
+
+  const dy = second.y - first.y;
+
+  const absX = Math.abs(dx), absY = Math.abs(dy);
+
+  if (absX < 1e-6 || absY < 1e-6 || Math.abs(absX - absY) < 1e-6) return null;
+
+  const signX = Math.sign(dx), signY = Math.sign(dy);
+
+  if (absX > absY) return { x: second.x - signX * absY, y: first.y };
+
+  return { x: first.x, y: second.y - signY * absX };
+
+}
+
+function updateScale() {
+  const targetPixels = 80;
+  const world = gridStep(targetPixels / state.view.scale);
+  const pixels = world * state.view.scale;
+  document.getElementById("scaleBar").style.width = `${pixels}px`;
+  document.getElementById("scaleText").textContent = world >= 1000 ? `${world / 1000} km` : `${world} m`;
+}
+
+function updateLists() {
+  const trains = state.live.trains || [];
+  const lines = state.live.lines || [];
+  const stations = state.live.stations || [];
+  document.getElementById("trainCount").textContent = trains.length;
+  document.getElementById("lineCount").textContent = lines.length;
+  document.getElementById("stationCount").textContent = stations.length;
+  const configured = state.live.signalSections || [];
+  const signalCount = document.getElementById("signalSectionCount"); if (signalCount) signalCount.textContent = configured.length;
+
+  renderGroupedRows("trainList", trains, "trains", train => ({
+    className: train.type,
+    color: train.type === "physics" ? (train.atsActive ? train.color || "#51b8d8" : "#8e99a4") : "#e8edf1",
+    name: train.trainNumber || (train.type === "physics" ? train.name || "未启动物理列车" : train.name || "未命名列车"),
+    meta: `${Math.abs(train.speed).toFixed(2)} m/t`,
+    select: () => select("train", train),
+  }));
+  const timetable = state.live.timetable || [];
+  const timetableCount = document.getElementById("timetableCount");
+  if (timetableCount) timetableCount.textContent = timetable.length;
+  renderRows("timetableList", timetable, entry => ({
+    color: "#f0b84b",
+    name: entry.trainNumber,
+    meta: stationName(entry.stationId),
+    select: () => select("timetable", entry),
+  }));
+  const logs = [...(state.live.logs || [])].reverse().slice(0, 40);
+  const logCount = document.getElementById("logCount");
+  if (logCount) logCount.textContent = (state.live.logs || []).length;
+  renderRows("logList", logs, entry => ({
+    color: logColor(entry.action),
+    name: logActionName(entry.action),
+    meta: `${entry.actor} · ${formatLogTime(entry.timeMs)}`,
+    select: () => select("log", entry),
+  }));
+  renderRows("lineList", lines, line => ({
+    color: line.color,
+    name: line.name,
+    meta: line.edgeIds.length,
+    select: () => select("line", line),
+  }));
+  renderGroupedRows("stationList", stations, "stations", station => ({
+    color: station.color,
+    name: station.name,
+    meta: "范围",
+    select: () => select("station", station),
+  }));
+  const stationsById = new Map(stations.map(station => [station.id, station]));
+  renderGroupedRows("signalSectionList", configured, "signals", section => ({
+    className: `signal-section ${signalAspect(section) >= 9 ? "closed" : signalAspect(section) >= 6 ? "occupied" : "free"}`,
+    color: section.color || defaultSignalColor,
+    aspect: signalAspect(section),
+    name: section.name,
+    meta: `${section.direction === "down" ? "下行" : "上行"} · ${aspectName(signalAspect(section))}`,
+    select: () => select("signalSection", section),
+  }), section => {
+    const station = stationsById.get(section.stationId);
+    if (!station) return [namedGroup(section.group)];
+    const path = station.group ? [namedGroup(station.group)] : [];
+    path.push({ key:"station:" + station.id, name:station.name, color:station.color });
+    if (section.group) path.push(namedGroup(section.group));
+    return path;
+  });
+  const activeStops = activeEmergencyStops();
+  const stopCount = document.getElementById("emergencyStopCount");
+  if (stopCount) stopCount.textContent = activeStops.length;
+  renderRows("emergencyStopList", activeStops, stop => ({
+    className: "emergency-row", color: "#ff5265", name: "紧急停止警报", meta: `${Math.round(stop.x)}, ${Math.round(stop.z)}`,
+    select: () => { state.selected = { kind: "emergency", item: stop }; showEmergencyStop(stop); inspector.classList.add("open"); }
+  }));
+}
+
+function namedGroup(name) {
+  return { key:"group:" + (name || ""), name:name || "未分组" };
+}
+
+function renderGroupedRows(targetId, items, groupType, describe, pathFor = item => [namedGroup(item.group)]) {
+  const target = document.getElementById(targetId);
+  target.replaceChildren();
+  if (!items.length) {
+    const empty = document.createElement("div");
+    empty.className = "list-empty";
+    empty.textContent = "暂无数据";
+    target.append(empty);
+    return;
+  }
+
+  const root = { children:new Map(), items:[] };
+  for (const item of items) {
+    let parent = root;
+    for (const group of pathFor(item)) {
+      if (!parent.children.has(group.key))
+        parent.children.set(group.key, { ...group, children:new Map(), items:[], count:0 });
+      parent = parent.children.get(group.key);
+      parent.count++;
+    }
+    parent.items.push(item);
+  }
+
+  const collapsedGroups = state.collapsedGroups[groupType];
+  function appendContents(container, parent, path) {
+    const sorted = [...parent.children.values()].sort((a,b) =>
+      Number(b.key === "group:") - Number(a.key === "group:") || a.name.localeCompare(b.name,"zh-CN"));
+    for (const group of sorted) {
+      const groupPath = [...path,group.key], key = JSON.stringify(groupPath);
+      const collapsed = collapsedGroups.has(key);
+      const section = document.createElement("div");
+      section.className = "list-group";
+      const heading = document.createElement("button");
+      heading.className = "group-heading";
+      heading.type = "button";
+      heading.setAttribute("aria-expanded", String(!collapsed));
+      heading.innerHTML = `<span>${collapsed ? "▸" : "▾"}</span><b>${escapeHtml(group.name)}</b><small>${group.count}</small>`;
+      if (group.color) heading.querySelector("b").style.borderLeft = "3px solid " + group.color;
+      const rows = document.createElement("div");
+      rows.className = "group-rows";
+      rows.hidden = collapsed;
+      appendContents(rows, group, groupPath);
+      heading.addEventListener("click", () => {
+        rows.hidden = !rows.hidden;
+        heading.setAttribute("aria-expanded", String(!rows.hidden));
+        heading.firstElementChild.textContent = rows.hidden ? "▸" : "▾";
+        if (rows.hidden) collapsedGroups.add(key);
+        else collapsedGroups.delete(key);
+      });
+      section.append(heading, rows);
+      container.append(section);
+    }
+    for (const item of parent.items) container.append(createRow(describe(item)));
+  }
+  appendContents(target, root, []);
+}
+
+function renderRows(targetId, items, describe) {
+  const target = document.getElementById(targetId);
+  target.replaceChildren();
+  if (!items.length) {
+    const empty = document.createElement("div");
+    empty.className = "list-empty";
+    empty.textContent = "暂无数据";
+    target.append(empty);
+    return;
+  }
+  for (const item of items) {
+    target.append(createRow(describe(item)));
+  }
+}
+
+function createRow(description) {
+  const button = document.createElement("button");
+  button.className = `list-row ${description.className || ""}`;
+  const swatch = document.createElement("span");
+  swatch.className = "swatch";
+  swatch.style.background = description.color;
+  const name = document.createElement("span");
+  name.className = "row-name";
+  name.textContent = description.name || "";
+  const meta = document.createElement("small");
+  meta.textContent = description.meta;
+  if (description.aspect !== undefined) {
+    const lamp = document.createElement("i");
+    lamp.className = "aspect-lamp lamp-" + description.aspect;
+    meta.prepend(lamp);
+  }
+  button.append(swatch, name, meta);
+  button.addEventListener("click", description.select);
+  return button;
+}
+
+function select(kind, item, force = true) {
+  state.signalPicker = null;
+  inspector.classList.remove("signal-editor", "picking");
+  document.getElementById("finishSignalPick")?.remove();
+  if (kind === "signalSection") {
+    state.mode = state.session?.readOnly ? "inspect" : "signal";
+    state.stationEdgeAssignment = null;
+    state.signalDraft = { ...item, endpointIds:[...(item.endpointIds || [item.startNodeId,item.endNodeId])] };
+    document.querySelectorAll(".mode").forEach(button => button.classList.toggle("active", button.dataset.mode === state.mode));
+    document.getElementById("modeHint").textContent = state.mode === "signal" ? modeNames.signal : modeNames.inspect;
+  } else state.signalDraft = null;
+  if (kind === "line" && !state.session.readOnly) setMode("line");
+  else if (state.mode === "line") setMode("inspect");
+  state.lineEndpoints = new Set(kind === "line" ? item.endpointIds : []);
+  state.selectedLineEdges = new Set(kind === "line" ? item.edgeIds : []);
+  if (kind === "station" && state.selected?.item?.id !== item.id) {
+    state.stationRouteApproach = null;
+    state.stationEdgeAssignment = null;
+  }
+  stationSchematic.hidden = kind !== "station";
+  state.selected = { kind, item };
+  updateInspector(force);
+  inspector.classList.add("open");
+  railPanel.classList.remove("open");
+  if (kind === "train") centerOn(item.x, item.z, Math.max(state.view.scale, 1));
+  if (kind === "player") centerOn(item.x, item.z, Math.max(state.view.scale, 1));
+  if (kind === "station") {
+    requestAnimationFrame(() => { focusStation(item); drawStationSchematic(); });
+  }
+  if (kind === "line" || kind === "signalSection") focusEdges(item.edgeIds || [], item.spans);
+  draw();
+}
+
+function focusEdges(edgeIds, spans) {
+  const selected = new Set(edgeIds);
+  const points = (state.topology?.segments || [])
+    .filter(segment => selected.has(segment.edgeId))
+    .flatMap(segment => spans?.length ? spans.filter(span => span.edgeId === segment.edgeId)
+      .flatMap(span => signalSpanPoints(segment,span)) : segment.points || []);
+  if (!points.length) return;
+  if ((state.selected?.kind === "signalSection" || state.mode==="operations") && innerWidth <= 760) {
+    const rect = shell.getBoundingClientRect();
+    const availableHeight = Math.max(120, rect.height - inspector.getBoundingClientRect().height);
+    const minX = Math.min(...points.map(point => point.x)), maxX = Math.max(...points.map(point => point.x));
+    const minZ = Math.min(...points.map(point => point.z)), maxZ = Math.max(...points.map(point => point.z));
+    state.view.scale = clamp(Math.min((rect.width - 70) / Math.max(1, maxX - minX), (availableHeight - 50) / Math.max(1, maxZ - minZ)), .02, 100);
+    state.view.x = rect.width / 2 - (minX + maxX) / 2 * state.view.scale;
+    state.view.y = availableHeight / 2 - (minZ + maxZ) / 2 * state.view.scale;
+    draw();
+    return;
+  }
+  fitBounds(
+    Math.min(...points.map(point => point.x)), Math.min(...points.map(point => point.z)),
+    Math.max(...points.map(point => point.x)), Math.max(...points.map(point => point.z)), 42
+  );
+}
+
+function updateInspector(force) {
+  if (state.mode === "operations") return;
+  if (!state.selected) {
+    if (state.mode === "line" && !document.getElementById("lineForm")) showLineEditor();
+    if (state.mode === "signal" && !document.getElementById("signalSectionForm")) showSignalSectionEditor();
+    if (state.mode === "access" && !document.getElementById("accessForm")) showAccessEditor();
+    return;
+  }
+  const { kind } = state.selected;
+  let item = state.selected.item;
+  if (!force && inspector.querySelector("form")) return;
+  if (!force && (kind === "station" || kind === "line" || kind === "stationDraft")) return;
+  if (!force) {
+    if (kind === "train") item = (state.live.trains || []).find(value => value.id === item.id) || item;
+    if (kind === "player") item = (state.live.players || []).find(value => value.id === item.id) || item;
+    if (kind === "station") item = (state.live.stations || []).find(value => value.id === item.id) || item;
+    if (kind === "line") item = (state.live.lines || []).find(value => value.id === item.id) || item;
+    state.selected.item = item;
+  }
+  if (kind === "segment") showSegment(item);
+  if (kind === "junction") showJunction(item);
+  if (kind === "train") showTrain(item);
+  if (kind === "player") showPlayer(item);
+  if (kind === "station") showStationEditor(item);
+  if (kind === "line") showLineEditor(item);
+  if (kind === "signalSection") showSignalSectionEditor(item);
+  if (kind === "emergency") showEmergencyStop(item);
+  if (kind === "stationDraft") showStationEditor(item, true);
+  if (kind === "timetable") showTimetable(item);
+  if (kind === "log") showLog(item);
+}
+
+async function showAccessEditor() {
+  if (!state.session?.admin) {
+    notify("只有管理员可以修改玩家权限", true);
+    setMode("inspect");
+    return;
+  }
+  try {
+    const result = await api("/api/v1/access");
+    state.access = result;
+    const players = result.players || [];
+    inspector.innerHTML = `
+      <div class="inspector-content access-editor" id="accessForm">
+        <p class="inspector-kicker">SERVER ACCESS</p>
+        <div class="editor-heading"><h2>WebUI 权限</h2><span class="status-pill free">管理端</span></div>
+        <p class="editor-note">数据由服务器统一保存，所有玩家端会在下一次同步时更新权限。</p>
+        <div class="access-list">${players.length ? players.map(player => `
+          <div class="access-row" data-access-id="${escapeAttr(player.id)}">
+            <div><b>${escapeHtml(player.name || player.id)}</b><small>${player.online ? "在线" : "离线"} · ${escapeHtml(player.id)}</small></div>
+            ${player.admin ? `<select disabled aria-label="${escapeAttr(player.name)} 权限"><option selected>管理员（存档主人）</option></select>` : `<select data-access-role="${escapeAttr(player.id)}" aria-label="${escapeAttr(player.name)} 权限">
+              <option value="dispatcher" ${player.role === "dispatcher" ? "selected" : ""}>调度员</option>
+              <option value="visitor" ${player.role !== "dispatcher" ? "selected" : ""}>游客</option>
+            </select>`}
+          </div>`).join("") : `<div class="list-empty">还没有玩家登录</div>`}</div>
+      </div>`;
+    inspector.classList.add("open");
+    inspector.querySelectorAll("[data-access-role]").forEach(select => select.addEventListener("change", () => {
+      const player = players.find(item => item.id === select.dataset.accessRole);
+      if (!player) return;
+      select.disabled = true;
+      mutate("/api/v1/access", { id: player.id, name: player.name, role: select.value }, "权限已更新", () => showAccessEditor())
+        .finally(() => { select.disabled = false; });
+    }));
+  } catch (error) {
+    notify(error.message, true);
+  }
+}
+
+function stationName(id) {
+  return (state.live.stations || []).find(station => station.id === id)?.name || shortId(id);
+}
+
+function showTimetable(entry) {
+  const station = (state.live.stations || []).find(item => item.id === entry.stationId);
+  inspector.innerHTML = `
+    <div class="inspector-content">
+      <p class="inspector-kicker">TIMETABLE</p>
+      <h2>${escapeHtml(entry.trainNumber)}</h2>
+      <div class="data-grid">
+        <div class="data-row"><span>车站</span><b>${escapeHtml(stationName(entry.stationId))}</b></div>
+        <div class="data-row"><span>入口</span><b>${escapeHtml(station?.approaches?.find(item => item.id === entry.approachId)?.name || shortId(entry.approachId))}</b></div>
+        <div class="data-row"><span>股道</span><b>${escapeHtml(station?.tracks?.find(item => item.id === entry.trackId)?.name || shortId(entry.trackId))}</b></div>
+        <div class="data-row"><span>自动排列</span><b>${entry.enabled ? "启用" : "停用"}</b></div>
+      </div>
+      <button class="danger wide-action" id="deleteTimetable">删除运行图项</button>
+    </div>`;
+  document.getElementById("deleteTimetable").addEventListener("click", () => mutate(`/api/v1/timetable/${entry.id}`, null, "运行图项已删除", () => { state.selected = null; closeInspector(); }, "DELETE"));
+}
+
+function showLog(entry) {
+  inspector.innerHTML = `
+    <div class="inspector-content">
+      <p class="inspector-kicker">DISPATCH LOG</p>
+      <h2>${escapeHtml(logActionName(entry.action))}</h2>
+      <div class="data-grid">
+        <div class="data-row"><span>操作</span><b>${escapeHtml(entry.action)}</b></div>
+        <div class="data-row"><span>操作者</span><b>${escapeHtml(entry.actor)}</b></div>
+        <div class="data-row"><span>对象</span><b>${escapeHtml(entry.target || "-")}</b></div>
+        <div class="data-row"><span>内容</span><b>${escapeHtml(entry.detail || "-")}</b></div>
+        <div class="data-row"><span>时间</span><b>${escapeHtml(formatLogTime(entry.timeMs))}</b></div>
+        <div class="data-row"><span>Tick</span><b>${entry.tick}</b></div>
+      </div>
+    </div>`;
+}
+
+function logActionName(action) {
+  return ({
+    "section.close": "封锁区间",
+    "section.open": "开放区间",
+    "signal.create": "新建信号区间",
+    "signal.update": "修改信号区间",
+    "signal.delete": "删除信号区间",
+    "switch.set": "锁定道岔",
+    "switch.auto": "道岔自动",
+    "station.create": "新建车站",
+    "station.update": "修改车站",
+    "station.delete": "删除车站",
+    "route.open": "办理进路",
+    "route.auto": "自动排列",
+    "route.release": "解锁进路",
+    "route.delay": "延时解锁",
+    "route.force-release": "强制解锁",
+    "route.phase": "进路状态",
+    "timetable.put": "写入运行图",
+    "timetable.delete": "删除运行图",
+    "timetable.open": "按图排列",
+    "train.group": "列车分组",
+    "line.create": "新建线路",
+    "line.update": "修改线路",
+    "line.delete": "删除线路",
+    "emergency.set": "按下急停",
+    "emergency.clear": "复位急停",
+    "ats.start": "ATS 启动",
+    "ats.stop": "ATS 关闭",
+    "ats.update": "ATS 更新",
+  })[action] || action;
+}
+
+function logColor(action) {
+  if (!action) return "#68737e";
+  if (action.includes("emergency") || action.includes("force") || action.includes("close") || action.includes("delete") || action.includes("stop")) return "#e34b4b";
+  if (action.includes("open") || action.includes("create") || action.includes("start")) return "#55c878";
+  if (action.includes("delay") || action.includes("phase") || action.includes("update")) return "#f0b84b";
+  return "#51b8d8";
+}
+
+function formatLogTime(timeMs) {
+  if (!timeMs) return "-";
+  const date = new Date(timeMs);
+  if (Number.isNaN(date.getTime())) return String(timeMs);
+  return date.toLocaleString("zh-CN", { hour12: false });
+}
+
+function showSignalSectionEditor(section = null) {
+  state.signalDraft ||= { id:null, name:"", direction:"up", endpointIds:[], closed:false, group:"", color:defaultSignalColor };
+  const draft = state.signalDraft;
+  inspector.classList.add("signal-editor");
+  inspector.innerHTML = `
+    <form class="inspector-content" id="signalSectionForm">
+      <p class="inspector-kicker">SIGNAL INTERVAL</p>
+      <div class="editor-heading"><h2>${section ? escapeHtml(section.name) : "新建信号区间"}</h2><button class="icon-button" type="button" id="cancelSignal" title="关闭编辑器" aria-label="关闭编辑器">×</button></div>
+      <div id="signalLiveStatus" class="data-grid"></div>
+      <div class="field"><label for="signalName">区间名称</label><input id="signalName" maxlength="64" required value="${escapeAttr(draft.name)}"></div>
+      <div class="field"><label for="signalGroup">区间分组</label><input id="signalGroup" list="groupOptions" maxlength="64" placeholder="未分组" value="${escapeAttr(draft.group || "")}"></div>
+      ${groupOptionsHtml()}
+      <div class="field"><label for="signalColor">区间标记色</label><input id="signalColor" type="color" value="${escapeAttr(draft.color || defaultSignalColor)}"></div>
+      <div class="field"><label for="signalDirection">行车方向</label><select id="signalDirection"><option value="up">上行：首点 → 其余端点</option><option value="down">下行：其余端点 → 首点</option></select></div>
+      <div class="field"><label>区间端点</label><div id="signalEndpoints"></div>
+        <button class="secondary" type="button" id="pickSignalPoints">在地图上选取端点</button>
+        <p class="muted">沿轨道点选，区间合并每对端点之间按轨道长度计算的最短路径。首点为上行起点。再次点击已选点可移除，按住 Alt 可贴近已有端点选点。</p>
+        <p id="signalCoverageStatus" role="status"></p></div>
+      <label class="checkbox-field"><input id="signalClosed" type="checkbox" ${draft.closed ? "checked" : ""}>人工封锁</label>
+      <div class="action-row"><button class="action" type="submit" id="saveSignal">保存区间</button><button class="secondary" type="button" id="newSignal">新建区间</button></div>
+      ${draft.id ? `<button class="danger wide-action" type="button" id="deleteSignal">删除区间</button>` : ""}
+    </form>`;
+  document.getElementById("signalDirection").value = draft.direction;
+  for (const [elementId, property] of [["signalName", "name"], ["signalDirection", "direction"], ["signalGroup", "group"], ["signalColor", "color"]]) {
+    document.getElementById(elementId).addEventListener("input", event => {
+      draft[property] = event.target.value;
+      if (property === "direction") updateSignalEndpoints();
+      draw();
+    });
+  }
+  document.getElementById("signalClosed").addEventListener("change", event => {
+    draft.closed = event.target.checked;
+    updateSignalEndpoints();
+  });
+  document.getElementById("pickSignalPoints").hidden = !!state.session.readOnly;
+  document.getElementById("pickSignalPoints").onclick = () => beginSignalPick("boundaries");
+  updateSignalEndpoints();
+  document.getElementById("signalSectionForm").addEventListener("submit", async event => {
+    event.preventDefault();
+    if (state.session.readOnly) return;
+    const labelOnly = section && !draft.reselecting && sameSignalEndpoints(draft, section)
+        && draft.closed === section.closed && draft.direction === section.direction;
+    if (!labelOnly && !draft.preview) {
+      notify(document.getElementById("signalCoverageStatus").textContent, true); return;
+    }
+    const button = document.getElementById("saveSignal");
+    button.disabled = true;
+    try {
+      const result = await api("/api/v1/signal-intervals", { method: "POST", body: JSON.stringify({
+        ...(draft.id ? { id:draft.id } : {}), name:draft.name, group:draft.group || "", color:draft.color || defaultSignalColor,
+        ...(labelOnly ? {} : { direction:draft.direction, endpointIds:draft.endpointIds, closed:draft.closed,
+          previewKey:draft.preview.previewKey, topologyRevision:draft.preview.topologyRevision }),
+      }) });
+      await loadState();
+      const updated = (state.live.signalSections || []).find(item => item.id === (draft.id || result.signalSection?.id));
+      if (updated) select("signalSection", updated);
+      notify("信号区间已保存");
+    } catch (error) {
+      if (error.status === 409 && state.signalDraft === draft) {
+        draft.preview = null;
+        draw();
+        await loadTopology();
+      }
+      notify(error.message, true);
+    }
+    finally { button.disabled = false; }
+  });
+  document.getElementById("cancelSignal").addEventListener("click", () => { state.signalDraft = null; state.selected = null; setMode("inspect"); closeInspector(); });
+  document.getElementById("newSignal").addEventListener("click", () => setMode("signal"));
+  document.getElementById("deleteSignal")?.addEventListener("click", () => mutate(`/api/v1/signal-intervals/${encodeURIComponent(draft.id)}`, null, "信号区间已删除", () => { state.selected = null; state.signalDraft = null; setMode("inspect"); closeInspector(); }, "DELETE"));
+  updateSignalLiveStatus();
+  inspector.scrollTop = 0;
+}
+
+async function updateSignalEndpoints() {
+  const draft = state.signalDraft, list = document.getElementById("signalEndpoints");
+  if (!draft || !list) return;
+  const requestId = draft.previewRequest = (draft.previewRequest || 0) + 1;
+  draft.preview = null;
+  list.replaceChildren();
+  draft.endpointIds.forEach((id,index) => {
+    const p=signalBoundaryPosition(id), row=document.createElement("div"), remove=document.createElement("button");
+    row.className="data-row";
+    row.textContent=(index===0 ? "起点" : "端点 "+(index+1))+" · "+(p ? [p.x,p.y,p.z].map(n=>n.toFixed(1)).join(", ") : "轨道已失效");
+    remove.hidden=!!state.session.readOnly; remove.type="button"; remove.className="icon-button"; remove.textContent="×"; remove.title="移除此端点";
+    remove.onclick=() => { draft.endpointIds.splice(index,1); updateSignalEndpoints(); draw(); };
+    row.append(remove); list.append(row);
+  });
+  const status = document.getElementById("signalCoverageStatus");
+  const section = state.selected?.kind === "signalSection" ? state.selected.item : null;
+  if (section && !draft.reselecting && sameSignalEndpoints(draft, section)
+      && draft.direction === section.direction && draft.closed === section.closed) {
+    status.textContent = draft.endpointIds.length + " 个端点 · 已保存 " + section.edgeIds.length + " 条轨道";
+    return;
+  }
+  if (draft.endpointIds.length < 2) { status.textContent = "请至少选择两个端点"; return; }
+  if (!state.topology) { status.textContent = "正在加载轨道"; return; }
+  status.textContent = "正在计算端点间的最短路径…";
+  const current = () => state.signalDraft === draft && draft.previewRequest === requestId && status.isConnected;
+  try {
+    const preview = await api("/api/v1/signal-intervals/preview", { method:"POST", body:JSON.stringify({
+      endpointIds:draft.endpointIds, direction:draft.direction,
+    }) });
+    if (!current()) return;
+    draft.preview = preview;
+    status.textContent = draft.endpointIds.length + " 个端点 · " + preview.count + " / 256 条轨道";
+    draw();
+  } catch (error) {
+    if (current()) status.textContent = error.message;
+  }
+}
+
+function pickSignalBoundary(x,y,allowSnap) {
+  const draft=state.signalDraft;
+  if (allowSnap) {
+    const ids=new Set([...draft.endpointIds,...(state.live.signalSections || []).flatMap(s=>s.endpointIds||[])]);
+    let closest=null, best=6;
+    for (const id of ids) {
+      const world=signalBoundaryPosition(id);
+      if (!world) continue;
+      const p=worldToScreen(world.x,world.z), d=Math.hypot(p.x-x,p.y-y);
+      if (d<best) {closest=id; best=d;}
+    }
+    if (closest) return closest;
+    const node=nearestPoint(state.topology.nodes||[],x,y,5);
+    if (node) return node.id;
+  }
+  const hit = nearestSignalPosition(x, y);
+  return hit ? signalBoundaryId(hit.segment, hit.fraction) : null;
+}
+
+function nearestSignalPosition(x,y) {
+  const segment=nearestSegment(x,y,10);
+  if (!segment) return null;
+  let best=Infinity, fraction=0;
+  for(let i=1;i<segment.points.length;i++){
+    const a=worldToScreen(segment.points[i-1].x,segment.points[i-1].z), b=worldToScreen(segment.points[i].x,segment.points[i].z);
+    const dx=b.x-a.x, dy=b.y-a.y, t=clamp(((x-a.x)*dx+(y-a.y)*dy)/(dx*dx+dy*dy||1),0,1);
+    const d=Math.hypot(x-a.x-dx*t,y-a.y-dy*t);
+    if(d<best){best=d;fraction=segment.startFraction+(segment.endFraction-segment.startFraction)*(i-1+t)/(segment.points.length-1);}
+  }
+  return {segment,fraction};
+}
+
+function updateSignalLiveStatus() {
+  const target = document.getElementById("signalLiveStatus");
+  if (!target) return;
+  const section = (state.live.signalSections || []).find(item => item.id === state.signalDraft?.id);
+  target.hidden = !section;
+  if (!section) return;
+  const aspect = signalAspect(section);
+  const status = section.valid === false ? "路径失效" : section.emergency ? "急停封锁" : section.closed ? "人工封锁" : section.occupied ? "区间占用" : "区间空闲";
+  const station = (state.live.stations || []).find(s => s.id === section.stationId);
+  target.innerHTML = `<div class="data-row"><span>所属车站</span><b>${station ? escapeHtml(station.name) : "无"}</b></div><div class="data-row"><span>当前信号</span><b class="signal-status"><i class="aspect-lamp lamp-${aspect}"></i>${aspectName(aspect)} · ${aspect}</b></div><div class="data-row"><span>运行状态</span><b>${status}</b></div>`;
+}
+
+function beginSignalPick(kind) {
+  state.signalDraft.reselecting = true;
+  updateSignalEndpoints();
+  state.signalPicker = kind;
+  state.stationEdgeAssignment = null;
+  inspector.classList.add("picking");
+  document.getElementById("finishSignalPick")?.remove();
+  const button = document.createElement("button");
+  button.id = "finishSignalPick";
+  button.className = "secondary finish-signal-pick";
+  button.textContent = "完成选择";
+  button.addEventListener("click", endSignalPick);
+  shell.append(button);
+  draw();
+}
+
+function endSignalPick() {
+  state.signalPicker = null;
+  inspector.classList.remove("picking");
+  document.getElementById("finishSignalPick")?.remove();
+  draw();
+}
+
+function showEmergencyStop(stop) {
+  inspector.classList.remove("signal-editor", "picking");
+  railPanel.classList.remove("open");
+  inspector.innerHTML = `<div class="inspector-content"><p class="inspector-kicker">EMERGENCY STOP</p><div class="editor-heading"><h2>紧急停止警报</h2><button class="icon-button" id="closeEmergency" title="关闭" aria-label="关闭">×</button></div><div class="data-grid"><div class="data-row"><span>状态</span><b class="status-pill closed">急停生效</b></div><div class="data-row"><span>坐标</span><b>${Math.round(stop.x)}, ${Math.round(stop.y)}, ${Math.round(stop.z)}</b></div><div class="data-row"><span>维度</span><b>${escapeHtml(stop.dimension)}</b></div><div class="data-row"><span>覆盖半径</span><b>${stop.radius || 100} m</b></div></div><button class="secondary wide-action" id="focusEmergency">定位警报</button></div>`;
+  document.getElementById("closeEmergency").addEventListener("click", () => { state.selected = null; closeInspector(); });
+  document.getElementById("focusEmergency").addEventListener("click", () => {
+    if (stop.dimension !== (state.topology?.dimension || "minecraft:overworld")) { notify("当前地图未显示该维度", true); return; }
+    const radius = stop.radius || 100;
+    fitBounds(stop.x - radius, stop.z - radius, stop.x + radius, stop.z + radius, 30);
+    if (innerWidth <= 760) inspector.classList.remove("open");
+  });
+  document.getElementById("focusEmergency").click();
+}
+
+function showSegment(segment) {
+  const section = segment.groupId ? state.sectionById.get(segment.groupId) : null;
+  inspector.innerHTML = `
+    <div class="inspector-content">
+      <p class="inspector-kicker">SIGNAL SECTION</p>
+      <h2>${escapeHtml(shortId(segment.groupId || segment.id))}</h2>
+      <div class="data-grid">
+        <div class="data-row"><span>状态</span><b class="status-pill ${section?.closed || section?.routeLocked ? "closed" : section?.occupied ? "occupied" : "free"}">${section?.closed ? "人工封锁" : section?.routeLocked ? "冲突锁闭" : section?.occupied ? "区间占用" : section?.reserved ? "进路预留" : "区间空闲"}</b></div>
+        <div class="data-row"><span>Create 列车</span><b>${section?.createTrains?.length || 0}</b></div>
+        <div class="data-row"><span>物理列车</span><b>${section?.physicalTrains?.length || 0}</b></div>
+        <div class="data-row"><span>轨道材质</span><b>${escapeHtml(segment.material)}</b></div>
+      </div>
+      ${section ? `<button class="${section.closed ? "secondary" : "action"}" id="sectionToggle">${section.closed ? "解除区间封锁" : "封锁区间"}</button>` : ""}
+    </div>`;
+  document.getElementById("sectionToggle")?.addEventListener("click", () => mutate("/api/v1/sections", {
+    sectionId: section.id,
+    closed: !section.closed,
+  }, section.closed ? "区间已开放" : "区间已封锁"));
+}
+
+function showJunction(junction) {
+  const selectedRoute = state.live.switches?.[junction.id] || null;
+  inspector.innerHTML = `
+    <div class="inspector-content">
+      <p class="inspector-kicker">JUNCTION</p>
+      <h2>道岔 ${escapeHtml(shortId(junction.id))}</h2>
+      <div class="data-grid">
+        <div class="data-row"><span>坐标</span><b>${Math.round(junction.x)}, ${Math.round(junction.y)}, ${Math.round(junction.z)}</b></div>
+        <div class="data-row"><span>控制</span><b>${selectedRoute ? "进路锁定" : "自动选择"}</b></div>
+      </div>
+      <div class="route-list" id="routeList"></div>
+      <div class="action-row"><button class="secondary" id="switchAuto">自动</button><button class="danger" id="closeInspector">关闭</button></div>
+      <button class="secondary wide-action" id="resetAllSwitches" type="button">全图道岔恢复自动</button>
+    </div>`;
+  const routeList = document.getElementById("routeList");
+  junction.routes.forEach((route, index) => {
+    const button = document.createElement("button");
+    button.className = `route-button ${selectedRoute === route.id ? "active" : ""}`;
+    button.innerHTML = `<b>进路 ${index + 1}</b><span>${escapeHtml(route.label)}</span>`;
+    button.addEventListener("click", () => mutate("/api/v1/switches", { nodeId: junction.id, routeId: route.id }, "道岔进路已设置"));
+    routeList.append(button);
+  });
+  document.getElementById("switchAuto").addEventListener("click", () => mutate("/api/v1/switches", { nodeId: junction.id, routeId: null }, "道岔已恢复自动"));
+  document.getElementById("resetAllSwitches").addEventListener("click", () => mutate(
+    "/api/v1/switches/reset", {}, "全图道岔已恢复自动", result => {
+      if (result?.lockedCount) notify(`${result.lockedCount} 个道岔仍由已开通进路锁闭`);
+    }
+  ));
+  document.getElementById("closeInspector").addEventListener("click", closeInspector);
+}
+
+function showTrain(train) {
+  inspector.innerHTML = `
+    <form class="inspector-content" id="trainGroupForm">
+      <p class="inspector-kicker">${train.type === "physics" ? "SIMURAIL PHYSICS" : "CREATE TRAIN"}</p>
+      <h2>${escapeHtml(train.trainNumber || train.name || (train.type === "physics" ? "未启动物理列车" : "未命名列车"))}</h2>
+      <div class="data-grid">
+        <div class="data-row"><span>状态</span><b>${escapeHtml(train.state)}</b></div>
+        ${train.type === "physics" ? `<div class="data-row"><span>ATS</span><b>${train.atsActive ? "启动" : "关闭"}</b></div>` : ""}
+        ${train.trainNumber ? `<div class="data-row"><span>车次</span><b>${escapeHtml(train.trainNumber)}</b></div>` : ""}
+        ${train.type === "physics" ? `<div class="data-row"><span>司机</span><b>${escapeHtml(train.driverName || "未设置")}</b></div>` : ""}
+        <div class="data-row"><span>速度</span><b>${Math.abs(train.speed).toFixed(3)} m/t</b></div>
+        <div class="data-row"><span>车头</span><b>${(train.headX ?? train.x).toFixed(1)}, ${(train.headZ ?? train.z).toFixed(1)}</b></div>
+        <div class="data-row"><span>ID</span><b>${escapeHtml(shortId(train.id))}</b></div>
+      </div>
+      <div class="field"><label for="trainGroup">所属组</label><input id="trainGroup" maxlength="64" list="groupOptions" placeholder="未分组" value="${escapeAttr(train.group || "")}"></div>
+      ${groupOptionsHtml()}
+      <div class="action-row"><button class="secondary" type="button" id="focusTrain">定位列车</button><button class="action" type="submit">保存分组</button></div>
+    </form>`;
+  document.getElementById("focusTrain").addEventListener("click", () => centerOn(train.x, train.z, Math.max(state.view.scale, 1.2)));
+  document.getElementById("trainGroupForm").addEventListener("submit", event => {
+    event.preventDefault();
+    mutate("/api/v1/train-groups", {
+      trainId: train.id,
+      group: document.getElementById("trainGroup").value,
+    }, "列车分组已保存", () => {
+      const updated = (state.live.trains || []).find(candidate => candidate.id === train.id);
+      if (updated) {
+        state.selected.item = updated;
+        showTrain(updated);
+      }
+    });
+  });
+}
+
+function showPlayer(player) {
+  inspector.innerHTML = `
+    <div class="inspector-content">
+      <p class="inspector-kicker">PLAYER</p>
+      <h2>${escapeHtml(player.name)}</h2>
+      <div class="data-grid">
+        <div class="data-row"><span>玩家 ID</span><b>${escapeHtml(player.id)}</b></div>
+        <div class="data-row"><span>维度</span><b>${escapeHtml(player.dimension)}</b></div>
+        <div class="data-row"><span>坐标</span><b>${player.x.toFixed(1)}, ${player.y.toFixed(1)}, ${player.z.toFixed(1)}</b></div>
+      </div>
+      <button class="secondary wide-action" id="focusPlayer">定位玩家</button>
+    </div>`;
+  document.getElementById("focusPlayer").addEventListener("click", () => centerOn(player.x, player.z, Math.max(state.view.scale, 1.2)));
+}
+
+function showStationEditor(station, draft = false) {
+  const approaches = station.approaches || [];
+  const tracks = station.tracks || [];
+  const routes = stationRoutes(station.id);
+  const activeApproach = approaches.find(item => item.id === routes[0]?.approachId);
+  const activeTrack = tracks.find(item => item.id === routes[0]?.trackId);
+  inspector.innerHTML = `
+    <form class="inspector-content" id="stationForm">
+      <p class="inspector-kicker">${draft ? "NEW STATION" : "STATION ZONE"}</p>
+      <h2>${draft ? "新建站点范围" : escapeHtml(station.name)}</h2>
+      <div class="field"><label for="stationName">站点名称</label><input id="stationName" maxlength="64" required value="${escapeAttr(station.name || "")}"></div>
+      <div class="field"><label for="stationColor">标记颜色</label><input id="stationColor" type="color" value="${station.color || "#55C878"}"></div>
+      <div class="field"><label for="stationGroup">所属组</label><input id="stationGroup" maxlength="64" list="groupOptions" placeholder="未分组" value="${escapeAttr(station.group || "")}"></div>
+      ${groupOptionsHtml()}
+      <div class="data-grid">
+        <div class="data-row"><span>X 范围</span><b>${station.minX.toFixed(1)} — ${station.maxX.toFixed(1)}</b></div>
+        <div class="data-row"><span>Z 范围</span><b>${station.minZ.toFixed(1)} — ${station.maxZ.toFixed(1)}</b></div>
+        <div class="data-row"><span>选区顶点</span><b>${(station.polygon || rectanglePolygon(station)).length}</b></div>
+      </div>
+      ${draft ? "" : "<button class=\"secondary wide-action\" type=\"button\" id=\"redrawStationPolygon\">重新选择站点范围</button>"}
+      <div class="action-row"><button class="action" type="submit">保存</button>${draft ? "<button class=\"secondary\" type=\"button\" id=\"cancelDraft\">取消</button>" : "<button class=\"danger\" type=\"button\" id=\"deleteStation\">删除</button>"}</div>
+    </form>
+    ${draft ? "" : `
+      <div class="station-panel">
+        <div class="station-section-title"><b>进路操作</b><span>${routes.length ? `${routes.length} 条锁定` : "未锁定"}</span></div>
+        <div class="station-config-list">
+          ${routes.map(route => {
+            const approach = approaches.find(item => item.id === route.approachId);
+            const track = tracks.find(item => item.id === route.trackId);
+            return `<div class="station-config-row"><span>${escapeHtml(approach?.name || "入口")} → ${escapeHtml(track?.name || "股道")} · ${routePhaseName(route.phase)}</span><button data-release-route="${route.id}">解锁</button>${route.phase && route.phase !== "set" ? `<button class="danger-text" data-force-release="${route.id}">强制</button>` : ""}</div>`;
+          }).join("") || `<div class="list-empty">尚未办理进路</div>`}
+        </div>
+        <div class="station-route-options" id="stationApproachRoutes">
+          ${approaches.map(item => `<button class="route-chip ${state.stationRouteApproach === item.id ? "selected" : ""}" data-approach-route="${item.id}">${item.direction === "up" ? "上行" : "下行"} · ${escapeHtml(item.name)}</button>`).join("") || `<div class="list-empty">尚未配置上/下行线路</div>`}
+        </div>
+        <div class="station-route-options" id="stationTrackRoutes">
+          ${tracks.map(item => `<button class="route-chip track" data-track-route="${item.id}">${escapeHtml(item.name)}</button>`).join("") || `<div class="list-empty">尚未配置股道</div>`}
+        </div>
+        ${routes.length ? `<button class="danger wide-action" id="releaseStationRoute" type="button">取消全部进路</button>` : ""}
+      </div>
+      <div class="station-panel">
+        <div class="station-section-title"><b>运行图</b><span>${(state.live.timetable || []).filter(entry => entry.stationId === station.id).length}</span></div>
+        <form class="station-subform" id="timetableForm">
+          <div class="field"><label for="timetableNumber">车次</label><input id="timetableNumber" maxlength="16" required></div>
+          <div class="field"><label for="timetableApproach">入口</label><select id="timetableApproach">${approaches.map(item => `<option value="${item.id}">${escapeHtml(item.name)}</option>`).join("")}</select></div>
+          <div class="field"><label for="timetableTrack">股道</label><select id="timetableTrack">${tracks.map(item => `<option value="${item.id}">${escapeHtml(item.name)}</option>`).join("")}</select></div>
+          <button class="action wide-action" type="submit">加入运行图</button>
+        </form>
+      </div>
+      <div class="station-panel">
+        <div class="station-section-title"><b>上 / 下行线路</b><span>${approaches.length}</span></div>
+        <div class="station-config-list">
+          ${approaches.map(item => `<div class="station-config-row"><span>${item.direction === "up" ? "上行" : "下行"} · ${escapeHtml(item.name)}</span><button data-edit-approach="${item.id}">编辑</button><button class="danger-text" data-delete-approach="${item.id}">删除</button></div>`).join("")}
+        </div>
+        <form class="station-subform" id="approachForm">
+          <input type="hidden" id="approachId">
+          <div class="field"><label for="approachDirection">方向</label><select id="approachDirection"><option value="up">上行</option><option value="down">下行</option></select></div>
+          <div class="field"><label for="approachName">线路名称</label><input id="approachName" maxlength="64" required></div>
+          <button class="secondary edge-picker" id="approachEdgePicker" type="button">选择轨道</button>
+          <button class="action wide-action" type="submit">保存线路</button>
+        </form>
+      </div>
+      <div class="station-panel">
+        <div class="station-section-title"><b>股道</b><span>${tracks.length}</span></div>
+        <div class="station-config-list">
+          ${tracks.map(item => `<div class="station-config-row"><span>${escapeHtml(item.name)} · ${trackEdgeIds(item).length} 根</span><button data-edit-track="${item.id}">编辑</button><button class="danger-text" data-delete-track="${item.id}">删除</button></div>`).join("")}
+        </div>
+        <form class="station-subform" id="trackForm">
+          <input type="hidden" id="trackId">
+          <div class="field"><label for="trackName">股道名称</label><input id="trackName" maxlength="64" required></div>
+          <div class="field"><label for="trackPattern">列车名称特征</label><input id="trackPattern" maxlength="256"></div>
+          <button class="secondary edge-picker" id="trackEdgePicker" type="button">选择多根轨道</button>
+          <div class="edge-selection-summary" id="trackSelectionSummary">尚未选择轨道</div>
+          <button class="action wide-action" type="submit">保存股道</button>
+        </form>
+      </div>`}
+    `;
+  document.getElementById("stationForm").addEventListener("submit", event => {
+    event.preventDefault();
+    mutate("/api/v1/stations", {
+      id: draft ? null : station.id,
+      name: document.getElementById("stationName").value,
+      color: document.getElementById("stationColor").value,
+      group: document.getElementById("stationGroup").value,
+      polygon: station.polygon || rectanglePolygon(station),
+      approaches,
+      tracks,
+      minX: station.minX, minZ: station.minZ, maxX: station.maxX, maxZ: station.maxZ,
+    }, "站点范围已保存", () => { state.selection = null; state.selected = null; closeInspector(); });
+  });
+  document.getElementById("cancelDraft")?.addEventListener("click", () => { state.selection = null; state.selected = null; closeInspector(); draw(); });
+  document.getElementById("deleteStation")?.addEventListener("click", () => mutate(`/api/v1/stations/${station.id}`, null, "站点已删除", () => { state.selected = null; closeInspector(); }, "DELETE"));
+  document.getElementById("redrawStationPolygon")?.addEventListener("click", () => {
+    state.stationPolygonTarget = station;
+    state.stationPolygonDraft = [];
+    setMode("station");
+    notify("在地图上重新绘制站点范围，双击或按 Enter 完成，按 Esc 取消");
+  });
+  if (!draft) bindStationRouting(station);
+}
+
+function bindStationRouting(station) {
+  document.querySelectorAll("[data-approach-route]").forEach(button => button.addEventListener("click", () => {
+    state.stationRouteApproach = button.dataset.approachRoute;
+    document.querySelectorAll("[data-approach-route]").forEach(candidate => candidate.classList.toggle("selected", candidate === button));
+  }));
+  document.querySelectorAll("[data-track-route]").forEach(button => button.addEventListener("click", () => {
+    if (!state.stationRouteApproach) {
+      notify("请先选择上行或下行线路", true);
+      return;
+    }
+    mutate("/api/v1/station-routes/open", {
+      stationId: station.id,
+      approachId: state.stationRouteApproach,
+      trackId: button.dataset.trackRoute,
+    }, "车站进路已开通", () => refreshStationEditor(station.id));
+  }));
+  document.querySelectorAll("[data-release-route]").forEach(button => button.addEventListener("click", () => mutate(
+    "/api/v1/station-routes/release", { routeId: button.dataset.releaseRoute }, "车站进路已取消", () => refreshStationEditor(station.id)
+  )));
+  document.querySelectorAll("[data-force-release]").forEach(button => button.addEventListener("click", () => mutate(
+    "/api/v1/station-routes/release", { routeId: button.dataset.forceRelease, force: true }, "已强制解锁进路", () => refreshStationEditor(station.id)
+  )));
+  document.getElementById("releaseStationRoute")?.addEventListener("click", () => mutate(
+    "/api/v1/station-routes/release", { stationId: station.id }, "车站进路已取消", () => refreshStationEditor(station.id)
+  ));
+  document.getElementById("timetableForm")?.addEventListener("submit", event => {
+    event.preventDefault();
+    mutate("/api/v1/timetable", {
+      stationId: station.id,
+      trainNumber: document.getElementById("timetableNumber").value,
+      approachId: document.getElementById("timetableApproach").value,
+      trackId: document.getElementById("timetableTrack").value,
+      enabled: true,
+    }, "运行图已保存", () => refreshStationEditor(station.id));
+  });
+
+  document.getElementById("approachEdgePicker").addEventListener("click", () => {
+    setMode("inspect");
+    state.stationEdgeAssignment = {
+      stationId: station.id, kind: "approach", buttonId: "approachEdgePicker",
+      edgeId: state.stationEdgeAssignment?.kind === "approach" ? state.stationEdgeAssignment.edgeId : "",
+    };
+    notify("请在地图上选择线路入口轨道");
+  });
+  document.getElementById("trackEdgePicker").addEventListener("click", () => {
+    if (state.stationEdgeAssignment?.kind === "track" && state.stationEdgeAssignment.selecting) {
+      state.stationEdgeAssignment.selecting = false;
+      updateTrackPickerStatus();
+      notify("股道轨道选择完成");
+      return;
+    }
+    const existing = state.stationEdgeAssignment?.kind === "track"
+      ? state.stationEdgeAssignment.edgeIds || [] : [];
+    setMode("inspect");
+    state.stationEdgeAssignment = {
+      stationId: station.id, kind: "track", buttonId: "trackEdgePicker",
+      edgeIds: [...existing], selecting: true,
+    };
+    updateTrackPickerStatus();
+    notify("连续点击轨道进行多选，再点击完成选择");
+    draw();
+  });
+
+  document.querySelectorAll("[data-edit-approach]").forEach(button => button.addEventListener("click", () => {
+    const item = station.approaches.find(candidate => candidate.id === button.dataset.editApproach);
+    document.getElementById("approachId").value = item.id;
+    document.getElementById("approachDirection").value = item.direction;
+    document.getElementById("approachName").value = item.name;
+    document.getElementById("approachEdgePicker").textContent = `轨道 ${shortId(item.edgeId)}`;
+    state.stationEdgeAssignment = { stationId: station.id, kind: "approach", buttonId: "approachEdgePicker", edgeId: item.edgeId };
+  }));
+  document.querySelectorAll("[data-edit-track]").forEach(button => button.addEventListener("click", () => {
+    const item = station.tracks.find(candidate => candidate.id === button.dataset.editTrack);
+    document.getElementById("trackId").value = item.id;
+    document.getElementById("trackName").value = item.name;
+    document.getElementById("trackPattern").value = item.matchPattern || "";
+    state.stationEdgeAssignment = {
+      stationId: station.id, kind: "track", buttonId: "trackEdgePicker",
+      edgeIds: [...trackEdgeIds(item)], selecting: false,
+    };
+    updateTrackPickerStatus();
+  }));
+
+  document.getElementById("approachForm").addEventListener("submit", event => {
+    event.preventDefault();
+    const edgeId = state.stationEdgeAssignment?.kind === "approach" ? state.stationEdgeAssignment.edgeId : "";
+    if (!edgeId) { notify("尚未选择线路入口轨道", true); return; }
+    const id = document.getElementById("approachId").value;
+    const next = station.approaches.filter(item => item.id !== id);
+    next.push({
+      ...(id ? { id } : {}), name: document.getElementById("approachName").value,
+      direction: document.getElementById("approachDirection").value, edgeId,
+    });
+    persistStation(station, { approaches: next }, "线路信息已保存");
+  });
+  document.getElementById("trackForm").addEventListener("submit", event => {
+    event.preventDefault();
+    const edgeIds = state.stationEdgeAssignment?.kind === "track" ? state.stationEdgeAssignment.edgeIds || [] : [];
+    if (!edgeIds.length) { notify("尚未选择股道轨道", true); return; }
+    const id = document.getElementById("trackId").value;
+    const next = station.tracks.filter(item => item.id !== id);
+    next.push({
+      ...(id ? { id } : {}), name: document.getElementById("trackName").value,
+      edgeIds, matchPattern: document.getElementById("trackPattern").value,
+    });
+    persistStation(station, { tracks: next }, "股道信息已保存");
+  });
+  document.querySelectorAll("[data-delete-approach]").forEach(button => button.addEventListener("click", () => persistStation(
+    station, { approaches: station.approaches.filter(item => item.id !== button.dataset.deleteApproach) }, "线路信息已删除"
+  )));
+  document.querySelectorAll("[data-delete-track]").forEach(button => button.addEventListener("click", () => persistStation(
+    station, { tracks: station.tracks.filter(item => item.id !== button.dataset.deleteTrack) }, "股道信息已删除"
+  )));
+}
+
+function updateTrackPickerStatus() {
+  const assignment = state.stationEdgeAssignment?.kind === "track" ? state.stationEdgeAssignment : null;
+  const count = assignment?.edgeIds?.length || 0;
+  const button = document.getElementById("trackEdgePicker");
+  const summary = document.getElementById("trackSelectionSummary");
+  if (button) {
+    button.textContent = assignment?.selecting ? `完成选择 (${count})` : count ? `已选 ${count} 根 · 继续选择` : "选择多根轨道";
+    button.classList.toggle("selecting", Boolean(assignment?.selecting));
+  }
+  if (summary) {
+    summary.textContent = count ? `已选择 ${count} 根轨道；地图中的亮青色宽线为当前选择。` : "尚未选择轨道";
+  }
+}
+
+function toggleStationTrackEdge(edgeId) {
+  const assignment = state.stationEdgeAssignment;
+  if (assignment?.kind !== "track" || !assignment.selecting) return;
+  const selected = new Set(assignment.edgeIds || []);
+  if (selected.has(edgeId)) selected.delete(edgeId);
+  else selected.add(edgeId);
+  assignment.edgeIds = [...selected];
+  updateTrackPickerStatus();
+  draw();
+}
+
+function persistStation(station, changes, message) {
+  const payload = {
+    id: station.id, name: station.name, color: station.color, group: station.group || "",
+    polygon: station.polygon || rectanglePolygon(station),
+    minX: station.minX, minZ: station.minZ, maxX: station.maxX, maxZ: station.maxZ,
+    approaches: station.approaches || [], tracks: station.tracks || [], ...changes,
+  };
+  mutate("/api/v1/stations", payload, message, () => refreshStationEditor(station.id));
+}
+
+function refreshStationEditor(stationId) {
+  state.stationEdgeAssignment = null;
+  const updated = (state.live.stations || []).find(station => station.id === stationId);
+  if (!updated) return;
+  state.selected = { kind: "station", item: updated };
+  showStationEditor(updated);
+  draw();
+}
+
+function groupOptionsHtml() {
+  const groups = new Set();
+  for (const train of state.live.trains || []) if (train.group) groups.add(train.group);
+  for (const station of state.live.stations || []) if (station.group) groups.add(station.group);
+  for (const section of state.live.signalSections || []) if (section.group) groups.add(section.group);
+  const options = [...groups].sort((left, right) => left.localeCompare(right, "zh-CN"));
+  return `<datalist id="groupOptions">${options.map(group => `<option value="${escapeAttr(group)}"></option>`).join("")}</datalist>`;
+}
+
+function updateLineCoverage() {
+  const { edges, unreachable } = lineCoverage(state.topology?.segments || [], [...state.lineEndpoints]);
+  state.selectedLineEdges = edges;
+  updateLineControls(unreachable);
+}
+
+function updateLineControls(unreachable = []) {
+  const status = document.getElementById("lineCoverageStatus");
+  if (!status) return;
+  document.getElementById("selectedEdgeCount").textContent = state.selectedLineEdges.size;
+  const count = state.lineEndpoints.size;
+  let message = count ? `已选 ${count} 个端点` : "在地图上选择端点";
+  if (count === 1) message += "，再选一个以连接轨道";
+  if (unreachable.length) message += `，有 ${unreachable.length} 个端点无法连通，请取消或重选`;
+  if (!count && state.selectedLineEdges.size) message = "旧线路已载入。选择端点可重新划定范围";
+  status.textContent = message;
+  document.getElementById("saveLine").disabled = state.session.readOnly || !state.selectedLineEdges.size;
+}
+
+function showLineEditor(line = null) {
+  inspector.innerHTML = `
+    <form class="inspector-content" id="lineForm">
+      <p class="inspector-kicker">RAIL LINE</p>
+      <h2>${line ? escapeHtml(line.name) : "线路标记"}</h2>
+      <div class="field"><label for="lineName">线路名称</label><input id="lineName" maxlength="64" required value="${escapeAttr(line?.name || "")}"></div>
+      <div class="field"><label for="lineColor">线路颜色</label><input id="lineColor" type="color" value="${line?.color || "#51B8D8"}"></div>
+      <div class="data-grid"><div class="data-row"><span>已选轨道</span><b id="selectedEdgeCount">${state.selectedLineEdges.size}</b></div></div>
+      <p id="lineCoverageStatus" role="status"></p>
+      <div class="action-row"><button class="action" id="saveLine" type="submit">保存</button><button class="secondary" type="button" id="clearEdges">清空端点</button></div>
+      ${line ? "<button class=\"danger wide-action\" type=\"button\" id=\"deleteLine\">删除线路</button>" : ""}
+    </form>`;
+  if (state.lineEndpoints.size && state.mode === "line") updateLineCoverage();
+  else updateLineControls();
+  function finishLineEditing() {
+    state.selected = null;
+    setMode("inspect");
+    closeInspector();
+  }
+  document.getElementById("lineForm").addEventListener("submit", event => {
+    event.preventDefault();
+    if (document.getElementById("saveLine").disabled) return;
+    mutate("/api/v1/lines", {
+      id: line?.id || null,
+      name: document.getElementById("lineName").value,
+      color: document.getElementById("lineColor").value,
+      edgeIds: [...state.selectedLineEdges],
+      endpointIds: [...state.lineEndpoints],
+      topologyRevision: state.topology?.revision,
+    }, "线路已保存", finishLineEditing);
+  });
+  document.getElementById("clearEdges").addEventListener("click", () => { state.lineEndpoints.clear(); updateLineCoverage(); draw(); });
+  document.getElementById("deleteLine")?.addEventListener("click", () => mutate(`/api/v1/lines/${line.id}`, null, "线路已删除", finishLineEditing, "DELETE"));
+}
+
+async function mutate(path, body, successMessage, after, method = "POST") {
+  try {
+    const result = await api(path, { method, body: body === null ? undefined : JSON.stringify(body) });
+    notify(result?.delayed ? "接近锁闭中，已开始延时解锁" : successMessage);
+    await loadState();
+    after?.(result);
+  } catch (error) {
+    notify(error.message, true);
+  }
+}
+
+function setMode(mode) {
+  if (protectedModes.has(mode) && state.session?.readOnly) {
+    notify("游客模式只能查看服务器数据", true);
+    return;
+  }
+  endSignalPick();
+  inspector.classList.remove("signal-editor");
+  if (state.mode === "line" || mode === "line") {
+    state.lineEndpoints.clear();
+    state.selectedLineEdges.clear();
+    if (state.selected?.kind === "line") state.selected = null;
+    if (mode !== "line") closeInspector();
+  }
+  if (mode !== "signal") {
+    state.signalDraft = null;
+    if (state.selected?.kind === "signalSection" || document.getElementById("signalSectionForm")) {
+      state.selected = null;
+      closeInspector();
+    }
+  }
+  if (state.mode === "station" && mode !== "station") {
+    state.stationPolygonDraft = [];
+    state.stationPolygonTarget = null;
+  }
+  state.mode = mode;
+  state.selection = null;
+  document.querySelectorAll(".mode").forEach(button => button.classList.toggle("active", button.dataset.mode === mode));
+  document.getElementById("modeHint").textContent = modeNames[mode];
+  canvas.classList.toggle("crosshair", mode === "station");
+  if (mode === "line") {
+    state.selected = null;
+    state.stationEdgeAssignment = null;
+    stationSchematic.hidden = true;
+    showLineEditor();
+    inspector.classList.add("open");
+  }
+  if (mode === "signal") {
+    state.selected = null;
+    state.signalDraft = null;
+    state.stationEdgeAssignment = null;
+    stationSchematic.hidden = true;
+    showSignalSectionEditor();
+    inspector.classList.add("open");
+    railPanel.classList.remove("open");
+  }
+  if (mode === "operations") {
+    state.selected = null; state.stationEdgeAssignment = null; stationSchematic.hidden = true;
+    window.RailwayTimetable?.open(); inspector.classList.add("open");
+  }
+  if (mode === "access") {
+    state.selected = null;
+    stationSchematic.hidden = true;
+    showAccessEditor();
+    inspector.classList.add("open");
+    railPanel.classList.remove("open");
+  }
+  draw();
+}
+
+function hitTest(x, y) {
+  if (!state.topology) return null;
+  if (state.mode === "line") {
+    const node = nearestPoint(state.topology.nodes || [], x, y, 12);
+    return node ? { kind: "line-node", item: node } : null;
+  }
+  if (state.mode === "switch") {
+    const junction = nearestPoint(state.topology.junctions, x, y, 13);
+    return junction ? { kind: "junction", item: junction } : null;
+  }
+  if (state.mode === "inspect") {
+    const player = nearestPoint(state.live.players || [], x, y, 14);
+    if (player) return { kind: "player", item: player };
+    const train = nearestPoint(state.live.trains || [], x, y, 13);
+    if (train) return { kind: "train", item: train };
+    const station = hitStation(x, y);
+    if (station) return { kind: "station", item: station };
+  }
+  if (state.mode === "section" || state.mode === "signal" || state.mode === "inspect") {
+    const segment = nearestSegment(x, y, 10);
+    return segment ? { kind: "segment", item: segment } : null;
+  }
+  return null;
+}
+
+function nearestPoint(items, x, y, threshold) {
+  let best = null;
+  let distance = threshold;
+  for (const item of items) {
+    if (item.dimension && item.dimension !== "minecraft:overworld") continue;
+    const p = worldToScreen(item.x, item.z);
+    const current = Math.hypot(p.x - x, p.y - y);
+    if (current < distance) { distance = current; best = item; }
+  }
+  return best;
+}
+
+function nearestSegment(x, y, threshold) {
+  let best = null;
+  let bestDistance = threshold;
+  for (const segment of state.topology.segments) {
+    for (let index = 1; index < segment.points.length; index++) {
+      const a = worldToScreen(segment.points[index - 1].x, segment.points[index - 1].z);
+      const b = worldToScreen(segment.points[index].x, segment.points[index].z);
+      const distance = pointSegmentDistance(x, y, a.x, a.y, b.x, b.y);
+      if (distance < bestDistance) { bestDistance = distance; best = segment; }
+    }
+  }
+  return best;
+}
+
+function hitStation(x, y) {
+  for (const station of [...(state.live.stations || [])].reverse()) {
+    const world = screenToWorld(x, y);
+    if (pointInPolygon(world.x, world.z, station.polygon || rectanglePolygon(station))) return station;
+  }
+  return null;
+}
+
+function rectanglePolygon(station) {
+  return [
+    { x: station.minX, z: station.minZ }, { x: station.maxX, z: station.minZ },
+    { x: station.maxX, z: station.maxZ }, { x: station.minX, z: station.maxZ },
+  ];
+}
+
+function pointInPolygon(x, z, polygon) {
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const a = polygon[i], b = polygon[j];
+    if ((a.z > z) !== (b.z > z) && x < (b.x - a.x) * (z - a.z) / (b.z - a.z) + a.x) inside = !inside;
+  }
+  return inside;
+}
+
+function pointSegmentDistance(px, py, x1, y1, x2, y2) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  if (dx === 0 && dy === 0) return Math.hypot(px - x1, py - y1);
+  const t = clamp(((px - x1) * dx + (py - y1) * dy) / (dx * dx + dy * dy), 0, 1);
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
+canvas.addEventListener("pointerdown", event => {
+  canvas.setPointerCapture(event.pointerId);
+  const point = pointerPosition(event);
+  state.pointer = point;
+  state.drag = { start: point, viewX: state.view.x, viewY: state.view.y, moved: false };
+  if (state.mode === "station") {
+    canvas.classList.add("crosshair");
+  } else {
+    canvas.classList.add("dragging");
+  }
+});
+
+canvas.addEventListener("pointermove", event => {
+  const point = pointerPosition(event);
+  state.pointer = point;
+  const world = screenToWorld(point.x, point.y);
+  document.getElementById("coordinates").textContent = `X ${world.x.toFixed(1)} · Z ${world.z.toFixed(1)}`;
+  if (!state.drag) {
+    if(state.mode==="operations")requestTimetableHoverDraw();
+    else if(state.mode==="station" && state.stationPolygonDraft.length)draw();
+    return;
+  }
+  const dx = point.x - state.drag.start.x;
+  const dy = point.y - state.drag.start.y;
+  if (Math.hypot(dx, dy) > 3) state.drag.moved = true;
+  if (state.mode === "station") {
+    draw();
+    return;
+  } else {
+    state.view.x = state.drag.viewX + dx;
+    state.view.y = state.drag.viewY + dy;
+  }
+  draw();
+});
+
+let timetableHoverFrame=0;
+function requestTimetableHoverDraw(){
+  if(timetableHoverFrame)return;
+  timetableHoverFrame=requestAnimationFrame(()=>{timetableHoverFrame=0;if(state.mode==="operations")draw();});
+}
+canvas.addEventListener("pointerleave",()=>{state.pointer=null;if(state.mode==="operations")draw();});
+
+canvas.addEventListener("pointerup", event => {
+  const point = pointerPosition(event);
+  if (state.mode === "operations") {
+    if (state.drag && !state.drag.moved && event.button === 0) window.RailwayTimetable?.click(point);
+    state.drag=null; canvas.classList.remove("dragging"); draw(); return;
+  }
+  canvas.classList.remove("dragging");
+  if (!state.drag) return;
+  if (state.mode === "station") {
+    if (!state.drag.moved) addStationPolygonPoint(point);
+  } else if (!state.drag.moved) {
+    if (state.stationEdgeAssignment?.kind === "approach"
+      || state.stationEdgeAssignment?.kind === "track" && state.stationEdgeAssignment.selecting) {
+      const segment = nearestSegment(point.x, point.y, 12);
+      if (segment) {
+        if (state.stationEdgeAssignment.kind === "track") {
+          toggleStationTrackEdge(segment.edgeId);
+        } else {
+          state.stationEdgeAssignment.edgeId = segment.edgeId;
+          const button = document.getElementById(state.stationEdgeAssignment.buttonId);
+          if (button) button.textContent = `轨道 ${shortId(segment.edgeId)}`;
+        }
+        state.drag = null;
+        draw();
+        return;
+      }
+    }
+    if (state.mode === "signal" && event.button === 0 && state.signalDraft) {
+      if (!state.signalPicker && state.signalDraft.endpointIds.length === 0) {
+        const hit = nearestSignalPosition(point.x, point.y);
+        if (hit) {
+          const at = hit.segment.fromNodeId < hit.segment.toNodeId ? hit.fraction : 1-hit.fraction;
+          const saved = (state.live.signalSections || []).find(section => section.spans?.some(s =>
+              s.edgeId === hit.segment.edgeId && at >= Math.min(s.start,s.end) && at <= Math.max(s.start,s.end)));
+          if (saved) { select("signalSection",saved); state.drag=null; return; }
+        }
+      }
+      const id = pickSignalBoundary(point.x,point.y,!event.altKey);
+      if (id) {
+        const ids = state.signalDraft.endpointIds, index = ids.indexOf(id);
+        if (index < 0) ids.push(id); else ids.splice(index,1);
+        updateSignalEndpoints();
+      }
+      state.drag = null; draw(); return;
+    }
+    const hit = hitTest(point.x, point.y);
+    if (hit) {
+      if (state.mode === "line" && hit.kind === "line-node") {
+        if (event.button === 0) {
+          if (!state.lineEndpoints.delete(hit.item.id)) state.lineEndpoints.add(hit.item.id);
+          updateLineCoverage();
+        }
+      } else {
+        select(hit.kind, hit.item);
+      }
+    }
+  }
+  state.drag = null;
+  draw();
+});
+
+canvas.addEventListener("contextmenu", event => {
+  if (state.mode !== "operations") return;
+  event.preventDefault(); window.RailwayTimetable?.context(pointerPosition(event));
+});
+canvas.addEventListener("pointercancel", () => { state.drag = null; canvas.classList.remove("dragging"); });
+canvas.addEventListener("dblclick", event => {
+  if (state.mode !== "station") return;
+  event.preventDefault();
+  if (state.stationPolygonDraft.length >= 2) {
+    const last = state.stationPolygonDraft.at(-1);
+    const previous = state.stationPolygonDraft.at(-2);
+    if (Math.hypot(last.x - previous.x, last.z - previous.z) < 1 / Math.max(state.view.scale, .01) * 5) {
+      state.stationPolygonDraft.pop();
+    }
+  }
+  finishStationPolygon();
+});
+canvas.addEventListener("wheel", event => {
+  event.preventDefault();
+  zoomAt(event.offsetX, event.offsetY, Math.exp(-event.deltaY * 0.0015));
+}, { passive: false });
+
+function addStationPolygonPoint(screenPoint) {
+  if (state.stationPolygonDraft.length >= 3) {
+    const first = worldToScreen(state.stationPolygonDraft[0].x, state.stationPolygonDraft[0].z);
+    if (Math.hypot(first.x - screenPoint.x, first.y - screenPoint.y) <= 10) {
+      finishStationPolygon();
+      return;
+    }
+  }
+  const point = screenToWorld(screenPoint.x, screenPoint.y);
+  state.stationPolygonDraft.push({ x: point.x, z: point.z });
+  document.getElementById("modeHint").textContent = `多边形车站选区 · ${state.stationPolygonDraft.length} 点`;
+  draw();
+}
+
+function finishStationPolygon() {
+  if (state.stationPolygonDraft.length < 3) return;
+  const polygon = state.stationPolygonDraft.map(point => ({ ...point }));
+  state.stationPolygonDraft = [];
+  const target = state.stationPolygonTarget;
+  state.stationPolygonTarget = null;
+  if (target) {
+    const xs = polygon.map(point => point.x);
+    const zs = polygon.map(point => point.z);
+    setMode("inspect");
+    select("station", {
+      ...target,
+      polygon,
+      minX: Math.min(...xs), minZ: Math.min(...zs),
+      maxX: Math.max(...xs), maxZ: Math.max(...zs),
+    });
+    document.getElementById("modeHint").textContent = modeNames.inspect;
+    return;
+  }
+  createStationDraft(polygon);
+  document.getElementById("modeHint").textContent = modeNames.station;
+}
+
+function createStationDraft(polygon) {
+  const xs = polygon.map(point => point.x);
+  const zs = polygon.map(point => point.z);
+  const draft = {
+    name: "",
+    color: "#55C878",
+    group: "",
+    polygon,
+    minX: Math.min(...xs), minZ: Math.min(...zs),
+    maxX: Math.max(...xs), maxZ: Math.max(...zs),
+    approaches: [], tracks: [],
+  };
+  select("stationDraft", draft);
+}
+
+window.addEventListener("keydown", event => {
+  if (state.mode !== "station" || event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
+  if (event.key === "Enter") finishStationPolygon();
+  if (event.key === "Escape") {
+    state.stationPolygonDraft = [];
+    if (state.stationPolygonTarget) setMode("inspect");
+    draw();
+  }
+  if (event.key === "Backspace") { state.stationPolygonDraft.pop(); draw(); }
+});
+
+function zoomAt(x, y, factor) {
+  const before = screenToWorld(x, y);
+  state.view.scale = clamp(state.view.scale * factor, 0.01, 30);
+  state.view.x = x - before.x * state.view.scale;
+  state.view.y = y - before.z * state.view.scale;
+  draw();
+}
+
+function centerOn(x, z, scale) {
+  const rect = shell.getBoundingClientRect();
+  state.view.scale = clamp(scale, .01, 30);
+  state.view.x = rect.width / 2 - x * state.view.scale;
+  state.view.y = rect.height / 2 - z * state.view.scale;
+  draw();
+}
+
+function closeInspector() {
+  endSignalPick();
+  inspector.classList.remove("signal-editor");
+  inspector.classList.remove("open");
+  if (state.selected?.kind !== "station") stationSchematic.hidden = true;
+  if (innerWidth > 760) inspector.innerHTML = `<div class="inspector-empty"><span>⌖</span><strong>未选择对象</strong></div>`;
+  draw();
+}
+
+function pointerPosition(event) {
+  const rect = canvas.getBoundingClientRect();
+  return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+}
+
+function notify(message, error = false) {
+  toast.textContent = message;
+  toast.className = `toast show ${error ? "error" : ""}`;
+  clearTimeout(notify.timer);
+  notify.timer = setTimeout(() => { toast.className = "toast"; }, 2600);
+}
+
+function shortId(value) {
+  if (!value) return "无信号分区";
+  return value.length > 18 ? `${value.slice(0, 8)}…${value.slice(-6)}` : value;
+}
+
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>'"]/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[char]);
+}
+
+function escapeAttr(value) { return escapeHtml(value); }
+function clamp(value, min, max) { return Math.max(min, Math.min(max, value)); }
+function hexAlpha(hex, alpha) {
+  const value = String(hex || "#ffffff").replace("#", "");
+  const r = parseInt(value.slice(0, 2), 16), g = parseInt(value.slice(2, 4), 16), b = parseInt(value.slice(4, 6), 16);
+  return `rgba(${r},${g},${b},${alpha})`;
+}
+
+document.querySelectorAll(".mode").forEach(button => button.addEventListener("click", () => setMode(button.dataset.mode)));
+document.getElementById("zoomIn").addEventListener("click", () => zoomAt(shell.clientWidth / 2, shell.clientHeight / 2, 1.35));
+document.getElementById("zoomOut").addEventListener("click", () => zoomAt(shell.clientWidth / 2, shell.clientHeight / 2, 1 / 1.35));
+document.getElementById("fitMap").addEventListener("click", fitMap);
+document.getElementById("togglePanel").addEventListener("click", () => railPanel.classList.toggle("open"));
+accessButton.addEventListener("click", () => setMode("access"));
+document.getElementById("closeSchematic").addEventListener("click", () => {
+  stationSchematic.hidden = true;
+  const station = currentSelectedStation();
+  if (station) focusStation(station);
+});
+document.getElementById("authForm").addEventListener("submit", event => {
+  event.preventDefault();
+  state.token = tokenInput.value.trim();
+  localStorage.setItem("omiyasignals.token", state.token);
+  connect();
+});
+
+new ResizeObserver(resizeCanvas).observe(shell);
+resizeCanvas();
+bootstrap();

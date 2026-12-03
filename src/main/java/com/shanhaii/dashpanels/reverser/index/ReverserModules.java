@@ -22,6 +22,8 @@ import com.shanhaii.dashpanels.reverser.content.EOTControllerModule;
 import com.shanhaii.dashpanels.reverser.content.ElectricControllerModule;
 import com.shanhaii.dashpanels.reverser.content.RedRotorLightModule;
 import com.shanhaii.dashpanels.reverser.content.MNotchControllerModule;
+import com.shanhaii.dashpanels.reverser.content.CouplingSocketModule;
+import com.shanhaii.dashpanels.reverser.content.TrainControlModule;
 import moth.boxxed.panels.api.module.ModuleType;
 import moth.boxxed.panels.api.registry.ModulesRegistry;
 import net.neoforged.bus.api.IEventBus;
@@ -179,6 +181,18 @@ public class ReverserModules {
     public static final Supplier<ModuleType<MNotchControllerModule>> M_THROTTLE_CONTROLLER =
             MODULES.register("m_throttle_controller", () ->
                     new ModuleType<>(MNotchControllerModule::throttle, ReverserItems.M_THROTTLE_CONTROLLER.get()));
+
+    public static final Supplier<ModuleType<com.shanhaii.dashpanels.reverser.content.DualCouplingSocketModule>> DUAL_COUPLING_SOCKET =
+            MODULES.register("dual_coupling_socket", () -> new ModuleType<>(
+                    com.shanhaii.dashpanels.reverser.content.DualCouplingSocketModule::new, ReverserItems.DUAL_COUPLING_SOCKET.get()));
+
+    public static final Supplier<ModuleType<CouplingSocketModule>> COUPLING_SOCKET =
+            MODULES.register("coupling_socket", () ->
+                    new ModuleType<>(CouplingSocketModule::new, ReverserItems.COUPLING_SOCKET.get()));
+
+    public static final Supplier<ModuleType<TrainControlModule>> TRAIN_CONTROL =
+            MODULES.register("train_control", () ->
+                    new ModuleType<>(TrainControlModule::new, ReverserItems.TRAIN_CONTROL.get()));
 
     public static void register(IEventBus bus) {
         MODULES.register(bus);

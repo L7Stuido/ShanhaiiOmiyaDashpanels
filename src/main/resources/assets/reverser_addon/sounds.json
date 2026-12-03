@@ -2071,5 +2071,122 @@
         "stream": true
       }
     ]
+  },
+  "traction/ef63_wheel": {
+    "sounds": [
+      {
+        "name": "reverser_addon:traction/ef63_wheel",
+        "stream": false
+      }
+    ],
+    "subtitle": "sound.reverser_addon.traction"
+  },
+  "traction/ef63_power": {
+    "sounds": [
+      {
+        "name": "reverser_addon:traction/ef63_power",
+        "stream": false
+      }
+    ],
+    "subtitle": "sound.reverser_addon.traction"
+  },
+  "traction/series189_wheel": {
+    "sounds": [
+      {
+        "name": "reverser_addon:traction/series189_wheel",
+        "stream": false
+      }
+    ],
+    "subtitle": "sound.reverser_addon.traction"
+  },
+  "traction/series189_power": {
+    "sounds": [
+      {
+        "name": "reverser_addon:traction/series189_power",
+        "stream": false
+      }
+    ],
+    "subtitle": "sound.reverser_addon.traction"
+  },
+  "traction/keikyu_gto_wheel": {
+    "sounds": [
+      {
+        "name": "reverser_addon:traction/keikyu_gto_wheel",
+        "stream": false
+      }
+    ],
+    "subtitle": "sound.reverser_addon.traction"
+  },
+  "traction/keikyu_gto_power": {
+    "sounds": [
+      {
+        "name": "reverser_addon:traction/keikyu_gto_power",
+        "stream": false
+      }
+    ],
+    "subtitle": "sound.reverser_addon.traction"
+  },
+  "traction/hxd1b_wheel": {
+    "sounds": [
+      {
+        "name": "reverser_addon:traction/hxd1b_wheel",
+        "stream": false
+      }
+    ],
+    "subtitle": "sound.reverser_addon.traction"
+  },
+  "traction/hxd1b_power": {
+    "sounds": [
+      {
+        "name": "reverser_addon:traction/hxd1b_power",
+        "stream": false
+      }
+    ],
+    "subtitle": "sound.reverser_addon.traction"
+  },
+  "traction/diesel_wheel": {
+    "sounds": [
+      {
+        "name": "reverser_addon:traction/diesel_wheel",
+        "stream": false
+      }
+    ],
+    "subtitle": "sound.reverser_addon.traction"
+  },
+  "traction/diesel_power": {
+    "sounds": [
+      {
+        "name": "reverser_addon:traction/diesel_power",
+        "stream": false
+      }
+    ],
+    "subtitle": "sound.reverser_addon.traction"
+  },
+  "traction/keikyu_gto_sync": {
+    "sounds": [
+      {
+        "name": "reverser_addon:traction/keikyu_gto_sync",
+        "stream": false
+      }
+    ],
+    "subtitle": "sound.reverser_addon.traction"
+  },
+  "traction/hxd1b_sync": {
+    "sounds": [
+      {
+        "name": "reverser_addon:traction/hxd1b_sync",
+        "stream": false
+      }
+    ],
+    "subtitle": "sound.reverser_addon.traction"
+  },
+  "traction/wind": {
+    "sounds": [
+      {
+        "name": "reverser_addon:traction/wind",
+        "stream": false
+      }
+    ],
+    "subtitle": "sound.reverser_addon.traction"
   }
 }

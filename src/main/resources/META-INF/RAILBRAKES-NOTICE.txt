@@ -1,0 +1,13 @@
+Bundled component: RailBrakes / RailSimulated-SORR
+Original package: cn.wanggong.railbrakes
+Original mod ID and resource namespace: railbrakes
+License declared by the original component: MIT
+
+Source baseline: railbrakes-1.0.0-dev.20260919.011936-l-auto-mv
+Photomancy patch: railbrakes-1.0.0-dev.20261107.145005-photomancy-fix
+Baseline SHA-256: bbef9427c7b034daeb50586bfe299c3ddf3a9e9d52fa946b0f2c97000efeccda
+
+Imported sources and resources are tracked in docs/railbrakes-import-sha256.json.
+All existing registry, resource and saved-data identities are retained.
+This notice does not change the independent license of bundled Omiya Signals.
+Do not install a standalone RailBrakes JAR alongside this distribution.

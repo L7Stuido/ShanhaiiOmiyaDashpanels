@@ -1,3 +1,46 @@
 {
-  "parent": "reverser_addon:block/electric_controller_base"
+  "loader": "neoforge:separate_transforms",
+  "gui_light": "front",
+  "base": {
+    "parent": "reverser_addon:block/electric_controller_base"
+  },
+  "perspectives": {
+    "gui": {
+      "loader": "neoforge:composite",
+      "gui_light": "front",
+      "textures": {
+        "particle": "reverser_addon:block/speedmeter_base"
+      },
+      "transform": {
+        "origin": "corner",
+        "scale": [
+          4.2440624,
+          4.2440624,
+          4.2440624
+        ],
+        "translation": [
+          0.1021192,
+          0.2579558,
+          -0.0297585
+        ]
+      },
+      "display": {
+        "gui": {
+          "rotation": [
+            12,
+            -18,
+            0
+          ]
+        }
+      },
+      "children": {
+        "part_0": {
+          "parent": "reverser_addon:block/electric_controller_base"
+        },
+        "part_1": {
+          "parent": "reverser_addon:block/electric_controller_handle"
+        }
+      }
+    }
+  }
 }

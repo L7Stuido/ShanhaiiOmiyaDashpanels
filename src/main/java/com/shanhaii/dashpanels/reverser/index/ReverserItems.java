@@ -2,6 +2,7 @@ package com.shanhaii.dashpanels.reverser.index;
 
 import com.shanhaii.dashpanels.reverser.ReverserAddon;
 import com.shanhaii.dashpanels.reverser.content.TelemetryCableItem;
+import com.shanhaii.dashpanels.reverser.content.CouplingCableItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.BlockItem;
 import net.neoforged.bus.api.IEventBus;
@@ -22,6 +23,8 @@ public class ReverserItems {
     public static final DeferredItem<BlockItem> REVERSER_CLUTCH = ITEMS.registerSimpleBlockItem(
             "reverser_clutch", ReverserBlocks.REVERSER_CLUTCH
     );
+
+    public static final DeferredItem<com.shanhaii.omiyadashpanels.operations.ParkingMarkerItem> PARKING_MARKER=ITEMS.register("parking_marker",()->new com.shanhaii.omiyadashpanels.operations.ParkingMarkerItem(new Item.Properties()));
 
     public static final DeferredItem<Item> MOD_ICON = ITEMS.register(
             "mod_icon",
@@ -75,6 +78,22 @@ public class ReverserItems {
             "m_throttle_controller", () -> new Item(new Item.Properties())
     );
 
+    public static final DeferredItem<com.shanhaii.omiyadashpanels.cab.SeatBindingCableItem> SEAT_BINDING_CABLE = ITEMS.register(
+            "seat_binding_cable", () -> new com.shanhaii.omiyadashpanels.cab.SeatBindingCableItem(new Item.Properties()));
+
+    public static final DeferredItem<Item> DUAL_COUPLING_SOCKET = ITEMS.register(
+            "dual_coupling_socket", () -> new Item(new Item.Properties()));
+    public static final DeferredItem<com.shanhaii.dashpanels.reverser.content.CouplingPlugItem> COUPLING_PLUG = ITEMS.register(
+            "coupling_plug", () -> new com.shanhaii.dashpanels.reverser.content.CouplingPlugItem(new Item.Properties()));
+
+    public static final DeferredItem<Item> COUPLING_SOCKET = ITEMS.register(
+            "coupling_socket", () -> new Item(new Item.Properties())
+    );
+
+    public static final DeferredItem<Item> TRAIN_CONTROL = ITEMS.register(
+            "train_control", () -> new Item(new Item.Properties())
+    );
+
     public static final DeferredItem<Item> REVERSER_CONTROLLER = ITEMS.register(
             "reverser_controller",
             () -> new Item(new Item.Properties())
@@ -118,6 +137,10 @@ public class ReverserItems {
     public static final DeferredItem<TelemetryCableItem> TELEMETRY_CABLE = ITEMS.register(
             "telemetry_cable",
             () -> new TelemetryCableItem(new Item.Properties())
+    );
+
+    public static final DeferredItem<CouplingCableItem> COUPLING_CABLE = ITEMS.register(
+            "coupling_cable", () -> new CouplingCableItem(new Item.Properties())
     );
 
     public static final DeferredItem<Item> SPEEDMETER = ITEMS.register(

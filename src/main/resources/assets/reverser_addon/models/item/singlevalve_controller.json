@@ -1,3 +1,43 @@
 {
-  "parent": "reverser_addon:block/singlevalve_controller"
+  "loader": "neoforge:separate_transforms",
+  "gui_light": "front",
+  "base": {
+    "parent": "reverser_addon:block/singlevalve_controller"
+  },
+  "perspectives": {
+    "gui": {
+      "loader": "neoforge:composite",
+      "gui_light": "front",
+      "textures": {
+        "particle": "reverser_addon:block/speedmeter_base"
+      },
+      "transform": {
+        "origin": "corner",
+        "scale": [
+          2.7368629,
+          2.7368629,
+          2.7368629
+        ],
+        "translation": [
+          -0.0764398,
+          0.1985174,
+          0.2434191
+        ]
+      },
+      "display": {
+        "gui": {
+          "rotation": [
+            0,
+            -18,
+            0
+          ]
+        }
+      },
+      "children": {
+        "part_0": {
+          "parent": "reverser_addon:block/singlevalve_controller"
+        }
+      }
+    }
+  }
 }

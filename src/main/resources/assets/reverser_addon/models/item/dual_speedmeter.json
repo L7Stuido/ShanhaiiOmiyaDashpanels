@@ -1,9 +1,66 @@
 {
-  "parent": "reverser_addon:block/speedmeter_base",
-  "display": {
+  "loader": "neoforge:separate_transforms",
+  "gui_light": "front",
+  "base": {
+    "parent": "reverser_addon:block/speedmeter_base",
+    "display": {
+      "gui": {
+        "rotation": [
+          30,
+          135,
+          0
+        ],
+        "scale": [
+          1.4,
+          1.4,
+          1.4
+        ]
+      }
+    }
+  },
+  "perspectives": {
     "gui": {
-      "rotation": [30, 135, 0],
-      "scale": [1.4, 1.4, 1.4]
+      "loader": "neoforge:composite",
+      "gui_light": "front",
+      "textures": {
+        "particle": "reverser_addon:block/speedmeter_base"
+      },
+      "transform": {
+        "origin": "corner",
+        "scale": [
+          7.1,
+          7.1,
+          7.1
+        ],
+        "translation": [
+          0.05625,
+          0.05625,
+          0.4334375
+        ]
+      },
+      "display": {
+        "gui": {
+          "rotation": [
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      "children": {
+        "part_0": {
+          "parent": "reverser_addon:block/speedmeter_base"
+        },
+        "part_1": {
+          "parent": "reverser_addon:block/speedmeter_base_glow"
+        },
+        "part_2": {
+          "parent": "reverser_addon:block/speedmeter_ping"
+        },
+        "part_3": {
+          "parent": "reverser_addon:block/inventory/speedmeter_second_needle"
+        }
+      }
     }
   }
 }

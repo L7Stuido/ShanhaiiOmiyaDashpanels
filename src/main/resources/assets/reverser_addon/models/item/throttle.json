@@ -1,3 +1,49 @@
 {
-  "parent": "reverser_addon:block/throttle_base"
+  "loader": "neoforge:separate_transforms",
+  "gui_light": "front",
+  "base": {
+    "parent": "reverser_addon:block/throttle_base"
+  },
+  "perspectives": {
+    "gui": {
+      "loader": "neoforge:composite",
+      "gui_light": "front",
+      "textures": {
+        "particle": "reverser_addon:block/speedmeter_base"
+      },
+      "transform": {
+        "origin": "corner",
+        "scale": [
+          2.0381802,
+          2.0381802,
+          2.0381802
+        ],
+        "translation": [
+          0.0223015,
+          0.3710214,
+          0.0540271
+        ]
+      },
+      "display": {
+        "gui": {
+          "rotation": [
+            12,
+            -18,
+            0
+          ]
+        }
+      },
+      "children": {
+        "part_0": {
+          "parent": "reverser_addon:block/throttle_base"
+        },
+        "part_1": {
+          "parent": "reverser_addon:block/throttle_controller"
+        },
+        "part_2": {
+          "parent": "reverser_addon:block/throttle_locker"
+        }
+      }
+    }
+  }
 }

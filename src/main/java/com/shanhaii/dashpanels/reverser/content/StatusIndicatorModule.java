@@ -26,7 +26,7 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 import java.util.function.BiConsumer;
 
 /** Shared red/white 1x2 status-indicator behavior for the railway abbreviations. */
-public final class StatusIndicatorModule extends TransformableModule implements IOutput, IModuleLuaObject, NormalizedInstrument {
+public final class StatusIndicatorModule extends ShellColoredModule implements IOutput, IModuleLuaObject, NormalizedInstrument {
     private enum Variant {
         BD,
         BP,
@@ -43,7 +43,8 @@ public final class StatusIndicatorModule extends TransformableModule implements 
     private static final float FRONT_DEPTH = 0.25F / 16.0F;
     private static final float PANEL_PLACEMENT_Z = 2.0F / 16.0F;
     private static final float MODEL_SURFACE_OFFSET = -0.30F / 16.0F;
-    private static final float GLOW_LAYER_OFFSET = -0.01F / 16.0F;
+    // Leave raised lettering ahead of the glow; its off-state lens is inset separately.
+    private static final float GLOW_LAYER_OFFSET = -0.02F / 16.0F;
 
     private final Variant variant;
     private double signal;
@@ -126,30 +127,24 @@ public final class StatusIndicatorModule extends TransformableModule implements 
 
         poseStack.pushPose();
         poseStack.translate(0.0F, 0.0F, GLOW_LAYER_OFFSET);
-        if (this.isLit()) {
-            RenderType emissive = RenderType.eyes(InventoryMenu.BLOCK_ATLAS);
-            ReverserPreloadedModels.MR_INDICATOR_GLOW.render(
-                    poseStack, RenderType.cutout(), LightTexture.FULL_BRIGHT);
-            ReverserPreloadedModels.MR_INDICATOR_GLOW.render(
-                    poseStack, emissive, LightTexture.FULL_BRIGHT);
-        } else {
-            ReverserPreloadedModels.MR_INDICATOR_GLOW_WHITE.render(
-                    poseStack, RenderType.cutout(), packedLight);
-        }
+        com.shanhaii.dashpanels.reverser.content.client.IncandescentLamps.render(
+                ReverserPreloadedModels.MR_INDICATOR_GLOW_WHITE,shellModel(ReverserPreloadedModels.MR_INDICATOR_GLOW),
+                poseStack,bufferSource,packedLight,
+                com.shanhaii.dashpanels.reverser.content.client.IncandescentLamps.sample(this,0,isLit()));
         poseStack.popPose();
         poseStack.popPose();
     }
 
     private void renderBaseModel(PoseStack poseStack, int packedLight) {
         switch (this.variant) {
-            case BD -> ReverserPreloadedModels.BD_INDICATOR_BASE.render(poseStack, RenderType.cutout(), packedLight);
-            case BP -> ReverserPreloadedModels.BP_INDICATOR_BASE.render(poseStack, RenderType.cutout(), packedLight);
-            case DC -> ReverserPreloadedModels.DC_INDICATOR_BASE.render(poseStack, RenderType.cutout(), packedLight);
-            case EB -> ReverserPreloadedModels.EB_INDICATOR_BASE.render(poseStack, RenderType.cutout(), packedLight);
-            case FD -> ReverserPreloadedModels.FD_INDICATOR_BASE.render(poseStack, RenderType.cutout(), packedLight);
-            case HB -> ReverserPreloadedModels.HB_INDICATOR_BASE.render(poseStack, RenderType.cutout(), packedLight);
-            case AC -> ReverserPreloadedModels.AC_INDICATOR_BASE.render(poseStack, RenderType.cutout(), packedLight);
-            case BC -> ReverserPreloadedModels.BC_INDICATOR_BASE.render(poseStack, RenderType.cutout(), packedLight);
+            case BD -> shellModel(ReverserPreloadedModels.BD_INDICATOR_BASE).render(poseStack, RenderType.cutout(), packedLight);
+            case BP -> shellModel(ReverserPreloadedModels.BP_INDICATOR_BASE).render(poseStack, RenderType.cutout(), packedLight);
+            case DC -> shellModel(ReverserPreloadedModels.DC_INDICATOR_BASE).render(poseStack, RenderType.cutout(), packedLight);
+            case EB -> shellModel(ReverserPreloadedModels.EB_INDICATOR_BASE).render(poseStack, RenderType.cutout(), packedLight);
+            case FD -> shellModel(ReverserPreloadedModels.FD_INDICATOR_BASE).render(poseStack, RenderType.cutout(), packedLight);
+            case HB -> shellModel(ReverserPreloadedModels.HB_INDICATOR_BASE).render(poseStack, RenderType.cutout(), packedLight);
+            case AC -> shellModel(ReverserPreloadedModels.AC_INDICATOR_BASE).render(poseStack, RenderType.cutout(), packedLight);
+            case BC -> shellModel(ReverserPreloadedModels.BC_INDICATOR_BASE).render(poseStack, RenderType.cutout(), packedLight);
         }
     }
 

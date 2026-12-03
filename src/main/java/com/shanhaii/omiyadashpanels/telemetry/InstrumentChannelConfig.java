@@ -19,6 +19,7 @@ import java.util.List;
 public final class InstrumentChannelConfig {
     private static final double LIMIT = 1_000_000_000D;
     private final String receiverChannel;
+    private final boolean unlimited;
     private final TypeValue typeValue;
     private final SourceValue sourceValue;
     private final RangeValue minimumValue;
@@ -51,7 +52,11 @@ public final class InstrumentChannelConfig {
     }
 
     public InstrumentChannelConfig(String receiverChannel) {
+        this(receiverChannel,false);
+    }
+    public InstrumentChannelConfig(String receiverChannel,boolean unlimited) {
         this.receiverChannel = receiverChannel;
+        this.unlimited=unlimited;
         String prefix = "instrument_mapping_" + (receiverChannel.isEmpty() ? "single"
                 : HexFormat.of().formatHex(receiverChannel.getBytes(StandardCharsets.UTF_8))) + "_";
         typeValue = new TypeValue(prefix + "type");
@@ -105,6 +110,10 @@ public final class InstrumentChannelConfig {
     public boolean legacy() { return type() == DataType.LEGACY; }
     public boolean validRange() { return Double.isFinite(minimum()) && Double.isFinite(maximum()) && maximum() > minimum(); }
     public List<ModuleConfigValue<?, ?>> values() { return List.of(typeValue, sourceValue, minimumValue, maximumValue); }
+    public void configure(String type,String source,double min,double max){
+        for(var t:DataType.values())if(t.getSerializedName().equals(type))typeValue.set(t);
+        sourceValue.set(source);minimumValue.set(min);maximumValue.set(max);
+    }
 
     private Component label(String field) {
         Component label = Component.translatable("instrument_mapping.reverser_addon." + field);
@@ -152,13 +161,13 @@ public final class InstrumentChannelConfig {
         private RangeValue(String id, String field, double defaultValue) {
             super(id, defaultValue, -LIMIT, LIMIT);
             this.field = field;
-            withValidator(value -> value != null && Double.isFinite(value) && Math.abs(value) <= LIMIT);
+            withValidator(value -> value != null && Double.isFinite(value) && (unlimited||Math.abs(value) <= LIMIT));
         }
         @Override public Component getName() { return label(field); }
         @Override public Double getDefault() { return field.equals("maximum") ? type().defaultMaximum() : 0D; }
         @Override public void load(CompoundTag tag, HolderLookup.Provider registries) {
             double decoded = tag.contains("value", Tag.TAG_ANY_NUMERIC) ? tag.getDouble("value") : getDefault();
-            this.value = Double.isFinite(decoded) ? Math.clamp(decoded, -LIMIT, LIMIT) : getDefault();
+            this.value = Double.isFinite(decoded) ? unlimited?decoded:Math.clamp(decoded, -LIMIT, LIMIT) : getDefault();
         }
         @OnlyIn(Dist.CLIENT)
         @Override public void buildGuiFrame(ConfigFrameBuilder builder) {

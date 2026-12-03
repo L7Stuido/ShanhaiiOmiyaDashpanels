@@ -1,0 +1,9 @@
+{
+  "required": true,
+  "package": "com.shanhaii.omiyadashpanels.pantograph.mixin",
+  "plugin": "com.shanhaii.omiyadashpanels.pantograph.mixin.PantographMixinPlugin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": ["PantographOffsetMixin", "PantographBlockOffsetMixin"],
+  "client": ["PantographRendererOffsetMixin", "PantographPickingMixin", "PantographContraptionBaseMixin"],
+  "injectors": {"defaultRequire": 1}
+}

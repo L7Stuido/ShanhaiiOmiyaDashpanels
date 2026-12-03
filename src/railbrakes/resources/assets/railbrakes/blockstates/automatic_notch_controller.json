@@ -1,0 +1,1 @@
+{"variants":{"facing=north":{"model":"railbrakes:block/automatic_notch_controller"},"facing=east":{"model":"railbrakes:block/automatic_notch_controller","y":90},"facing=south":{"model":"railbrakes:block/automatic_notch_controller","y":180},"facing=west":{"model":"railbrakes:block/automatic_notch_controller","y":270}}}

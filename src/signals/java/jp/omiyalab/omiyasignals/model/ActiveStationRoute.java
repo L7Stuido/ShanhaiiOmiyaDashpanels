@@ -1,0 +1,73 @@
+package jp.omiyalab.omiyasignals.model;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+public record ActiveStationRoute(
+    UUID id,
+    UUID stationId,
+    UUID approachId,
+    UUID trackId,
+    String source,
+    String phase,
+    Map<String, String> switches,
+    List<String> pathEdgeIds,
+    Set<UUID> pathSections,
+    Set<UUID> lockedSections,
+    Set<UUID> overlapSections,
+    long changedTick,
+    long releaseAtTick,
+    String occupyingTrainId,
+    Set<String> crossingEdges
+) {
+    public static final String PHASE_SET = "set";
+    public static final String PHASE_APPROACH = "approach";
+    public static final String PHASE_OCCUPIED = "occupied";
+    public static final String PHASE_DELAY = "delay";
+
+    public ActiveStationRoute(UUID id, UUID stationId, UUID approachId, UUID trackId, String source,
+            String phase, Map<String,String> switches, List<String> pathEdgeIds, Set<UUID> pathSections,
+            Set<UUID> lockedSections, Set<UUID> overlapSections, long changedTick, long releaseAtTick,
+            String occupyingTrainId) {
+        this(id,stationId,approachId,trackId,source,phase,switches,pathEdgeIds,pathSections,lockedSections,
+                overlapSections,changedTick,releaseAtTick,occupyingTrainId,Set.of());
+    }
+    public ActiveStationRoute {
+        crossingEdges=Set.copyOf(crossingEdges);
+        source = source == null || source.isBlank() ? "manual" : source;
+        phase = phase == null || phase.isBlank() ? PHASE_SET : phase;
+        switches = Map.copyOf(switches);
+        pathEdgeIds = List.copyOf(pathEdgeIds);
+        pathSections = Set.copyOf(pathSections);
+        lockedSections = Set.copyOf(lockedSections);
+        overlapSections = Set.copyOf(overlapSections);
+        occupyingTrainId = occupyingTrainId == null ? "" : occupyingTrainId;
+    }
+
+    public ActiveStationRoute withPhase(String nextPhase, long tick, String trainId) {
+        return new ActiveStationRoute(
+            id, stationId, approachId, trackId, source, nextPhase, switches, pathEdgeIds,
+            pathSections, lockedSections, overlapSections, tick, releaseAtTick, trainId, crossingEdges
+        );
+    }
+
+    public ActiveStationRoute withLocked(Set<UUID> nextLocked, long tick) {
+        return new ActiveStationRoute(
+            id, stationId, approachId, trackId, source, phase, switches, pathEdgeIds,
+            pathSections, nextLocked, overlapSections, tick, releaseAtTick, occupyingTrainId, crossingEdges
+        );
+    }
+
+    public ActiveStationRoute withReleaseAt(long tick, long releaseTick) {
+        return new ActiveStationRoute(
+            id, stationId, approachId, trackId, source, PHASE_DELAY, switches, pathEdgeIds,
+            pathSections, lockedSections, overlapSections, tick, releaseTick, occupyingTrainId, crossingEdges
+        );
+    }
+
+    public boolean approachLocked() {
+        return PHASE_APPROACH.equals(phase) || PHASE_OCCUPIED.equals(phase) || PHASE_DELAY.equals(phase);
+    }
+}

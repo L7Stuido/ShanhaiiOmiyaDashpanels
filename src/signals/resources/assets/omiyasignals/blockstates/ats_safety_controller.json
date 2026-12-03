@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "powered=false": {
+      "model": "omiyasignals:block/ats_safety_controller"
+    },
+    "powered=true": {
+      "model": "omiyasignals:block/ats_safety_controller_powered"
+    }
+  }
+}

@@ -1,3 +1,46 @@
 {
-  "parent": "reverser_addon:block/blackswitch_base"
+  "loader": "neoforge:separate_transforms",
+  "gui_light": "front",
+  "base": {
+    "parent": "reverser_addon:block/blackswitch_base"
+  },
+  "perspectives": {
+    "gui": {
+      "loader": "neoforge:composite",
+      "gui_light": "front",
+      "textures": {
+        "particle": "reverser_addon:block/speedmeter_base"
+      },
+      "transform": {
+        "origin": "corner",
+        "scale": [
+          8.1980963,
+          8.1980963,
+          8.1980963
+        ],
+        "translation": [
+          0.2438095,
+          0.3822499,
+          -0.012381
+        ]
+      },
+      "display": {
+        "gui": {
+          "rotation": [
+            12,
+            -18,
+            0
+          ]
+        }
+      },
+      "children": {
+        "part_0": {
+          "parent": "reverser_addon:block/blackswitch_base"
+        },
+        "part_1": {
+          "parent": "reverser_addon:block/blackswitch_switch"
+        }
+      }
+    }
+  }
 }

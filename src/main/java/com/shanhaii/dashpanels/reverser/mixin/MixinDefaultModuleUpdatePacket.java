@@ -36,6 +36,11 @@ public abstract class MixinDefaultModuleUpdatePacket {
             return;
         }
 
+        if (com.shanhaii.dashpanels.reverser.content.TrainControlNetwork.locked(panel.getModule(packet.moduleName()))
+                && !com.shanhaii.dashpanels.reverser.content.TrainControlNetwork.standbyValvePreparation(panel.getModule(packet.moduleName()), packet.tag())) {
+            if (panel.getUpdatePacket() != null) context.player().connection.send(panel.getUpdatePacket());
+            ci.cancel(); return;
+        }
         if (panel.getModule(packet.moduleName()) instanceof IExternalUpdatable updatable) {
             try {
                 updatable.update(context.player(), packet.tag(), level.registryAccess());

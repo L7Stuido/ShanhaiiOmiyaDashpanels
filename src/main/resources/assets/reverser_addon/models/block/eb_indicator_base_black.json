@@ -1,0 +1,7 @@
+{
+  "parent": "reverser_addon:block/eb_indicator_base",
+  "textures": {
+    "0": "reverser_addon:block/mr_indicator_base_black",
+    "particle": "reverser_addon:block/mr_indicator_base_black"
+  }
+}

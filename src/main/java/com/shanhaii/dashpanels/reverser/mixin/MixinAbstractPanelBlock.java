@@ -14,6 +14,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 /** Makes ordinary Dashpanels block interactions resolve panel entities in Sable plots. */
 @Mixin(AbstractPanelBlock.class)
 public abstract class MixinAbstractPanelBlock {
+    protected net.minecraft.world.level.block.RenderShape getRenderShape(net.minecraft.world.level.block.state.BlockState state) {
+        return com.shanhaii.dashpanels.reverser.content.PanelGeometry.supported(state)?net.minecraft.world.level.block.RenderShape.ENTITYBLOCK_ANIMATED:net.minecraft.world.level.block.RenderShape.MODEL;
+    }
     @Inject(method = "getBlockEntity", at = @At("HEAD"), cancellable = true)
     private void shanhaii$findPlotPanel(Level level, BlockPos pos,
                                         CallbackInfoReturnable<AbstractPanelBlockEntity> cir) {

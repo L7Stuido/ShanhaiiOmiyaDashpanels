@@ -1,3 +1,52 @@
 {
-  "parent": "reverser_addon:block/vv_indicator_base"
+  "loader": "neoforge:separate_transforms",
+  "gui_light": "front",
+  "base": {
+    "parent": "reverser_addon:block/vv_indicator_base"
+  },
+  "perspectives": {
+    "gui": {
+      "loader": "neoforge:composite",
+      "gui_light": "front",
+      "textures": {
+        "particle": "reverser_addon:block/speedmeter_base"
+      },
+      "transform": {
+        "origin": "corner",
+        "scale": [
+          4.7333333,
+          4.7333333,
+          4.7333333
+        ],
+        "translation": [
+          0.2041667,
+          0.455625,
+          0.05625
+        ]
+      },
+      "display": {
+        "gui": {
+          "rotation": [
+            90,
+            0,
+            0
+          ]
+        }
+      },
+      "children": {
+        "part_0": {
+          "parent": "reverser_addon:block/vv_indicator_base"
+        },
+        "part_1": {
+          "parent": "reverser_addon:block/vv_indicator_glow"
+        },
+        "part_2": {
+          "parent": "reverser_addon:block/vv_indicator_aping"
+        },
+        "part_3": {
+          "parent": "reverser_addon:block/vv_indicator_vping"
+        }
+      }
+    }
+  }
 }

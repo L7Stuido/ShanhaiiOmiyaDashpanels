@@ -1,10 +1,10 @@
 modLoader="javafml"
-loaderVersion="[1,)"
-license="MIT"
+loaderVersion="[4,)"
+license="MIT (RailwayDashpanels-SORR and RailBrakes); All Rights Reserved (bundled Omiya Signals)"
 
 [[mods]]
 modId="reverser_addon"
-version="1.1.48"
+version="1.1.129"
 displayName="RailwayDashpanels-SORR"
 logoFile="logo.png"
 authors="Shanhaii"
@@ -18,10 +18,13 @@ config="shanhaii_omiya_dashpanels.mixins.json"
 [[mixins]]
 config="drive_float.mixins.json"
 
+[[mixins]]
+config="traction.mixins.json"
+
 [[dependencies.reverser_addon]]
     modId="neoforge"
     type="required"
-    versionRange="[21.1.247,)"
+    versionRange="[21.1.248,)"
     ordering="NONE"
     side="BOTH"
 
@@ -73,3 +76,112 @@ config="drive_float.mixins.json"
     versionRange="[1.3.0,)"
     ordering="AFTER"
     side="BOTH"
+
+[[dependencies.reverser_addon]]
+    modId="sable_schematic_api"
+    type="optional"
+    versionRange="[1.0.27,)"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.reverser_addon]]
+    modId="railbrakes"
+    type="required"
+    versionRange="[1.1.75,)"
+    ordering="AFTER"
+    side="BOTH"
+
+# Bundled RailBrakes keeps its original registry/save identity.
+[[mods]]
+modId="railbrakes"
+version="1.1.80"
+displayName="RailSimulated-SORR"
+logoFile="icon.png"
+description='''RailSimulated-SORR pneumatic railway brake system, bundled with RailwayDashpanels-SORR.'''
+
+[[mixins]]
+config="railbrakes.drivebysable.mixins.json"
+
+[[dependencies.railbrakes]]
+modId="neoforge"
+type="required"
+versionRange="[21.1.248,)"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.railbrakes]]
+modId="minecraft"
+type="required"
+versionRange="[1.21.1]"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.railbrakes]]
+modId="sable"
+type="required"
+versionRange="[2.0.3,3.0.0)"
+ordering="AFTER"
+side="BOTH"
+
+[[dependencies.railbrakes]]
+modId="sable_schematic_api"
+type="optional"
+versionRange="[1.0.27,)"
+ordering="AFTER"
+side="BOTH"
+
+# Bundled Omiya Signals keeps its original registry/save identity.
+[[mods]]
+modId = "omiyasignals"
+version = "0.1.3"
+displayName = "Omiya Signals"
+authors = "Omiya Laboratory"
+description = '''Create railway dispatching, WebUI, directional signals and onboard safety controllers.'''
+
+[[mixins]]
+config = "omiyasignals.mixins.json"
+
+[[dependencies.omiyasignals]]
+modId = "neoforge"
+type = "required"
+versionRange = "[21.1.219,)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.omiyasignals]]
+modId = "minecraft"
+type = "required"
+versionRange = "[1.21.1]"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.omiyasignals]]
+modId = "create"
+type = "required"
+versionRange = "[6.0.10,6.1.0)"
+ordering = "AFTER"
+side = "BOTH"
+
+[[dependencies.omiyasignals]]
+modId = "railx"
+type = "optional"
+versionRange = "[0.2.0,)"
+ordering = "AFTER"
+side = "SERVER"
+
+[[dependencies.omiyasignals]]
+modId = "sable"
+type = "optional"
+versionRange = "[2.0.0,3.0.0)"
+ordering = "AFTER"
+side = "SERVER"
+
+[[dependencies.omiyasignals]]
+modId = "simurail"
+type = "optional"
+versionRange = "[0,)"
+ordering = "AFTER"
+side = "SERVER"
+
+[[mixins]]
+config="pantograph_offset.mixins.json"

@@ -33,7 +33,7 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 import java.util.function.BiConsumer;
 
 /** A 0-300 km/h analog speedometer with a continuous telemetry input. */
-public class SpeedometerModule extends TransformableModule implements IOutput, InstrumentReceiver, IModuleLuaObject, NormalizedInstrument {
+public class SpeedometerModule extends ShellColoredModule implements IOutput, InstrumentReceiver, IModuleLuaObject, NormalizedInstrument {
     private static final float MAX_SPEED = 300.0F;
     private static final float MAX_SWEEP = 270.0F;
     private static final float DIAL_CENTER_X = 1.0F / 16.0F;
@@ -139,7 +139,7 @@ public class SpeedometerModule extends TransformableModule implements IOutput, I
         // Dashpanels applies a shared 180-degree Y rotation before module rendering.
         // Rotate around the dial's local normal to place this 2x2 model back over its module cells.
         poseStack.rotateAround(Axis.ZP.rotationDegrees(180.0F), DIAL_CENTER_X, DIAL_CENTER_Y, DIAL_DEPTH);
-        ReverserPreloadedModels.SPEEDMETER_BASE.render(poseStack, RenderType.cutout(), packedLight);
+        shellModel(ReverserPreloadedModels.SPEEDMETER_BASE).render(poseStack, RenderType.cutout(), packedLight);
 
         // Render the white dial marks slightly in front of the base to prevent depth-fighting.
         poseStack.pushPose();

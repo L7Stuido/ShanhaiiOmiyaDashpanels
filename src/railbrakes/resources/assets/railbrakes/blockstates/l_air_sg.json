@@ -1,0 +1,8 @@
+{
+  "variants": {
+    "facing=north": {"model": "railbrakes:block/l_air"},
+    "facing=east": {"model": "railbrakes:block/l_air", "y": 90},
+    "facing=south": {"model": "railbrakes:block/l_air", "y": 180},
+    "facing=west": {"model": "railbrakes:block/l_air", "y": 270}
+  }
+}

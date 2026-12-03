@@ -1,0 +1,192 @@
+package com.shanhaii.dashpanels.reverser.traction;
+
+import com.crystaelix.simurail.content.bogey.PhysicsBogeyBlockEntity;
+import com.shanhaii.dashpanels.reverser.content.*;
+import com.shanhaii.omiyadashpanels.operations.AutomaticDriving;
+import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import net.minecraft.server.level.ServerLevel;
+import org.joml.Vector3d;
+import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+
+public final class SimurailTractionBackend {
+    /**
+     * Physics can fall behind the logical server for a long consist.  A half
+     * second command lease made the physics thread interpret a healthy live
+     * trainline as zero throttle during those stalls, which was most visible
+     * on receiving vehicles.  Keep the last server command briefly while the
+     * body remains registered, then let the normal command-map cleanup remove
+     * it when the train is unloaded or disconnected.
+     */
+    public static final long COMMAND_LEASE_NANOS = 2_000_000_000L;
+    public record Command(ServerSubLevel body,TractionSettings settings,double request,int direction,
+            double forwardX,double forwardY,double forwardZ,double bc,boolean pressureValid,int axles,int poweredAxles,
+            double weather,boolean plus,double maxDeceleration,double brakeDemand,boolean direct,long stamp){}
+    public record Reading(double traction,double brake,double speed,double grade,
+                          double resistance,boolean resistanceEstimated){
+        public Reading(double traction,double brake,double speed,double grade){
+            this(traction,brake,speed,grade,Double.NaN,true);
+        }
+    }
+    public record DynamicsReadout(double traction,double resistance,double brake,boolean available,
+                                  boolean resistanceAvailable,boolean resistanceEstimated){}
+    private static final Map<PhysicsBogeyBlockEntity,Command> COMMANDS=new ConcurrentHashMap<>();
+    private static final Map<Object,Reading> READINGS=new ConcurrentHashMap<>();
+    private static final Map<UUID,Integer> DIRECTIONS=new HashMap<>();
+    private static final Map<UUID,String> AXES=new HashMap<>();
+    public static Command command(PhysicsBogeyBlockEntity b,ServerSubLevel body){var c=COMMANDS.get(b);return c!=null&&c.body==body?c:null;}
+    public static void report(Object axle,Reading r){READINGS.put(axle,r);}
+    public static DynamicsReadout dynamics(ServerSubLevel body){
+        double traction=0,resistance=0,brake=0;int expected=0,read=0,resistanceRead=0;boolean estimated=false;
+        if(body==null||body.isRemoved()||body.getPlot()==null)return new DynamicsReadout(0,0,0,false,false,true);
+        for(var actor:body.getPlot().getBlockEntityActors())if(actor instanceof PhysicsBogeyBlockEntity bogey
+                &&!bogey.isRemoved()&&bogey.getOptions().enabled)
+            for(boolean front:new boolean[]{true,false}){
+                expected++;var sample=READINGS.get(bogey.getAxle(front));if(sample==null)continue;read++;
+                if(Double.isFinite(sample.traction()))traction+=sample.traction();
+                if(Double.isFinite(sample.brake()))brake+=sample.brake();
+                if(Double.isFinite(sample.resistance())){resistance+=sample.resistance();resistanceRead++;estimated|=sample.resistanceEstimated();}
+            }
+        return new DynamicsReadout(traction,resistance,brake,expected>0&&read==expected,
+                expected>0&&resistanceRead==expected,estimated);
+    }
+    public static void clear(){COMMANDS.clear();READINGS.clear();DIRECTIONS.clear();AXES.clear();}
+    public static void forget(ServerLevel level){COMMANDS.entrySet().removeIf(e->e.getValue().body.getLevel()==level);prune();}
+    private static void prune(){var live=new HashSet<Object>();var ids=new HashSet<UUID>();for(var e:COMMANDS.entrySet()){
+        live.add(e.getKey().getAxle(true));live.add(e.getKey().getAxle(false));ids.add(e.getValue().body.getUniqueId());}
+        READINGS.keySet().retainAll(live);DIRECTIONS.keySet().retainAll(ids);AXES.keySet().retainAll(ids);}
+    public static void tick(ServerLevel level){
+        var live=new HashSet<PhysicsBogeyBlockEntity>();
+        var controllers=CouplingPanels.loaded(level).stream().flatMap(p->p.getModules().values().stream())
+                .filter(m->m instanceof TrainControlModule).map(m->(TrainControlModule)m).toList();
+        for(var c:controllers){
+            c.directionInterlocked=false;
+            if(!(CouplingPanels.body(c) instanceof ServerSubLevel body)){PhysicalTraction.status(c,new PhysicalTraction.Status(0,0,0,0,0,0,0,0,0,0,"请先将车辆组装为 Sable 物理体",""));continue;}
+            var bogeys=new ArrayList<PhysicsBogeyBlockEntity>();
+            for(var holder:body.getPlot().getLoadedChunks())for(var be:holder.getChunk().getBlockEntities().values())
+                if(be instanceof PhysicsBogeyBlockEntity b&&!b.isRemoved()&&b.getOptions().enabled)bogeys.add(b);
+            int powered=(int)bogeys.stream().filter(b->!b.isUnpowered()).count();
+            var pressure=PhysicalTraction.pressures(body);var brakeUnits=PhysicalTraction.brakeUnits(body);var cab=PhysicalTraction.cab(c);
+            var bodyControllers=controllers.stream().filter(other->CouplingPanels.body(other)==body&&other.traction().enabled())
+                    .sorted(PhysicalTraction.CONTROLLER_ORDER).toList();
+            if(!c.traction().enabled()){
+                var forward=cab==null?null:cab.forward;
+                double grade=forward==null?0:body.logicalPose().transformNormal(new Vector3d(forward.getStepX(),forward.getStepY(),forward.getStepZ())).y*1000;
+                PhysicalTraction.status(c,new PhysicalTraction.Status(body.getMassTracker().getMass()/1000,Sable.HELPER.getVelocity(level,body,c.getParentPos().getCenter()).length()*3.6,grade,pressure.bc(),pressure.ibc(),pressure.bp(),0,0,bogeys.size(),powered,"无模拟 · 原生应力 / 红石制动",forward==null?"未校准":forward.getName()));continue;
+            }
+            var active=bodyControllers.stream().filter(other->other.status()==TrainControlModule.TRANSMITTING
+                    ||other.status()==TrainControlModule.ISOLATED||other.status()==TrainControlModule.RECEIVING).toList();
+            boolean conflict=active.size()>1||bodyControllers.stream().anyMatch(other->other.status()==TrainControlModule.CONFLICT);
+            var authority=active.size()==1?active.getFirst():null;
+            // Exactly one writer and one audio publisher per body, including idle/conflict braking.
+            var writer=authority!=null?authority:bodyControllers.getFirst();
+            boolean owner=writer==c;
+            if(c.traction().mode()==TractionSettings.Mode.HALF){
+                // Braking does not need a seat, throttle, reverser, key or powered axle.
+                // Native kinetic RPM, stress and direction remain authoritative.
+                double weather=PhysicalTraction.weatherAdhesion(level,CouplingPanels.worldPoint(c));
+                boolean plus=SimurailPlusAdhesion.enable();
+                double traction=0,brake=0;
+                double maxDeceleration=c.vehicleParameters().serviceDeceleration();
+                for(var b:bogeys){if(owner){
+                    var localBrake=PhysicalTraction.brakeAt(brakeUnits,b.getBlockPos(),pressure.bc(),pressure.valid());
+                    boolean trip=c.protection.tripped();
+                    var cmd=new Command(body,c.traction(),0,0,0,0,0,localBrake.bc(),trip||localBrake.valid(),bogeys.size()*2,powered*2,weather,plus,maxDeceleration,trip?1:0,trip,System.nanoTime());
+                    live.add(b);COMMANDS.put(b,cmd);
+                }for(boolean front:new boolean[]{true,false}){
+                    var r=READINGS.get(b.getAxle(front));if(r!=null){traction+=r.traction();brake+=r.brake();}
+                }}
+                var forward=cab==null?null:cab.forward;
+                double grade=forward==null?0:body.logicalPose().transformNormal(new Vector3d(forward.getStepX(),forward.getStepY(),forward.getStepZ())).y*1000;
+                String message="半模拟 · 原生应力驱动 · "+(pressure.valid()?"BC 平滑制动":"无有效 BC，回退原生制动")
+                        +(weather<1?" · 雨雪制动黏着 80%":"")+(plus?" · Plus 叠加":"");
+                var status=new PhysicalTraction.Status(body.getMassTracker().getMass()/1000,Sable.HELPER.getVelocity(level,body,c.getParentPos().getCenter()).length()*3.6,
+                        grade,pressure.bc(),pressure.ibc(),pressure.bp(),traction/1000,brake/1000,bogeys.size(),powered,message,forward==null?"原生转向架":forward.getName());
+                PhysicalTraction.status(c,status);
+                double nativeRequest=bogeys.stream().anyMatch(b->!b.isUnpowered()&&Math.abs(b.getSpeed())>.001)?1:0;
+                if(owner&&level.getGameTime()%4==0)TractionPackets.broadcast(level,c,status,TractionAudioModel.effort(c.traction(),status,
+                        dev.ryanhcode.sable.physics.config.dimension_physics.DimensionPhysicsData.getGravity(level).length(),weather,nativeRequest),nativeRequest);
+                continue;
+            }
+            var view=TrainControlNetwork.view(level,c);
+            List<moth.boxxed.panels.api.module.Module> local=view==null?List.of():view.controllable().stream().toList();
+            boolean receivingCommand=view!=null&&view.transmitter()!=null&&view.transmitter()!=c;
+            var inputController=receivingCommand?view.transmitter():c;
+            var direct=AutomaticDriving.directCommand(inputController);
+            boolean directMode=inputController.automatic()&&c.traction().full()&&direct!=null;
+            List<moth.boxxed.panels.api.module.Module> inputModules=receivingCommand?view.source():local;
+            var inputCab=PhysicalTraction.cab(inputController);
+            var throttle=PhysicalTraction.unique(inputModules,PhysicalTraction::throttle,inputController.autoThrottle.get());
+            var reverser=PhysicalTraction.unique(inputModules,
+                    m->m instanceof KeyedReverserModule||m instanceof ReverserControllerModule,inputController.autoReverser.get());
+            double request=directMode?direct.request():throttle==null?0:PhysicalTraction.request(throttle);
+            Integer reverserDirection=PhysicalTraction.reverserSign(inputController,inputModules);
+            int direction=directMode?direct.direction():(reverserDirection==null?0:reverserDirection);
+            var forward=commandForward(inputCab,inputController,body,receivingCommand);
+            double speed=Sable.HELPER.getVelocity(level,body,c.getParentPos().getCenter()).length();
+            String error="运行就绪";
+            boolean poweredReceiverWithCarBrakes=receivingCommand&&powered>0&&pressure.valid()
+                    &&pressure.masters()==0&&pressure.problem().startsWith("仅检测到车厢制动设备");
+            if(conflict)error="总控冲突：牵引已切断";
+            else if(authority!=c)error=authority==null?"等待本车驾驶席接管":"本驾驶席待命";
+            else if(inputCab==null)error=receivingCommand?"本务驾驶台未绑定座椅":"总控与驾驶台须唯一绑定同一座椅";
+            else if(forward==null)error=receivingCommand?"本务驾驶台方向未校准":"请校准驾驶座位前方";
+            else if(!directMode&&(throttle==null||reverser==null||reverserDirection==null))error="同驾驶位牵引或换向器缺失 / 不唯一";
+            else if(!directMode&&(!CouplingControls.ready(throttle)||!CouplingControls.ready(reverser)))error="操作钥匙未就位";
+            else if(!directMode&&!pressure.tractionReady()&&!poweredReceiverWithCarBrakes)error=pressure.problem()+"：切牵引";
+            else if(c.emergency())error="紧急输入锁定：切牵引";
+            else if(powered==0)error="未找到启用的动力转向架";
+            String axis=inputCab==null||inputCab.forward==null?"":inputCab.id+":"+inputCab.forward;
+            int accepted=DIRECTIONS.getOrDefault(body.getUniqueId(),0);
+            boolean changed=direction!=accepted||!axis.equals(AXES.get(body.getUniqueId()));
+            if(owner&&error.equals("运行就绪")&&changed&&direction!=0&&!directMode){
+                if(!inputController.automatic()||speed<.05&&request==0){DIRECTIONS.put(body.getUniqueId(),direction);AXES.put(body.getUniqueId(),axis);}
+                else {
+                    c.directionInterlocked=true;
+                }
+            }
+            if(!error.equals("运行就绪")||direction==0||forward==null)request=0;
+            double brakeDemand=directMode?direct.brakeDemand():0;
+            if(inputController.protection.cutTraction()||c.protection.cutTraction()){
+                request=0;error=c.protection.description();
+            }
+            if(inputController.protection.tripped()||c.protection.tripped()||inputController.emergency()||c.emergency()){
+                request=0;brakeDemand=1;directMode=true;
+            }
+            var f=forward==null?new Vector3d():forward;
+            var world=body.logicalPose().transformNormal(new Vector3d(f));
+            double signedSpeed=f.lengthSquared()==0?speed:Sable.HELPER.getVelocity(level,body,c.getParentPos().getCenter()).dot(new net.minecraft.world.phys.Vec3(world.x,world.y,world.z));
+            double traction=0,brake=0,grade=world.y*1000;
+            double weather=PhysicalTraction.weatherAdhesion(level,CouplingPanels.worldPoint(c));
+            boolean plus=SimurailPlusAdhesion.enable();
+            double maxDeceleration=inputController.vehicleParameters().serviceDeceleration();
+            for(var b:bogeys){if(owner){
+                var localBrake=PhysicalTraction.brakeAt(brakeUnits,b.getBlockPos(),pressure.bc(),pressure.valid());
+                var cmd=new Command(body,c.traction(),request,direction,f.x,f.y,f.z,localBrake.bc(),localBrake.valid(),bogeys.size()*2,powered*2,weather,plus,maxDeceleration,brakeDemand,directMode,System.nanoTime());
+                live.add(b);COMMANDS.put(b,cmd);
+            }for(boolean front:new boolean[]{true,false}){
+                var r=READINGS.get(b.getAxle(front));if(r!=null){traction+=r.traction();brake+=r.brake();}}}
+            error+=(weather<1?" · 雨雪黏着 80%":" · 干燥")+(plus?" · Plus 叠加":"");
+            var status=new PhysicalTraction.Status(body.getMassTracker().getMass()/1000,signedSpeed*3.6,grade,pressure.bc(),pressure.ibc(),pressure.bp(),traction/1000,brake/1000,bogeys.size(),powered,error,
+                    inputCab==null?"未校准":inputCab.forward==null?"联控方向":inputCab.forward.getName());
+            PhysicalTraction.status(c,status);
+            if(owner&&level.getGameTime()%4==0)TractionPackets.broadcast(level,c,status,TractionAudioModel.effort(c.traction(),status,
+                    dev.ryanhcode.sable.physics.config.dimension_physics.DimensionPhysicsData.getGravity(level).length(),weather,request),request);
+        }
+        COMMANDS.entrySet().removeIf(e->e.getValue().body.getLevel()==level&&!live.contains(e.getKey()));prune();
+    }
+
+    private static Vector3d commandForward(com.shanhaii.omiyadashpanels.cab.CabBindings.Cab cab,
+                                           TrainControlModule inputController,ServerSubLevel targetBody,boolean receiving){
+        if(cab==null||cab.forward==null)return null;
+        var forward=new Vector3d(cab.forward.getStepX(),cab.forward.getStepY(),cab.forward.getStepZ());
+        if(receiving){
+            var sourceBody=CouplingPanels.body(inputController);
+            if(sourceBody==null)return null;
+            sourceBody.logicalPose().transformNormal(forward);
+            targetBody.logicalPose().transformNormalInverse(forward);
+        }
+        return forward.lengthSquared()<1e-8?null:forward.normalize();
+    }
+}

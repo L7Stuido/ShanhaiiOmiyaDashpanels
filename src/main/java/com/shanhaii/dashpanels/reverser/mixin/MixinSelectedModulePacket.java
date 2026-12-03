@@ -50,6 +50,14 @@ public abstract class MixinSelectedModulePacket {
             return;
         }
 
+        // The packet contains the hit in module coordinates (plus its grid offset).
+        // Recasting the latest server eye ray races rotation packets and the body's
+        // logical/render poses. Validate the original hit against the module shape
+        // and the panel reach checked above instead of requiring a second ray hit.
+        Vec3 local = location.subtract(module.getPos().x / 16.0, 0, module.getPos().y / 16.0);
+        if (module.getVoxelShape().toAabbs().stream().noneMatch(box -> box.inflate(1.0e-4).contains(local))) {
+            panel.setSelectedModule(context.player(), null, ""); ci.cancel(); return;
+        }
         panel.setSelectedModule(context.player(), location, moduleName);
         ci.cancel();
     }

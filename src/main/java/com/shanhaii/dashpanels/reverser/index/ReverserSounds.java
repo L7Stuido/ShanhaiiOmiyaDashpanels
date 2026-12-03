@@ -34,6 +34,16 @@ public final class ReverserSounds {
     public static final DeferredHolder<SoundEvent, SoundEvent> SOUNDBOX_015 = register("soundbox/015");
     public static final DeferredHolder<SoundEvent, SoundEvent> SOUNDBOX_016 = register("soundbox/016");
     public static final DeferredHolder<SoundEvent, SoundEvent>[] SOUNDBOX_SLOTS = createSoundboxSlots();
+    public static final DeferredHolder<SoundEvent, SoundEvent>[][] TRACTION = tractionSounds();
+    public static final DeferredHolder<SoundEvent, SoundEvent> TRACTION_WIND = register("traction/wind");
+    @SuppressWarnings("unchecked")
+    private static DeferredHolder<SoundEvent,SoundEvent>[][] tractionSounds(){
+        DeferredHolder<SoundEvent,SoundEvent>[][] result=new DeferredHolder[5][3];
+        String[] names={"ef63","series189","keikyu_gto","hxd1b","diesel"};
+        for(int i=0;i<names.length;i++){result[i][0]=register("traction/"+names[i]+"_wheel");result[i][1]=register("traction/"+names[i]+"_power");
+            result[i][2]=i==2||i==3?register("traction/"+names[i]+"_sync"):result[i][1];}
+        return result;
+    }
 
     private ReverserSounds() {
     }

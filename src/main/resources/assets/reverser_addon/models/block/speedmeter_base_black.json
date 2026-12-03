@@ -1,0 +1,7 @@
+{
+  "parent": "reverser_addon:block/speedmeter_base",
+  "textures": {
+    "2": "reverser_addon:block/speedmeter_base_black",
+    "particle": "reverser_addon:block/speedmeter_base_black"
+  }
+}

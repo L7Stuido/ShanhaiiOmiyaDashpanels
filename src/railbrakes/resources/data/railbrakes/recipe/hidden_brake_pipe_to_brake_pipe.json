@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    {
+      "item": "railbrakes:hidden_brake_pipe"
+    }
+  ],
+  "result": {
+    "id": "railbrakes:brake_pipe",
+    "count": 1
+  }
+}

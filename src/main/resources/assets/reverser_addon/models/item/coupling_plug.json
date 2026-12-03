@@ -1,0 +1,309 @@
+{
+  "loader": "neoforge:separate_transforms",
+  "gui_light": "front",
+  "base": {
+    "parent": "reverser_addon:block/coupling_socket_plug_red",
+    "display": {
+      "firstperson_righthand": {
+        "rotation": [
+          0,
+          -90,
+          25
+        ],
+        "translation": [
+          1.2,
+          3.0,
+          1.2
+        ],
+        "scale": [
+          1.5,
+          1.5,
+          1.5
+        ]
+      },
+      "firstperson_lefthand": {
+        "rotation": [
+          0,
+          90,
+          -25
+        ],
+        "translation": [
+          -1.2,
+          3.0,
+          1.2
+        ],
+        "scale": [
+          1.5,
+          1.5,
+          1.5
+        ]
+      },
+      "thirdperson_righthand": {
+        "rotation": [
+          0,
+          90,
+          0
+        ],
+        "translation": [
+          0,
+          2,
+          0
+        ],
+        "scale": [
+          2,
+          2,
+          2
+        ]
+      },
+      "thirdperson_lefthand": {
+        "rotation": [
+          0,
+          90,
+          0
+        ],
+        "translation": [
+          0,
+          2,
+          0
+        ],
+        "scale": [
+          2,
+          2,
+          2
+        ]
+      }
+    },
+    "overrides": [
+      {
+        "predicate": {
+          "custom_model_data": 1
+        },
+        "model": "reverser_addon:item/coupling_plug_white"
+      },
+      {
+        "predicate": {
+          "custom_model_data": 2
+        },
+        "model": "reverser_addon:item/coupling_plug_orange"
+      },
+      {
+        "predicate": {
+          "custom_model_data": 3
+        },
+        "model": "reverser_addon:item/coupling_plug_magenta"
+      },
+      {
+        "predicate": {
+          "custom_model_data": 4
+        },
+        "model": "reverser_addon:item/coupling_plug_light_blue"
+      },
+      {
+        "predicate": {
+          "custom_model_data": 5
+        },
+        "model": "reverser_addon:item/coupling_plug_yellow"
+      },
+      {
+        "predicate": {
+          "custom_model_data": 6
+        },
+        "model": "reverser_addon:item/coupling_plug_lime"
+      },
+      {
+        "predicate": {
+          "custom_model_data": 7
+        },
+        "model": "reverser_addon:item/coupling_plug_pink"
+      },
+      {
+        "predicate": {
+          "custom_model_data": 8
+        },
+        "model": "reverser_addon:item/coupling_plug_gray"
+      },
+      {
+        "predicate": {
+          "custom_model_data": 9
+        },
+        "model": "reverser_addon:item/coupling_plug_light_gray"
+      },
+      {
+        "predicate": {
+          "custom_model_data": 10
+        },
+        "model": "reverser_addon:item/coupling_plug_cyan"
+      },
+      {
+        "predicate": {
+          "custom_model_data": 11
+        },
+        "model": "reverser_addon:item/coupling_plug_purple"
+      },
+      {
+        "predicate": {
+          "custom_model_data": 12
+        },
+        "model": "reverser_addon:item/coupling_plug_blue"
+      },
+      {
+        "predicate": {
+          "custom_model_data": 13
+        },
+        "model": "reverser_addon:item/coupling_plug_brown"
+      },
+      {
+        "predicate": {
+          "custom_model_data": 14
+        },
+        "model": "reverser_addon:item/coupling_plug_green"
+      },
+      {
+        "predicate": {
+          "custom_model_data": 15
+        },
+        "model": "reverser_addon:item/coupling_plug_red"
+      },
+      {
+        "predicate": {
+          "custom_model_data": 16
+        },
+        "model": "reverser_addon:item/coupling_plug_black"
+      }
+    ]
+  },
+  "perspectives": {
+    "gui": {
+      "loader": "neoforge:composite",
+      "gui_light": "front",
+      "textures": {
+        "particle": "reverser_addon:block/speedmeter_base"
+      },
+      "transform": {
+        "origin": "corner",
+        "scale": [
+          3.7135854,
+          3.7135854,
+          3.7135854
+        ],
+        "translation": [
+          0.1518514,
+          0.1518514,
+          -0.0947543
+        ]
+      },
+      "display": {
+        "gui": {
+          "rotation": [
+            0,
+            -18,
+            0
+          ]
+        }
+      },
+      "children": {
+        "part_0": {
+          "parent": "reverser_addon:block/coupling_socket_plug_red"
+        }
+      }
+    }
+  },
+  "overrides": [
+    {
+      "predicate": {
+        "custom_model_data": 1
+      },
+      "model": "reverser_addon:item/coupling_plug_white"
+    },
+    {
+      "predicate": {
+        "custom_model_data": 2
+      },
+      "model": "reverser_addon:item/coupling_plug_orange"
+    },
+    {
+      "predicate": {
+        "custom_model_data": 3
+      },
+      "model": "reverser_addon:item/coupling_plug_magenta"
+    },
+    {
+      "predicate": {
+        "custom_model_data": 4
+      },
+      "model": "reverser_addon:item/coupling_plug_light_blue"
+    },
+    {
+      "predicate": {
+        "custom_model_data": 5
+      },
+      "model": "reverser_addon:item/coupling_plug_yellow"
+    },
+    {
+      "predicate": {
+        "custom_model_data": 6
+      },
+      "model": "reverser_addon:item/coupling_plug_lime"
+    },
+    {
+      "predicate": {
+        "custom_model_data": 7
+      },
+      "model": "reverser_addon:item/coupling_plug_pink"
+    },
+    {
+      "predicate": {
+        "custom_model_data": 8
+      },
+      "model": "reverser_addon:item/coupling_plug_gray"
+    },
+    {
+      "predicate": {
+        "custom_model_data": 9
+      },
+      "model": "reverser_addon:item/coupling_plug_light_gray"
+    },
+    {
+      "predicate": {
+        "custom_model_data": 10
+      },
+      "model": "reverser_addon:item/coupling_plug_cyan"
+    },
+    {
+      "predicate": {
+        "custom_model_data": 11
+      },
+      "model": "reverser_addon:item/coupling_plug_purple"
+    },
+    {
+      "predicate": {
+        "custom_model_data": 12
+      },
+      "model": "reverser_addon:item/coupling_plug_blue"
+    },
+    {
+      "predicate": {
+        "custom_model_data": 13
+      },
+      "model": "reverser_addon:item/coupling_plug_brown"
+    },
+    {
+      "predicate": {
+        "custom_model_data": 14
+      },
+      "model": "reverser_addon:item/coupling_plug_green"
+    },
+    {
+      "predicate": {
+        "custom_model_data": 15
+      },
+      "model": "reverser_addon:item/coupling_plug_red"
+    },
+    {
+      "predicate": {
+        "custom_model_data": 16
+      },
+      "model": "reverser_addon:item/coupling_plug_black"
+    }
+  ]
+}

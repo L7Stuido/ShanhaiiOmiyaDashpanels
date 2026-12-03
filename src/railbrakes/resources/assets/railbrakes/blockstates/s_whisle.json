@@ -1,0 +1,1 @@
+{"variants":{"facing=north":{"model":"railbrakes:block/whisle"},"facing=east":{"model":"railbrakes:block/whisle","y":90},"facing=south":{"model":"railbrakes:block/whisle","y":180},"facing=west":{"model":"railbrakes:block/whisle","y":270}}}

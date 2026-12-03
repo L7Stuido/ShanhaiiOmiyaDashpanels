@@ -1,6 +1,9 @@
 package com.shanhaii.dashpanels.reverser.content.electronic;
 
 import com.shanhaii.dashpanels.reverser.content.ElectronicDisplayModule;
+import com.shanhaii.dashpanels.reverser.content.ModuleIdentity;
+import com.shanhaii.dashpanels.reverser.content.client.ModuleTransformGizmo;
+import net.minecraft.client.gui.components.AbstractWidget;
 import moth.boxxed.panels.network.packet.ConfigureModulePacket;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -22,7 +25,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /** Dedicated editor for image URLs, dimensions, ordering and redstone behavior. */
-public final class ElectronicDisplayScreen extends Screen {
+public final class ElectronicDisplayScreen extends Screen implements ModuleTransformGizmo.Editor {
     private static final int WIDTH = 420;
     private static final int HEIGHT = 320;
     private static final int MAX_IMAGES = 16;
@@ -50,6 +53,10 @@ public final class ElectronicDisplayScreen extends Screen {
     private EditBox rotationZBox;
     private EditBox newUrlBox;
     private int urlScroll;
+    private boolean transformEditing;
+    private ModuleTransformGizmo.Mode transformMode = ModuleTransformGizmo.Mode.TRANSLATE;
+    private Button moveButton, rotateButton, backButton;
+    private final Map<AbstractWidget, Boolean> formVisibility = new HashMap<>();
 
     private static final class UrlRow {
         private final EditBox box;
@@ -75,18 +82,24 @@ public final class ElectronicDisplayScreen extends Screen {
 
     @Override
     protected void init() {
+        // Window resize recreates widgets; preserve unsaved form contents.
+        var urls = urlRows.isEmpty() ? rawUrls() : urlRows.stream().map(row -> row.box.getValue()).toList();
+        String widthDraft = widthBox == null ? formatSize(module.widthConfig().get()) : widthBox.getValue();
+        String heightDraft = heightBox == null ? formatSize(module.heightConfig().get()) : heightBox.getValue();
+        String newUrlDraft = newUrlBox == null ? "" : newUrlBox.getValue();
+        urlRows.clear(); formVisibility.clear();
         int left = (this.width - WIDTH) / 2;
         int top = (this.height - HEIGHT) / 2;
 
         widthBox = new EditBox(this.font, left + 76, top + 24, 42, 18,
                 Component.translatable("screen.reverser_addon.electronic_display.width"));
-        widthBox.setValue(formatSize(module.widthConfig().get()));
+        widthBox.setValue(widthDraft);
         widthBox.setFilter(ElectronicDisplayScreen::isSizeValue);
         addRenderableWidget(widthBox);
 
         heightBox = new EditBox(this.font, left + 184, top + 24, 42, 18,
                 Component.translatable("screen.reverser_addon.electronic_display.height"));
-        heightBox.setValue(formatSize(module.heightConfig().get()));
+        heightBox.setValue(heightDraft);
         heightBox.setFilter(ElectronicDisplayScreen::isSizeValue);
         addRenderableWidget(heightBox);
 
@@ -133,7 +146,7 @@ public final class ElectronicDisplayScreen extends Screen {
             button.setMessage(renderText());
         }).bounds(left + 240, top + 96, 108, 18).build());
 
-        for (String value : rawUrls()) {
+        for (String value : urls) {
             addUrlRow(value);
         }
         refreshUrlRows(left, top);
@@ -141,6 +154,7 @@ public final class ElectronicDisplayScreen extends Screen {
         newUrlBox = new EditBox(this.font, left + 8, top + HEIGHT - 42, URL_FIELD_WIDTH,
                 18, Component.translatable("screen.reverser_addon.electronic_display.new_url"));
         newUrlBox.setMaxLength(MAX_URL_LENGTH);
+        newUrlBox.setValue(newUrlDraft);
         newUrlBox.setFilter(s -> s.length() <= MAX_URL_LENGTH);
         addRenderableWidget(newUrlBox);
         addRenderableWidget(Button.builder(Component.literal("+"), button -> {
@@ -166,7 +180,60 @@ public final class ElectronicDisplayScreen extends Screen {
 
         addRenderableWidget(Button.builder(Component.translatable("gui.done"), button -> onClose())
                 .bounds(left + 344, top + HEIGHT - 42, 64, 18).build());
+        moveButton = addRenderableWidget(Button.builder(Component.translatable("screen.reverser_addon.panel_transform.0"),
+                b -> editTransform(ModuleTransformGizmo.Mode.TRANSLATE)).bounds(left + 356, top + 48, 56, 18).build());
+        rotateButton = addRenderableWidget(Button.builder(Component.translatable("screen.reverser_addon.panel_transform.1"),
+                b -> editTransform(ModuleTransformGizmo.Mode.ROTATE)).bounds(left + 356, top + 72, 56, 18).build());
+        backButton = addRenderableWidget(Button.builder(Component.translatable("gui.back"), b -> leaveTransform())
+                .bounds(18, 150, 164, 20).build());
+        backButton.visible = false;
+        if (transformEditing) editTransform(transformMode);
     }
+
+    private void editTransform(ModuleTransformGizmo.Mode mode) {
+        if (formVisibility.isEmpty()) for (var child : children()) if (child instanceof AbstractWidget widget)
+            formVisibility.put(widget, widget.visible);
+        transformEditing = true; transformMode = mode;
+        for (var child : children()) if (child instanceof AbstractWidget widget) widget.visible = false;
+        moveButton.visible = rotateButton.visible = backButton.visible = true;
+        moveButton.setPosition(18, 32); rotateButton.setPosition(106, 32);
+        moveButton.setWidth(82); rotateButton.setWidth(82);
+        moveButton.active = mode != ModuleTransformGizmo.Mode.TRANSLATE;
+        rotateButton.active = mode != ModuleTransformGizmo.Mode.ROTATE;
+        setFocused(null); setDragging(false);
+        ModuleTransformGizmo.select(this, module, mode);
+    }
+
+    private void leaveTransform() {
+        transformEditing = false; ModuleTransformGizmo.clear();
+        formVisibility.forEach((widget, visible) -> widget.visible = visible); formVisibility.clear();
+        int left = (width - WIDTH) / 2, top = (height - HEIGHT) / 2;
+        moveButton.setPosition(left + 356, top + 48); rotateButton.setPosition(left + 356, top + 72);
+        moveButton.setWidth(56); rotateButton.setWidth(56);
+        moveButton.active = rotateButton.active = true; backButton.visible = false;
+        Vec3 offset = module.offsetConfig().get(), rotation = module.rotationConfig().get();
+        EditBox[] boxes = {offsetXBox, offsetYBox, offsetZBox, rotationXBox, rotationYBox, rotationZBox};
+        double[] values = {offset.x, offset.y, offset.z, rotation.x, rotation.y, rotation.z};
+        for (int i = 0; i < boxes.length; i++) boxes[i].setValue(formatVectorValue(values[i]));
+        setFocused(null);
+    }
+
+    @Override public boolean sorr$gizmoOverGui(double x, double y) {
+        if (transformEditing) return x >= 10 && x < 196 && y >= 8 && y < 180;
+        int left = (width - WIDTH) / 2, top = (height - HEIGHT) / 2;
+        return x >= left && x < left + WIDTH && y >= top && y < top + HEIGHT;
+    }
+
+    @Override public moth.boxxed.panels.api.module.Module sorr$previewTransform(moth.boxxed.panels.api.module.Module live) {
+        if (live == module) return module;
+        var editedPanel = module.parentBlockEntity; var livePanel = live.parentBlockEntity;
+        return editedPanel != null && livePanel != null && live.type == module.type
+                && editedPanel.getLevel() == livePanel.getLevel() && editedPanel.getBlockPos().equals(livePanel.getBlockPos())
+                && ((ModuleIdentity) module).moduleId().equals(((ModuleIdentity) live).moduleId()) ? module : live;
+    }
+
+    @Override public void removed() { ModuleTransformGizmo.clear(); super.removed(); }
+    @Override public void renderBackground(GuiGraphics graphics, int x, int y, float partial) { }
 
     private void addUrlRow(String value) {
         EditBox box = new EditBox(this.font, 0, 0, URL_FIELD_WIDTH, 18,
@@ -311,6 +378,7 @@ public final class ElectronicDisplayScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        if (transformEditing) return false;
         int left = (this.width - WIDTH) / 2;
         int top = (this.height - HEIGHT) / 2;
         if (mouseX >= left && mouseX <= left + WIDTH
@@ -326,9 +394,20 @@ public final class ElectronicDisplayScreen extends Screen {
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        if (transformEditing) {
+            ModuleTransformGizmo.render(graphics, mouseX, mouseY);
+            graphics.fill(10, 8, 196, 180, 0xee20252B);
+            super.render(graphics, mouseX, mouseY, partialTick);
+            graphics.drawString(font, title, 18, 16, 0xffffff);
+            Vec3 v = transformMode == ModuleTransformGizmo.Mode.TRANSLATE ? module.offsetConfig().get() : module.rotationConfig().get();
+            double[] values = {v.x, v.y, v.z};
+            for (int i = 0; i < 3; i++) graphics.drawString(font,
+                    String.format(Locale.ROOT, "%s: %+.2f %s", "XYZ".substring(i, i + 1), values[i], transformMode == ModuleTransformGizmo.Mode.TRANSLATE ? "m" : "°"), 18, 65 + i * 23, 0xffffff);
+            graphics.drawString(font, Component.translatable("screen.reverser_addon.electronic_display.drag_hint"), 18, 135, 0xbfc7d5);
+            return;
+        }
         int left = (this.width - WIDTH) / 2;
         int top = (this.height - HEIGHT) / 2;
-        graphics.fill(0, 0, this.width, this.height, 0xFF101418);
         graphics.fill(left, top, left + WIDTH, top + HEIGHT, 0xFF20252B);
         super.render(graphics, mouseX, mouseY, partialTick);
         renderUrlPreviews(graphics, left, top);
@@ -377,6 +456,7 @@ public final class ElectronicDisplayScreen extends Screen {
 
     @Override
     public void onClose() {
+        if (transformEditing) { leaveTransform(); return; }
         Double requestedWidth = null;
         Double requestedHeight = null;
         try {

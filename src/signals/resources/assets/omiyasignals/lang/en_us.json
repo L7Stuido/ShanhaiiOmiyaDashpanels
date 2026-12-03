@@ -1,0 +1,22 @@
+{
+  "gui.omiyasignals.responder_title": "ATS-S Responder Settings",
+  "gui.omiyasignals.responder_train_name": "Train display name",
+  "gui.omiyasignals.responder_driver_name": "Driver name",
+  "gui.omiyasignals.responder_train_number": "Train number",
+  "gui.omiyasignals.responder_color": "Train color #RRGGBB",
+  "gui.omiyasignals.responder_active_on": "ATS started",
+  "gui.omiyasignals.responder_active_off": "ATS stopped",
+  "gui.omiyasignals.save": "Save",
+  "gui.omiyasignals.cancel": "Cancel",
+  "block.omiyasignals.omiyasignal": "OMIYASIGNAL Signal",
+  "block.omiyasignals.ats_safety_controller": "ATS-S Safety Controller",
+  "block.omiyasignals.emergency_stop": "Emergency Stop Button",
+  "block.omiyasignals.ats_s_responder": "ATS-S Responder",
+  "message.omiyasignals.no_section": "This track has no signal section or has an ambiguous direction",
+  "message.omiyasignals.bound": "Bound to signal section: %s",
+  "message.omiyasignals.bind_first": "Right-click a track inside a signal section before placing",
+  "message.omiyasignals.responder_saved": "ATS-S responder saved",
+  "message.omiyasignals.responder_started": "ATS-S started and train number assigned",
+  "message.omiyasignals.responder_unavailable": "ATS-S responder is unavailable or too far away",
+  "message.omiyasignals.responder_unset": "not set"
+}

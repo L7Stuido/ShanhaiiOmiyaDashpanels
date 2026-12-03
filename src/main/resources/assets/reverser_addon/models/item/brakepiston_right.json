@@ -1,3 +1,49 @@
 {
-  "parent": "reverser_addon:block/brakepiston_base"
+  "loader": "neoforge:separate_transforms",
+  "gui_light": "front",
+  "base": {
+    "parent": "reverser_addon:block/brakepiston_base"
+  },
+  "perspectives": {
+    "gui": {
+      "loader": "neoforge:composite",
+      "gui_light": "front",
+      "textures": {
+        "particle": "reverser_addon:block/speedmeter_base"
+      },
+      "transform": {
+        "origin": "corner",
+        "scale": [
+          1.0716981,
+          1.0716981,
+          1.0716981
+        ],
+        "translation": [
+          0.05625,
+          0.3325472,
+          0.2823113
+        ]
+      },
+      "display": {
+        "gui": {
+          "rotation": [
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      "children": {
+        "part_0": {
+          "parent": "reverser_addon:block/brakepiston_base"
+        },
+        "part_1": {
+          "parent": "reverser_addon:block/brakepiston_gear"
+        },
+        "part_2": {
+          "parent": "reverser_addon:block/brakepiston_valve"
+        }
+      }
+    }
+  }
 }

@@ -1,3 +1,43 @@
 {
-  "parent": "reverser_addon:block/roundredlights"
+  "loader": "neoforge:separate_transforms",
+  "gui_light": "front",
+  "base": {
+    "parent": "reverser_addon:block/roundredlights"
+  },
+  "perspectives": {
+    "gui": {
+      "loader": "neoforge:composite",
+      "gui_light": "front",
+      "textures": {
+        "particle": "reverser_addon:block/speedmeter_base"
+      },
+      "transform": {
+        "origin": "corner",
+        "scale": [
+          4.8965517,
+          4.8965517,
+          4.8965517
+        ],
+        "translation": [
+          0.1174569,
+          0.4143103,
+          0.2704741
+        ]
+      },
+      "display": {
+        "gui": {
+          "rotation": [
+            90,
+            0,
+            0
+          ]
+        }
+      },
+      "children": {
+        "part_0": {
+          "parent": "reverser_addon:block/roundredlights"
+        }
+      }
+    }
+  }
 }

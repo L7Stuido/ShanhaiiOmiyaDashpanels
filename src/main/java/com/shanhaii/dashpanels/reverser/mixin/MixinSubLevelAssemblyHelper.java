@@ -2,6 +2,7 @@ package com.shanhaii.dashpanels.reverser.mixin;
 
 import com.shanhaii.omiyadashpanels.api.TelemetryNetworkSavedData;
 import com.shanhaii.omiyadashpanels.controls.ControlSessions;
+import com.shanhaii.dashpanels.reverser.content.CouplingNetworkSavedData;
 import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -17,6 +18,7 @@ public abstract class MixinSubLevelAssemblyHelper {
                                              SubLevelAssemblyHelper.AssemblyTransform transform,
                                              Iterable<BlockPos> movedBlocks, CallbackInfo ci) {
         ControlSessions.beforeAssembly(originLevel, movedBlocks);
+        com.shanhaii.omiyadashpanels.operations.VehicleEndAssembly.before(originLevel,movedBlocks);
         TelemetryNetworkSavedData.markPendingAssembly(originLevel, movedBlocks);
     }
 
@@ -25,8 +27,12 @@ public abstract class MixinSubLevelAssemblyHelper {
                                        SubLevelAssemblyHelper.AssemblyTransform transform,
                                        Iterable<BlockPos> movedBlocks, CallbackInfo ci) {
         ServerLevel resultingLevel = transform.getLevel();
+        com.shanhaii.omiyadashpanels.operations.VehicleEndAssembly.after(transform);
+        com.shanhaii.omiyadashpanels.operations.RailwayOperations.remapAssembly(transform,movedBlocks);
+        com.shanhaii.omiyadashpanels.cab.CabBindings.remapAssembly(originLevel, transform, movedBlocks);
         for (BlockPos oldPos : movedBlocks) {
             TelemetryNetworkSavedData.remapMovedBlock(originLevel, resultingLevel, oldPos, transform);
+            CouplingNetworkSavedData.remapMovedBlock(originLevel, resultingLevel, oldPos, transform);
         }
     }
 }

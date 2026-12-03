@@ -1,0 +1,1 @@
+{"variants":{"facing=north":{"model":"railbrakes:block/steamhorn"},"facing=east":{"model":"railbrakes:block/steamhorn","y":90},"facing=south":{"model":"railbrakes:block/steamhorn","y":180},"facing=west":{"model":"railbrakes:block/steamhorn","y":270}}}

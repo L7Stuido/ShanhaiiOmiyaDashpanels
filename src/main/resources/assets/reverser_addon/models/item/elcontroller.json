@@ -1,12 +1,64 @@
 {
-  "parent": "reverser_addon:block/elcontroller",
-  "display": {
+  "loader": "neoforge:separate_transforms",
+  "gui_light": "front",
+  "base": {
+    "parent": "reverser_addon:block/elcontroller",
+    "display": {
+      "gui": {
+        "rotation": [
+          30,
+          225,
+          0
+        ],
+        "scale": [
+          0.35,
+          0.35,
+          0.35
+        ]
+      },
+      "ground": {
+        "scale": [
+          0.25,
+          0.25,
+          0.25
+        ]
+      }
+    }
+  },
+  "perspectives": {
     "gui": {
-      "rotation": [30, 225, 0],
-      "scale": [0.35, 0.35, 0.35]
-    },
-    "ground": {
-      "scale": [0.25, 0.25, 0.25]
+      "loader": "neoforge:composite",
+      "gui_light": "front",
+      "textures": {
+        "particle": "reverser_addon:block/speedmeter_base"
+      },
+      "transform": {
+        "origin": "corner",
+        "scale": [
+          0.4573037,
+          0.4573037,
+          0.4573037
+        ],
+        "translation": [
+          0.2141852,
+          0.1427315,
+          0.1677403
+        ]
+      },
+      "display": {
+        "gui": {
+          "rotation": [
+            10,
+            -25,
+            0
+          ]
+        }
+      },
+      "children": {
+        "part_0": {
+          "parent": "reverser_addon:block/elcontroller"
+        }
+      }
     }
   }
 }

@@ -1,0 +1,9 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.shanhaii.dashpanels.reverser.traction.mixin",
+  "plugin": "com.shanhaii.dashpanels.reverser.traction.mixin.TractionMixinPlugin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": ["PhysicalBogeyTractionMixin", "RailDampingMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

@@ -1,0 +1,43 @@
+{
+  "loader": "neoforge:separate_transforms",
+  "gui_light": "front",
+  "base": {
+    "parent": "reverser_addon:block/train_control_item"
+  },
+  "perspectives": {
+    "gui": {
+      "loader": "neoforge:composite",
+      "gui_light": "front",
+      "textures": {
+        "particle": "reverser_addon:block/speedmeter_base"
+      },
+      "transform": {
+        "origin": "corner",
+        "scale": [
+          2.3666667,
+          2.3666667,
+          2.3666667
+        ],
+        "translation": [
+          0.05625,
+          0.2041667,
+          0.4223438
+        ]
+      },
+      "display": {
+        "gui": {
+          "rotation": [
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      "children": {
+        "part_0": {
+          "parent": "reverser_addon:block/train_control_item"
+        }
+      }
+    }
+  }
+}

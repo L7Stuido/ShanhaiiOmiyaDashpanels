@@ -1,0 +1,158 @@
+{
+  "mv_service_start": {
+    "subtitle": "subtitles.railbrakes.mv_service_start",
+    "sounds": [{"name": "railbrakes:mv_service_start"}]
+  },
+  "mv_service_loop": {
+    "subtitle": "subtitles.railbrakes.mv_service_loop",
+    "sounds": [{"name": "railbrakes:mv_service_loop"}]
+  },
+  "mv_service_stop": {
+    "subtitle": "subtitles.railbrakes.mv_service_stop",
+    "sounds": [{"name": "railbrakes:mv_service_stop"}]
+  },
+  "mv_release_start": {
+    "subtitle": "subtitles.railbrakes.mv_release_start",
+    "sounds": [{"name": "railbrakes:mv_release_start"}]
+  },
+  "mv_release_loop": {
+    "subtitle": "subtitles.railbrakes.mv_release_loop",
+    "sounds": [{"name": "railbrakes:mv_release_loop"}]
+  },
+  "mv_release_stop": {
+    "subtitle": "subtitles.railbrakes.mv_release_stop",
+    "sounds": [{"name": "railbrakes:mv_release_stop"}]
+  },
+  "single_release_start": {
+    "subtitle": "subtitles.railbrakes.single_release_start",
+    "sounds": [{"name": "railbrakes:single_release_start"}]
+  },
+  "single_release_loop": {
+    "subtitle": "subtitles.railbrakes.single_release_loop",
+    "sounds": [{"name": "railbrakes:single_release_loop"}]
+  },
+  "single_release_stop": {
+    "subtitle": "subtitles.railbrakes.single_release_stop",
+    "sounds": [{"name": "railbrakes:single_release_stop"}]
+  },
+  "emergency_start": {
+    "subtitle": "subtitles.railbrakes.emergency_start",
+    "sounds": [{"name": "railbrakes:emergency_start"}]
+  },
+  "emergency_loop": {
+    "subtitle": "subtitles.railbrakes.emergency_loop",
+    "sounds": [{"name": "railbrakes:emergency_loop"}]
+  },
+  "emergency_stop": {
+    "subtitle": "subtitles.railbrakes.emergency_stop",
+    "sounds": [{"name": "railbrakes:emergency_stop"}]
+  },
+  "compressor_start": {
+    "subtitle": "subtitles.railbrakes.compressor_start",
+    "sounds": [{"name": "railbrakes:compressor_start"}]
+  },
+  "compressor_loop": {
+    "subtitle": "subtitles.railbrakes.compressor_loop",
+    "sounds": [{"name": "railbrakes:compressor_loop"}]
+  },
+  "compressor_stop": {
+    "subtitle": "subtitles.railbrakes.compressor_stop",
+    "sounds": [{"name": "railbrakes:compressor_stop"}]
+  },
+  "bp_valve_toggle": {
+    "subtitle": "subtitles.railbrakes.bp_valve_toggle",
+    "sounds": [{"name": "railbrakes:bp_valve_toggle"}]
+  },
+  "automatic_notch_l1": {
+    "subtitle": "subtitles.railbrakes.automatic_notch_l1",
+    "sounds": [{"name": "railbrakes:automatic_notch_l1"}]
+  },
+  "automatic_notch_sauto": {
+    "subtitle": "subtitles.railbrakes.automatic_notch_sauto",
+    "sounds": [{"name": "railbrakes:automatic_notch_sauto"}]
+  },
+  "automatic_notch_spauto": {
+    "subtitle": "subtitles.railbrakes.automatic_notch_spauto",
+    "sounds": [{"name": "railbrakes:automatic_notch_spauto"}]
+  },
+  "automatic_notch_pauto": {
+    "subtitle": "subtitles.railbrakes.automatic_notch_pauto",
+    "sounds": [{"name": "railbrakes:automatic_notch_pauto"}]
+  },
+  "automatic_notch_c1": {
+    "subtitle": "subtitles.railbrakes.automatic_notch_c1",
+    "sounds": [{"name": "railbrakes:automatic_notch_c1"}]
+  },
+  "abbstart": {
+    "subtitle": "subtitles.railbrakes.abbstart",
+    "sounds": [{"name": "railbrakes:abbstart", "preload": true}]
+  },
+  "abbloop": {
+    "subtitle": "subtitles.railbrakes.abbloop",
+    "sounds": [{"name": "railbrakes:abbloop", "preload": true}]
+  },
+  "abbstop": {
+    "subtitle": "subtitles.railbrakes.abbstop",
+    "sounds": [{"name": "railbrakes:abbstop", "preload": true}]
+  },
+  "atswarn_start": {
+    "subtitle": "subtitles.railbrakes.atswarn_start",
+    "sounds": [{"name": "railbrakes:atswarn_start", "preload": true}]
+  },
+  "atswarn_loop": {
+    "subtitle": "subtitles.railbrakes.atswarn_loop",
+    "sounds": [{"name": "railbrakes:atswarn_loop", "preload": true}]
+  },
+  "atswarn_change": {
+    "subtitle": "subtitles.railbrakes.atswarn_change",
+    "sounds": [{"name": "railbrakes:atswarn_change", "preload": true}]
+  },
+  "atswarn_loop2": {
+    "subtitle": "subtitles.railbrakes.atswarn_loop2",
+    "sounds": [{"name": "railbrakes:atswarn_loop2", "preload": true}]
+  },
+  "atswarn_stop": {
+    "subtitle": "subtitles.railbrakes.atswarn_stop",
+    "sounds": [{"name": "railbrakes:atswarn_stop", "preload": true}]
+  },
+  "shortwhisle": {
+    "subtitle": "subtitles.railbrakes.shortwhisle",
+    "sounds": [{"name": "railbrakes:shortwhisle", "preload": true}]
+  },
+  "longwhisle_start": {
+    "subtitle": "subtitles.railbrakes.longwhisle_start",
+    "sounds": [{"name": "railbrakes:longwhisle_start", "preload": true}]
+  },
+  "longwhisle_loop": {
+    "subtitle": "subtitles.railbrakes.longwhisle_loop",
+    "sounds": [{"name": "railbrakes:longwhisle_loop", "preload": true}]
+  },
+  "longwhisle_stop": {
+    "subtitle": "subtitles.railbrakes.longwhisle_stop",
+    "sounds": [{"name": "railbrakes:longwhisle_stop", "preload": true}]
+  },
+  "horn_start": {
+    "subtitle": "subtitles.railbrakes.horn_start",
+    "sounds": [{"name": "railbrakes:horn_start", "preload": true}]
+  },
+  "horn_loop": {
+    "subtitle": "subtitles.railbrakes.horn_loop",
+    "sounds": [{"name": "railbrakes:horn_loop", "preload": true}]
+  },
+  "horn_stop": {
+    "subtitle": "subtitles.railbrakes.horn_stop",
+    "sounds": [{"name": "railbrakes:horn_stop", "preload": true}]
+  },
+  "steamhorn_start": {
+    "subtitle": "subtitles.railbrakes.steamhorn_start",
+    "sounds": [{"name": "railbrakes:steamhorn_start", "preload": true}]
+  },
+  "steamhorn_loop": {
+    "subtitle": "subtitles.railbrakes.steamhorn_loop",
+    "sounds": [{"name": "railbrakes:steamhorn_loop", "preload": true}]
+  },
+  "steamhorn_stop": {
+    "subtitle": "subtitles.railbrakes.steamhorn_stop",
+    "sounds": [{"name": "railbrakes:steamhorn_stop", "preload": true}]
+  }
+}

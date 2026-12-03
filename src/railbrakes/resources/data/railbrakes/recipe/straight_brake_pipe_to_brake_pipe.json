@@ -1,0 +1,7 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [
+    { "item": "railbrakes:straight_brake_pipe" }
+  ],
+  "result": { "id": "railbrakes:brake_pipe", "count": 1 }
+}

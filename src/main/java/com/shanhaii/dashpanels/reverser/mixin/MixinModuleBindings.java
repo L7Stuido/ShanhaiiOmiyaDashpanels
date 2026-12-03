@@ -52,6 +52,8 @@ public abstract class MixinModuleBindings implements ModuleBindings {
     private void controls$rebuildConfig() {
         ModuleConfig.Builder builder = new ModuleConfig.Builder();
         for (ModuleConfigValue<?, ?> value : config.getValues()) {
+            if ((Object)this instanceof com.shanhaii.dashpanels.reverser.content.TrainControlModule
+                    && !value.getId().equals("offset") && !value.getId().equals("rotation")) continue;
             if (value.getId().startsWith("control_key_")) {
                 continue;
             }

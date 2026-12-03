@@ -1,0 +1,500 @@
+package com.shanhaii.dashpanels.reverser.content;
+
+import moth.boxxed.panels.api.module.Module;
+import moth.boxxed.panels.content.modules.PushButtonModule;
+import moth.boxxed.panels.content.modules.SwitchModule;
+import moth.boxxed.panels.content.modules.key_switch.KeySwitchModule;
+import moth.boxxed.panels.content.modules.momentary_switch.MomentarySwitchModule;
+import com.shanhaii.dashpanels.reverser.traction.PhysicalTraction;
+import net.minecraft.server.level.ServerLevel;
+import org.joml.Vector3d;
+import java.util.*;
+
+/** One authoritative transmitter per connected set of vehicle bodies, with no relay feedback. */
+public final class TrainControlNetwork {
+    private static final Map<ServerLevel, Set<Module>> DRIVEN = new WeakHashMap<>();
+    public record View(List<Module> local, List<Module> source, Set<Module> controllable,
+                       Set<Module> modeSelectors, TrainControlModule transmitter, int vehicles, int doorAlignment) {
+        public View { local=List.copyOf(local);source=List.copyOf(source);controllable=Set.copyOf(controllable);modeSelectors=Set.copyOf(modeSelectors); }
+    }
+    private static final Map<ServerLevel, Map<TrainControlModule, View>> VIEWS = new WeakHashMap<>();
+    private static final class Vehicle {
+        List<TrainControlModule> isolated = List.of();
+        final List<Module> modules = new ArrayList<>();
+        final List<TrainControlModule> controllers = new ArrayList<>();
+    }
+    private TrainControlNetwork() { }
+    public static void clear() { CabOutputAuthority.clear(); com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.clear(); com.shanhaii.dashpanels.reverser.traction.TrainDynamicsSampler.clear(); com.shanhaii.omiyadashpanels.operations.AutomaticDriving.clear(); com.shanhaii.omiyadashpanels.operations.ControllerTrainIdentity.clear(); DRIVEN.clear(); VIEWS.clear(); TrainControlMonitor.clear(); }
+    public static void forget(ServerLevel level) { CabOutputAuthority.forget(level); com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.forget(level); com.shanhaii.dashpanels.reverser.traction.TrainDynamicsSampler.forget(level); DRIVEN.remove(level); VIEWS.remove(level); }
+    public static View view(ServerLevel level, TrainControlModule controller) {
+        return VIEWS.getOrDefault(level, Map.of()).get(controller);
+    }
+    public static boolean locked(Module module) {
+        return CabOutputAuthority.locked(module) || remotelyDriven(module);
+    }
+    /** Neutral key insertion/removal prepares a standby cab; it never grants output authority. */
+    public static boolean keyInteractionLocked(Module module) {
+        boolean neutralStandby = CabOutputAuthority.access(module) == CabOutputAuthority.Access.STANDBY
+                && (module instanceof KeyedReverserModule reverser && reverser.getPosition() == 0
+                || module instanceof SingleValveModule valve && (valve.isEmpty() || valve.getPosition() == SingleValveModule.RUNNING_POSITION)
+                || module instanceof MultiValveModule valve && (valve.isEmpty() || valve.getPosition() == MultiValveModule.RECONNECT_POSITION));
+        return remotelyDriven(module) || CabOutputAuthority.locked(module) && !neutralStandby;
+    }
+    /** Permit only the extraction slide at the valve's safe detent, never rotation/engagement. */
+    public static boolean standbyValvePreparation(Module module, net.minecraft.nbt.CompoundTag tag) {
+        if (CabOutputAuthority.access(module) != CabOutputAuthority.Access.STANDBY || keyInteractionLocked(module)
+                || tag.getBoolean("engaged") || !tag.getBoolean("controller_slid_out")) return false;
+        return module instanceof SingleValveModule && tag.getInt("position") == SingleValveModule.RUNNING_POSITION
+                || module instanceof MultiValveModule && tag.getInt("position") == MultiValveModule.RECONNECT_POSITION;
+    }
+    private static boolean remotelyDriven(Module module) {
+        return com.shanhaii.omiyadashpanels.operations.AutomaticCoupling.owns(module) || com.shanhaii.omiyadashpanels.operations.AutomaticDriving.owns(module) || module != null && CouplingPanels.root(module) instanceof ServerLevel level
+                && DRIVEN.getOrDefault(level, Set.of()).contains(module);
+    }
+    private static Map<String, Set<String>> vehicleGraph(ServerLevel level, Set<String> vehicleIds) {
+        Map<String, Set<String>> graph = new LinkedHashMap<>();
+        for (String id : vehicleIds) graph.put(id, new LinkedHashSet<>());
+        for (var link : CouplingNetworkSavedData.links(level)) {
+            var a = CouplingNetworkSavedData.resolve(level.getServer(), link.first());
+            var b = CouplingNetworkSavedData.resolve(level.getServer(), link.second());
+            if (a == null || b == null || !a.isCoverOpen() || !b.isCoverOpen()) continue;
+            String av = CouplingPanels.vehicle(a), bv = CouplingPanels.vehicle(b);
+            graph.computeIfAbsent(av, ignored -> new LinkedHashSet<>()).add(bv);
+            graph.computeIfAbsent(bv, ignored -> new LinkedHashSet<>()).add(av);
+        }
+        com.shanhaii.dashpanels.reverser.compat.ElectricCouplerCompat.addToGraph(level, graph);
+        return graph;
+    }
+
+    /** Carry the heading around curves one trainline connection at a time. */
+    private static Map<String, Vector3d> doorHeadings(Map<String, Set<String>> graph, Map<String, Vehicle> vehicles,
+                                                      String source, Vector3d forward) {
+        Map<String, Vector3d> headings = new HashMap<>();
+        headings.put(source, forward);
+        var pending = new ArrayDeque<String>();
+        pending.add(source);
+        while (!pending.isEmpty()) {
+            String from = pending.remove();
+            for (String to : graph.getOrDefault(from, Set.of())) {
+                if (headings.containsKey(to)) continue;
+                Vector3d direction = headings.get(from);
+                Vehicle vehicle = vehicles.get(to);
+                if (vehicle != null) {
+                    var axis = vehicle.controllers.stream().map(PhysicalTraction::worldForward)
+                            .filter(Objects::nonNull).findFirst().orElse(null);
+                    if (axis != null) {
+                        int alignment = DoorControls.alignment(direction, axis);
+                        if (alignment == 0) continue;
+                        direction = axis.mul(alignment);
+                    }
+                }
+                headings.put(to, direction);
+                pending.add(to);
+            }
+        }
+        return headings;
+    }
+
+    /** The opposite end of a connected multiple-unit consists receives the matching marker light. */
+    static Set<String> oppositeTerminalVehicles(Map<String, Set<String>> graph, Set<String> component,
+                                                String source) {
+        if (source == null || !component.contains(source)) return Set.of();
+        Map<String, Integer> distances = new HashMap<>();
+        var pending = new ArrayDeque<String>();
+        distances.put(source, 0);
+        pending.add(source);
+        while (!pending.isEmpty()) {
+            String from = pending.remove();
+            for (String to : graph.getOrDefault(from, Set.of())) {
+                if (!component.contains(to) || distances.containsKey(to)) continue;
+                distances.put(to, distances.get(from) + 1);
+                pending.add(to);
+            }
+        }
+
+        int farthest = -1;
+        Set<String> targets = new LinkedHashSet<>();
+        for (var entry : distances.entrySet()) {
+            String vehicle = entry.getKey();
+            if (vehicle.equals(source)) continue;
+            long neighbors = graph.getOrDefault(vehicle, Set.of()).stream()
+                    .filter(component::contains).count();
+            if (neighbors > 1) continue;
+            int distance = entry.getValue();
+            if (distance > farthest) {
+                farthest = distance;
+                targets.clear();
+            }
+            if (distance == farthest) targets.add(vehicle);
+        }
+        if (!targets.isEmpty()) return Set.copyOf(targets);
+
+        for (var entry : distances.entrySet()) {
+            if (entry.getKey().equals(source)) continue;
+            if (entry.getValue() > farthest) {
+                farthest = entry.getValue();
+                targets.clear();
+            }
+            if (entry.getValue() == farthest) targets.add(entry.getKey());
+        }
+        return Set.copyOf(targets);
+    }
+    public static void tick(ServerLevel level) {
+        Map<String, Vehicle> vehicles = new LinkedHashMap<>();
+        for (var panel : CouplingPanels.loaded(level)) for (Module module : panel.getModules().values()) {
+            Vehicle vehicle = vehicles.computeIfAbsent(CouplingPanels.vehicle(module), ignored -> new Vehicle());
+            vehicle.modules.add(module);
+            if (module instanceof TrainControlModule controller) {
+                controller.refreshSwitch(level);
+                vehicle.controllers.add(controller);
+            }
+        }
+        com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.synchronizeControllers(
+                vehicles.values().stream().flatMap(v->v.controllers.stream()).toList());
+        Set<Module> nextDriven = Collections.newSetFromMap(new IdentityHashMap<>());
+        Map<TrainControlModule, View> nextViews = new IdentityHashMap<>();
+        Set<Module> modeSelectors = modeSelectors(level, vehicles.values());
+        Map<Module, CabOutputAuthority.Access> permissions = new IdentityHashMap<>();
+        Map<Module, Module> localDoorOutputs = new IdentityHashMap<>();
+        Set<ModuleInstanceKey> activeTransmitters = new HashSet<>();
+        Set<UUID> heldBodies = new HashSet<>();
+        for (Vehicle vehicle : vehicles.values()) if (!vehicle.controllers.isEmpty()) {
+            var body = CouplingPanels.body(vehicle.controllers.getFirst());
+            if (body != null) {
+                heldBodies.add(body.getUniqueId());
+                var boundPanels = com.shanhaii.omiyadashpanels.cab.CabBindings.get(level).boundPanelPositions(body.getUniqueId());
+                for (var module : vehicle.modules) {
+                    permissions.put(module, boundPanels.contains(module.getParentPos())
+                            ? CabOutputAuthority.Access.STANDBY : CabOutputAuthority.Access.LOCAL);
+                }
+            }
+        }
+        var graph = vehicleGraph(level, vehicles.keySet());
+        for (Set<String> component : CouplingGraph.components(graph)) {
+            List<TrainControlModule> transmitters = new ArrayList<>();
+            boolean duplicateCab = false;
+            for (String id : component) {
+                Vehicle vehicle = vehicles.get(id);
+                if (vehicle == null) continue;
+                if(vehicle.controllers.size()>1&&CouplingPanels.body(vehicle.controllers.getFirst())==null)duplicateCab=true;
+                Map<java.util.UUID,Integer> cabCounts = new HashMap<>();
+                for (var controller : vehicle.controllers) {
+                    var cab = com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.cab(controller);
+                    if (cab != null && cabCounts.merge(cab.id, 1, Integer::sum) > 1) duplicateCab = true;
+                }
+                vehicle.isolated = vehicle.controllers.stream().filter(TrainControlModule::isolateRequested)
+                        .filter(c -> !PhysicalTraction.cabModules(c, vehicle.modules).isEmpty()).toList();
+                if (!vehicle.isolated.isEmpty()) {
+                    vehicle.controllers.forEach(TrainControlModule::inhibitTransmitter);
+                    continue;
+                }
+                vehicle.controllers.stream().filter(c -> c.isTransmitter()
+                        && !com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.cabModules(c, vehicle.modules).isEmpty())
+                        .forEach(transmitters::add);
+            }
+            // Multiple controllers on one body are valid when they belong to different
+            // cabs. Duplicate cab ownership or multiple transmitters still conflict.
+            boolean duplicate = duplicateCab || transmitters.size() > 1;
+            boolean active = CouplingGraph.canTransmit(transmitters.size(), duplicate);
+            TrainControlModule sourceController = active ? transmitters.getFirst() : null;
+            Vehicle source = sourceController == null ? null : vehicles.get(CouplingPanels.vehicle(sourceController));
+            Set<String> lightEndpoints = oppositeTerminalVehicles(graph, component,
+                    sourceController == null ? null : CouplingPanels.vehicle(sourceController));
+            List<Module> sourceModules = sourceController == null ? List.of()
+                    : com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.cabModules(sourceController, source.modules);
+            boolean armed = sourceController != null && (CouplingPanels.body(sourceController) == null
+                    || CabOutputAuthority.arm(level, sourceController, sourceModules));
+            var allCars=component.stream().map(vehicles::get).filter(Objects::nonNull).toList();
+            var connected=allCars.stream().filter(v->v.isolated.isEmpty()).toList();
+            updateAts(level,armed?sourceController:null,connected,allCars,component.size()==allCars.size());
+            for(String vehicleId:component){
+                var vehicle=vehicles.get(vehicleId);
+                if(vehicle!=null&&!vehicle.isolated.isEmpty())updateAts(level,null,List.of(vehicle),List.of(vehicle),true);
+            }
+            if (sourceController != null) activeTransmitters.add(ModuleInstanceKey.of(sourceController));
+            /*
+             * sourceModules is already scoped to the cab bound to the active
+             * transmitter.  Do not apply a second transient player-session
+             * gate here: a controller can be driven directly from its bound
+             * panel (and a receiver must still be able to discover that
+             * panel) even when no keyboard/seat session has been opened.
+             * Mode selectors are excluded by index() below, so this does not
+             * forward 本务/重联 switches.
+             */
+            List<Module> sourceActive = armed ? List.copyOf(sourceModules) : List.of();
+            if (armed && sourceController.previouslyReceiving()) {
+                sourceActive.stream().filter(m -> !modeSelectors.contains(m) && DoorControls.key(m) != null)
+                        .forEach(DoorControls::release);
+            }
+            Map<String, List<Module>> sources = index(sourceActive, modeSelectors);
+            Integer sign = armed ? PhysicalTraction.reverserSign(sourceController, sourceActive) : null;
+            int travelSign = sign == null ? 0 : sourceController.rememberTravelSign(sign);
+            var travelForward = armed ? PhysicalTraction.worldForward(sourceController) : null;
+            if (travelForward != null && travelSign != 0) travelForward.mul(travelSign);
+            var headings = travelForward != null && travelSign != 0 && sources.keySet().stream().anyMatch(k -> k.startsWith("door:"))
+                    ? doorHeadings(graph, vehicles, CouplingPanels.vehicle(sourceController), travelForward) : Map.<String, Vector3d>of();
+            if (armed) {
+                for (var entry : sources.entrySet()) {
+                    if (!entry.getKey().startsWith("door:")) continue;
+                    entry.getValue().forEach(m -> permissions.put(m, CabOutputAuthority.Access.LOCAL));
+                    if (travelSign > 0) continue;
+                    Module opposite = CouplingControls.agreedSource(sources.getOrDefault(
+                            DoorControls.sourceKey(entry.getKey(), travelSign), List.of()));
+                    for (var target : entry.getValue()) {
+                        localDoorOutputs.put(target, opposite != null && CouplingControls.compatible(opposite, target)
+                                && CouplingControls.ready(target) ? opposite : null);
+                    }
+                }
+            }
+            for (String id : component) {
+                Vehicle vehicle = vehicles.get(id);
+                if (vehicle == null || vehicle.controllers.isEmpty()) continue;
+                boolean receivingBody = active && armed && vehicle != source && vehicle.isolated.isEmpty();
+                var receiver = receivingBody ? com.shanhaii.dashpanels.reverser.traction.PhysicalTraction
+                        .receiverController(vehicle.controllers, travelForward, sign == null || sign == 0) : null;
+                for (TrainControlModule controller : vehicle.controllers) {
+                    // A receiving controller may be a panel-only endpoint.  Keep
+                    // the receiver scope aligned with the physical traction
+                    // backend so a receiver without a uniquely bound cab can
+                    // still consume the source trainline.
+                    List<Module> controllable = receivingBody
+                            ? com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.receiverModules(controller, vehicle.modules)
+                            : com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.cabModules(controller, vehicle.modules);
+                    boolean isolated = vehicle.isolated.size() == 1 && vehicle.isolated.contains(controller);
+                    boolean receiving = receivingBody && controller == receiver;
+                    int doorAlignment = receiving ? DoorControls.alignment(headings.get(id), PhysicalTraction.worldForward(controller)) : 0;
+                    int matched = 0, rejected = 0;
+                    if (receiving) {
+                        for (var entry : index(controllable, modeSelectors).entrySet()) {
+                            var targets = entry.getValue();
+                            boolean door = entry.getKey().startsWith("door:");
+                            boolean trainLight = isTrainLightRole(entry.getKey());
+                            if (trainLight && !lightEndpoints.contains(id)) continue;
+                            if (door) targets.forEach(m -> permissions.put(m, CabOutputAuthority.Access.STANDBY));
+                            var candidates = sources.getOrDefault(sourceKey(entry.getKey(), doorAlignment), List.of());
+                            Module leader = CouplingControls.agreedSource(candidates);
+                            if (leader == null) {
+                                rejected += targets.size();
+                                if (door) targets.forEach(DoorControls::release);
+                                else if (controller.previouslyReceiving()) targets.forEach(CouplingControls::release);
+                                continue;
+                            }
+                            for (Module target : targets) {
+                                if(com.shanhaii.omiyadashpanels.operations.AutomaticCoupling.owns(target)){nextDriven.add(target);continue;}
+                                if (CouplingControls.copyForNetwork(leader, target)) {
+                                    nextDriven.add(target); matched++;
+                                    if (door) permissions.put(target, CabOutputAuthority.Access.REMOTE);
+                                } else {
+                                    rejected++;
+                                    if (door) DoorControls.release(target);
+                                    else if (controller.previouslyReceiving()) CouplingControls.release(target);
+                                }
+                            }
+                        }
+                    } else if (controller.previouslyReceiving()) {
+                        // Also covers a world restart: release only this cab's controls.
+                        controllable.stream().filter(m -> !modeSelectors.contains(m)).forEach(TrainControlNetwork::releaseReceiver);
+                    }
+                    if((active || CouplingPanels.body(controller)!=null) && !controllable.isEmpty() && !isolated && controller != sourceController && controller != receiver) {
+                        // The inactive end must not leave a second traction/direction output asserted.
+                        for(var module:controllable) {
+                            if(modeSelectors.contains(module))continue;
+                            CouplingControls.release(module);
+                            if(module instanceof KeyedReverserModule)CouplingControls.command(module,0);
+                        }
+                    }
+                    boolean controllerTransmitter = transmitters.contains(controller);
+                    int status = controllable.isEmpty() ? TrainControlModule.WAITING
+                            : isolated ? TrainControlModule.ISOLATED
+                            : vehicle.isolated.size() > 1 || duplicate ? TrainControlModule.CONFLICT
+                            : !active || !armed ? TrainControlModule.WAITING
+                            : receiving ? TrainControlModule.RECEIVING
+                            : controllerTransmitter ? TrainControlModule.TRANSMITTING : TrainControlModule.WAITING;
+                    controller.updateStatus(status, controllable.size(), matched, rejected);
+                    if (CouplingPanels.body(controller) != null) {
+                        if (controller == sourceController) for (var module : controllable)
+                            permissions.put(module, armed ? CabOutputAuthority.Access.LOCAL : CabOutputAuthority.Access.ARMING);
+                        if (isolated) for (var module : controllable) permissions.put(module, CabOutputAuthority.Access.LOCAL);
+                        if (receiving) for (var module : controllable) if (nextDriven.contains(module))
+                            permissions.put(module, CabOutputAuthority.Access.REMOTE);
+                        if (isolated || status == TrainControlModule.TRANSMITTING || status == TrainControlModule.RECEIVING && matched > 0)
+                            heldBodies.remove(CouplingPanels.body(controller).getUniqueId());
+                    }
+                    Set<Module> scoped = Collections.newSetFromMap(new IdentityHashMap<>());
+                    scoped.addAll(controllable);
+                    nextViews.put(controller, new View(List.copyOf(vehicle.modules),
+                            vehicle.isolated.isEmpty() ? List.copyOf(sourceActive) : List.of(), scoped, modeSelectors,
+                            active && vehicle.isolated.isEmpty() ? sourceController : null, component.size(),
+                            receiving ? doorAlignment : 1));
+                }
+            }
+        }
+        for (Module old : DRIVEN.getOrDefault(level, Set.of())) {
+            if (!nextDriven.contains(old) && old.parentBlockEntity != null && !old.parentBlockEntity.isRemoved()) {
+                if (!modeSelectors.contains(old)) releaseReceiver(old);
+            }
+        }
+        DRIVEN.put(level, nextDriven);
+        VIEWS.put(level, nextViews);
+        CabOutputAuthority.commit(level, permissions, modeSelectors, activeTransmitters, heldBodies, localDoorOutputs);
+        com.shanhaii.omiyadashpanels.operations.AutomaticDriving.tick(level);
+        com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.tick(level);
+        com.shanhaii.omiyadashpanels.operations.TimetableRecorder.tick(level);
+    }
+    private static void updateAts(ServerLevel level,TrainControlModule lead,List<Vehicle> cars,List<Vehicle> consist,boolean complete){
+        var desks=cars.stream().flatMap(v->v.controllers.stream()).toList();
+        if(desks.isEmpty())return;
+        boolean confirm=false,reset=false;
+        for(var c:desks){
+            boolean press=c.takeConfirm(),restore=c.takeReset();
+            if(c==lead){confirm=press;reset=restore;}
+        }
+        var desk=lead==null?desks.getFirst():lead;
+        if (lead != null ? !lead.atsEnabled() || !lead.internalAts() : desks.stream().noneMatch(c->c.atsEnabled() && c.internalAts())) {
+            for (var c : desks) if (c.protection.switchOff()) c.parentBlockEntity.setChanged();
+            return;
+        }
+        boolean enabled=lead!=null&&lead.internalAts();
+        var protection=desk.protection;
+        for(var other:desks)if(other.protection.phase().ordinal()>protection.phase().ordinal())
+            protection.copyFrom(other.protection);
+        if(!enabled && desks.stream().noneMatch(c->c.protection.needsStandbyUpdate()))return;
+        var physical=enabled?com.shanhaii.omiyadashpanels.operations.AutomaticDriving.atsSample(level,lead):null;
+        var signals=jp.omiyalab.omiyasignals.SignalRuntimeAccess.provider();
+        var signal=physical==null?null:signals.signalForTrain(physical);
+        boolean located=physical!=null&&physical.edgeId()!=null&&!physical.edgeId().isBlank();
+        boolean bypass=false;
+        if(enabled){
+            var run=com.shanhaii.omiyadashpanels.operations.CabNavigation.matchingRun(level,desk);
+            if(run!=null && run.ignoreMissingSignal){
+                var ops=com.shanhaii.omiyadashpanels.operations.RailwayOperations.get(level.getServer());
+                bypass=ops.permitsMissing(run,physical,signal);
+            }
+        }
+        boolean stopped=complete;
+        if(reset)for(var car:consist){
+            var m=car.modules.isEmpty()?null:car.modules.getFirst();
+            var body=m==null?null:CouplingPanels.body(m);
+            stopped &= body!=null&&dev.ryanhcode.sable.Sable.HELPER.getVelocity(level,body,m.getParentPos().getCenter()).length()<.05;
+        }
+        var leadBody=lead==null?null:CouplingPanels.body(lead);
+        boolean moving=leadBody!=null&&dev.ryanhcode.sable.Sable.HELPER.getVelocity(level,leadBody,lead.getParentPos().getCenter()).length()>=.05;
+        if(protection.tick(enabled,signal,moving,bypass,located,confirm,reset,stopped,consist.stream().flatMap(v->v.controllers.stream()).anyMatch(TrainControlModule::emergencyInput)))
+            desk.parentBlockEntity.setChanged();
+        for(var c:desks)if(c!=desk&&c.protection.copyFrom(protection))c.parentBlockEntity.setChanged();
+    }
+    private static void releaseReceiver(Module target) {
+        if (DoorControls.key(target) != null) DoorControls.release(target);
+        else CouplingControls.release(target);
+    }
+
+    /** A mode switch must remain local; forwarding it would turn receivers into transmitters. */
+    private static Set<Module> modeSelectors(ServerLevel level, Collection<Vehicle> vehicles) {
+        record Channel(long position, String name) { }
+        Set<Channel> modeInputs = new HashSet<>();
+        for (Vehicle vehicle : vehicles) for (TrainControlModule controller : vehicle.controllers) {
+            for(String localInput:List.of(TrainControlModule.ISOLATE,TrainControlModule.EMERGENCY,TrainControlModule.ACKNOWLEDGE,TrainControlModule.ATS_CONFIRM,TrainControlModule.ATS_RESET,TrainControlModule.ATS_ENABLE,TrainControlModule.RECORD))modeInputs.add(new Channel(controller.getParentPos().asLong(),edn.lakeopossmc.drivebysable.compat.dashpanels.DashPanelCableBridge.channelName(controller.getName(),localInput)));
+            modeInputs.add(new Channel(controller.getParentPos().asLong(),edn.lakeopossmc.drivebysable.compat.dashpanels.DashPanelCableBridge.channelName(controller.getName(),TrainControlModule.AUTO_MODE)));
+            modeInputs.add(new Channel(controller.getParentPos().asLong(),
+                    edn.lakeopossmc.drivebysable.compat.dashpanels.DashPanelCableBridge
+                            .channelName(controller.getName(), TrainControlModule.SWITCH)));
+        }
+        Set<Channel> sources = new HashSet<>();
+        edn.lakeopossmc.drivebysable.cable.CableNetworkManager.get(level).getNetwork().forEach((position, channels) ->
+                channels.forEach((name, sinks) -> {
+                    if (sinks.stream().anyMatch(sink -> sink.isModule()
+                            && modeInputs.contains(new Channel(sink.position(), sink.sinkChannel())))) {
+                        sources.add(new Channel(position, name));
+                    }
+                }));
+        Set<Module> result = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (Vehicle vehicle : vehicles) for (Module module : vehicle.modules) {
+            // A user-named lead/MU switch is a local mode selector even when it
+            // has not yet been wired to the total controller. Forwarding it by
+            // name would let a receiver feed its own mode signal back into the
+            // connected control network.
+            if (namedModeSelector(module)
+                    || sources.stream().anyMatch(source -> source.position() == module.getParentPos().asLong()
+                    && (source.name().equals(module.getName()) || source.name().startsWith(module.getName() + " - "))))
+                result.add(module);
+        }
+        return result;
+    }
+
+    private static boolean namedModeSelector(Module module) {
+        if (!(module instanceof SwitchModule || module instanceof MomentarySwitchModule
+                || module instanceof KeySwitchModule || module instanceof PushButtonModule
+                || module instanceof BlackSwitchModule || module instanceof ATSButtonModule)) return false;
+        String name = module.getName();
+        if (name == null || name.isBlank()) return false;
+        return name.contains("本务") || name.contains("本務") || name.contains("重联") || name.contains("重聯");
+    }
+
+    private static Map<String, List<Module>> index(List<Module> modules, Set<Module> excluded) {
+        Map<String, List<Module>> result = new LinkedHashMap<>();
+        for (Module module : modules) {
+            if (excluded.contains(module) || !CouplingControls.supported(module)) continue;
+            for (String key : matchKeys(module)) result.computeIfAbsent(key, ignored -> new ArrayList<>()).add(module);
+        }
+        return result;
+    }
+
+    private static String sourceKey(String targetKey, int doorAlignment) {
+        if ("role:headlight".equals(targetKey)) return "role:taillight";
+        if ("role:taillight".equals(targetKey)) return "role:headlight";
+        return DoorControls.sourceKey(targetKey, doorAlignment);
+    }
+
+    private static boolean isTrainLightRole(String role) {
+        return "role:headlight".equals(role) || "role:taillight".equals(role);
+    }
+
+    /**
+     * Normal controls remain name-addressed. Driving handles use role keys so
+     * renamed A/B-end controls still represent the same physical function.
+     * Head and tail lights use separate keys and cross-match at the far end.
+     */
+    static List<String> matchKeys(Module module) {
+        String door = DoorControls.key(module);
+        if (door != null) return List.of(door);
+        String role = keywordRole(module);
+        if (role != null) return List.of(role);
+        return List.of("name:" + module.getName());
+    }
+
+    /**
+     * Driving handles are physically equivalent even when a copied cab was
+     * renamed with an A/B end prefix.  Keep the type checks for normal
+     * installations and accept the explicit Chinese/English function words
+     * for copied or third-party handles whose module type differs.
+     */
+    private static String keywordRole(Module module) {
+        if (PhysicalTraction.throttle(module)) return "role:traction";
+        if (isBrakeRole(module)) return "role:brake";
+        if (module instanceof KeyedReverserModule || module instanceof ReverserControllerModule)
+            return "role:reverser";
+        if (module == null || !CouplingControls.supported(module)) return null;
+        String name = module.getName() == null ? "" : module.getName().toLowerCase(Locale.ROOT);
+        if (CouplingControls.read(module) instanceof Boolean) {
+            String lightName = name.replace(" ", "").replace("_", "").replace("-", "");
+            if (containsAny(lightName, "车头灯", "車頭燈", "前照灯", "前照燈", "头灯", "頭燈",
+                    "headlight", "frontlight", "headlamp", "frontlamp")) return "role:headlight";
+            if (containsAny(lightName, "车尾灯", "車尾燈", "尾灯", "尾燈", "尾标灯", "尾標燈",
+                    "taillight", "rearlight", "taillamp", "rearlamp", "markerlight")) return "role:taillight";
+        }
+        if (containsAny(name, "牵引", "牵引器", "throttle", "traction")) return "role:traction";
+        if (containsAny(name, "制动", "刹车", "brake")) return "role:brake";
+        if (containsAny(name, "换向", "方向", "reverser")) return "role:reverser";
+        return null;
+    }
+
+    private static boolean containsAny(String value, String... words) {
+        for (String word : words) if (value.contains(word)) return true;
+        return false;
+    }
+
+    private static boolean isBrakeRole(Module module) {
+        return module instanceof MultiValveModule || module instanceof SingleValveModule
+                || module instanceof MNotchControllerModule notch && !notch.isThrottle();
+    }
+}

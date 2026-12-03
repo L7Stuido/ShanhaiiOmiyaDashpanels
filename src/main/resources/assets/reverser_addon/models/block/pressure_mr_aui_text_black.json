@@ -1,0 +1,7 @@
+{
+  "parent": "reverser_addon:block/pressure_mr_aui_text",
+  "textures": {
+    "0": "reverser_addon:block/pressure_mr_aui_base_black",
+    "particle": "reverser_addon:block/pressure_mr_aui_base_black"
+  }
+}

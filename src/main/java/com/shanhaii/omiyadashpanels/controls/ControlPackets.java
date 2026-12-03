@@ -14,18 +14,18 @@ import java.util.function.Consumer;
 
 public final class ControlPackets {
     public static final int MAX_INPUTS = 64;
-    public static Consumer<Boolean> clientSessionHandler = active -> {};
+    public static Consumer<Session> clientSessionHandler = active -> {};
 
     private ControlPackets() {}
 
     public static void register(RegisterPayloadHandlersEvent event) {
-        var registrar = event.registrar("controls_1");
+        var registrar = event.registrar("controls_2");
         registrar.playToServer(Select.TYPE, Select.CODEC, (packet, context) ->
                 context.enqueueWork(() -> ControlSessions.select((ServerPlayer) context.player(), packet.pos())));
         registrar.playToServer(Frame.TYPE, Frame.CODEC, (packet, context) ->
                 context.enqueueWork(() -> ControlSessions.receive((ServerPlayer) context.player(), packet)));
         registrar.playToClient(Session.TYPE, Session.CODEC, (packet, context) ->
-                context.enqueueWork(() -> clientSessionHandler.accept(packet.active())));
+                context.enqueueWork(() -> clientSessionHandler.accept(packet)));
     }
 
     public record Select(BlockPos pos) implements CustomPacketPayload {
@@ -67,10 +67,12 @@ public final class ControlPackets {
         @Override public Type<Frame> type() { return TYPE; }
     }
 
-    public record Session(boolean active) implements CustomPacketPayload {
+    public record Session(boolean active, BlockPos anchor, boolean seated) implements CustomPacketPayload {
+        public Session(boolean active) { this(active, BlockPos.ZERO, false); }
         public static final Type<Session> TYPE = new Type<>(ReverserAddon.path("controls_session"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Session> CODEC = StreamCodec.of(
-                (buf, value) -> buf.writeBoolean(value.active), buf -> new Session(buf.readBoolean()));
+                (buf, value) -> { buf.writeBoolean(value.active); buf.writeBlockPos(value.anchor); buf.writeBoolean(value.seated); },
+                buf -> new Session(buf.readBoolean(), buf.readBlockPos(), buf.readBoolean()));
         @Override public Type<Session> type() { return TYPE; }
     }
 }

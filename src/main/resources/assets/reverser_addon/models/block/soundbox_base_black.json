@@ -1,0 +1,7 @@
+{
+  "parent": "reverser_addon:block/soundbox_base",
+  "textures": {
+    "0": "reverser_addon:block/soundbox_base_black",
+    "particle": "reverser_addon:block/soundbox_base_black"
+  }
+}

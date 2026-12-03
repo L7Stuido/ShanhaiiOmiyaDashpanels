@@ -18,6 +18,8 @@ import net.neoforged.fml.common.Mod;
 public class ReverserAddonClient {
     public ReverserAddonClient(IEventBus modEventBus) {
         com.shanhaii.omiyadashpanels.controls.client.ControlClient.register(modEventBus);
+        com.shanhaii.omiyadashpanels.cab.client.CabHud.register(modEventBus);
+        com.shanhaii.omiyadashpanels.cab.client.ParkingMarkerRenderer.register();
         ReverserPreloadedModels.init();
         modEventBus.addListener(PreLoadedModelHandler::registerAdditional);
         modEventBus.addListener(PreLoadedModelHandler::bakingCompleted);
@@ -26,13 +28,16 @@ public class ReverserAddonClient {
     }
 
     private static void registerBlockEntityRenderers(EntityRenderersEvent.RegisterRenderers event) {
+        event.registerBlockEntityRenderer(moth.boxxed.panels.index.PanelBlockEntities.PANEL.get(), c -> new com.shanhaii.dashpanels.reverser.content.client.UnifiedPanelRenderer<>());
+        event.registerBlockEntityRenderer(moth.boxxed.panels.index.PanelBlockEntities.WALL_PANEL.get(), c -> new com.shanhaii.dashpanels.reverser.content.client.UnifiedPanelRenderer<>());
+        event.registerBlockEntityRenderer(moth.boxxed.panels.index.PanelBlockEntities.CEILING_PANEL.get(), c -> new com.shanhaii.dashpanels.reverser.content.client.UnifiedPanelRenderer<>());
         event.registerBlockEntityRenderer(
                 ReverserBlockEntities.TRANSPARENT_WALL_PANEL.get(),
-                context -> new TransparentWallPanelRenderer()
+                context -> new com.shanhaii.dashpanels.reverser.content.client.UnifiedPanelRenderer<>()
         );
         event.registerBlockEntityRenderer(
                 ReverserBlockEntities.ELCONTROLLER.get(),
-                context -> new ELControllerRenderer()
+                context -> new com.shanhaii.dashpanels.reverser.content.client.UnifiedPanelRenderer<>()
         );
         event.registerBlockEntityRenderer(
                 ReverserBlockEntities.REVERSER_CLUTCH.get(),

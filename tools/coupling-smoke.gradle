@@ -1,0 +1,168 @@
+sourceSets {
+    couplingSmoke {
+        java.srcDir 'tools/smoke/java'
+        if (providers.gradleProperty('focusedDriveSmoke').isPresent()) {
+            java.include '**/CouplingSmoke.java', '**/CouplingExtensionsSmoke.java', '**/TractionSmoke.java',
+                    '**/RailwayTractionSmoke.java', '**/SignalLogicAssertions.java', '**/DriveValidationSmoke.java',
+                    '**/DrivingExecutionSmoke.java', '**/SignalIntervalSmoke.java', '**/GameWebTransportSmoke.java'
+        }
+        // The graphical panel/BP preview does not depend on the cab-scope fixture.
+        // Keep its stale region-file fixture out of this focused client compile.
+        if (providers.gradleProperty('panelPickingPreview').isPresent() || providers.gradleProperty('bpInteractionPreview').isPresent()) java.exclude '**/CabScopeSmoke.java'
+        if (providers.gradleProperty('panelPickingPreview').isPresent()) java.include '**/PanelPickingPreview.java', '**/Interaction196Preview.java', '**/Hose197Preview.java', '**/Electronic197Preview.java', '**/BpEditorPreview.java', '**/ModuleGizmoPreview.java', '**/CouplingSmoke.java'
+        if (providers.gradleProperty('bpInteractionPreview').isPresent()) java.exclude '**/*Smoke.java'
+        if (providers.gradleProperty('bpInteractionPreview').isPresent()) java.include '**/BpInteractionPreview.java'
+        if (!providers.gradleProperty('threeStationTrial').isPresent()) java.exclude '**/ThreeStationTrial.java', '**/ThreeStationClient.java', '**/YardTrial.java'
+        if (!providers.gradleProperty('electricCouplerJar').isPresent()) java.exclude '**/ElectricCouplerSmoke.java'
+        if (!providers.gradleProperty('photomancySmoke').isPresent()) java.exclude '**/PhotomancySmoke.java', '**/VehiclePackPreview.java'
+        if (!providers.gradleProperty('railwaySmoke').isPresent()) java.exclude '**/RailwayEquipmentSmoke.java', '**/RailwayTractionSmoke.java'
+        if (!providers.gradleProperty('railwaySmoke').isPresent() || !providers.gradleProperty('photomancySmoke').isPresent()) java.exclude '**/RailBrakesIntegrationSmoke.java', '**/LegacyRailBrakesBlueprintSmoke.java'
+        if (!providers.gradleProperty('railwaySmoke').isPresent() || !providers.gradleProperty('photomancySmoke').isPresent()) java.exclude '**/DbsBlueprintSmoke.java'
+        if (!providers.gradleProperty('blueprintFixtures').isPresent()) java.exclude '**/LegacyRailBrakesBlueprintSmoke.java'
+        if (!providers.gradleProperty('dbsFixtures').isPresent()) java.exclude '**/DbsSavedBlueprintSmoke.java'
+        if (!providers.gradleProperty('pantographSmoke').isPresent()) java.exclude '**/PantographSmoke.java', '**/PantographPreview.java'
+        resources.srcDir 'tools/smoke/resources'
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        runtimeClasspath += sourceSets.main.output + sourceSets.main.runtimeClasspath
+    }
+}
+def createRuntime = file('C:/Users/Administrator/.gradle/caches/modules-2/files-2.1/com.simibubi.create/create-1.21.1/6.0.10-280/62c085fd48fc84b62f88d7bc98b7c4206492c080/create-1.21.1-6.0.10-280.jar')
+dependencies {
+    if (providers.gradleProperty('ittPreview').isPresent()) {
+        def shaderMods = file('C:/Minecraft/.minecraft/versions/1.21.1SS43/mods')
+        couplingSmokeRuntimeOnly files(new File(shaderMods,'R_iris-neoforge-1.8.14-beta.1+mc1.21.1.jar'))
+    }
+    if (providers.gradleProperty('photomancySmoke').isPresent()) {
+        def targetMods = file('C:/Minecraft/.minecraft/versions/1.21.1SS43/mods')
+        couplingSmokeRuntimeOnly files(createRuntime,
+            new File(targetMods, 'sable-neoforge-1.21.1-2.0.6.jar'),
+            new File(targetMods, 'drivebysable-1.3.0-sable205-world-source-fix.jar'),
+            new File(targetMods, 'ldlib2-neoforge-1.21.1-2.2.24-all.jar'),
+            providers.gradleProperty('photomancyJar').getOrElse(new File(targetMods, 'sable-photomancy-1.0.27-hydraulic-blueprint-fix.jar').absolutePath))
+    } else {
+        couplingSmokeRuntimeOnly files(createRuntime, '.gradle-tmp/deps/sable.jar', '.gradle-tmp/deps/drivebysable.jar')
+    }
+}
+neoForge {
+    mods {
+        coupling_smoke { sourceSet sourceSets.couplingSmoke }
+        dbs_samples { sourceSet sourceSets.couplingSmoke }
+        cab_scope_smoke { sourceSet sourceSets.couplingSmoke }
+        bp_offset_audit { sourceSet sourceSets.couplingSmoke }
+        pantograph_smoke { sourceSet sourceSets.couplingSmoke }
+        railbrakes_nov8_smoke { sourceSet sourceSets.couplingSmoke }
+    }
+    runs {
+        couplingSmoke {
+            type = 'gameTestServer'
+            sourceSet = sourceSets.couplingSmoke
+            gameDirectory = project.file(providers.gradleProperty('smokeRunDirectory').getOrElse('build/coupling-smoke-run'))
+            systemProperty 'neoforge.enabledGameTestNamespaces', providers.gradleProperty('driveValidationSmoke').isPresent() ? 'drive_validation_smoke' : providers.gradleProperty('nov8Smoke').isPresent() ? 'railbrakes_nov8_smoke' : providers.gradleProperty('threeStationTrial').isPresent() ? (providers.gradleProperty('yardTrial').isPresent()?'yard_trial':'three_station_trial') : providers.gradleProperty('pantographSmoke').isPresent() ? 'pantograph_smoke' : providers.gradleProperty('bpOffsetAudit').isPresent() ? 'bp_offset_audit' : providers.gradleProperty('cabScopeSmoke').isPresent() ? 'cab_scope_smoke' : providers.gradleProperty('receiverTractionSmoke').isPresent() ? 'traction_receiver_smoke' : providers.gradleProperty('dbsSampleOnly').isPresent() ? 'dbs_samples' : 'coupling_smoke'
+            if (providers.gradleProperty('nov8Smoke').isPresent()) systemProperty 'railbrakes.nov8Fixtures', providers.gradleProperty('nov8Fixtures').get()
+            if (providers.gradleProperty('yardReload').isPresent()) systemProperty 'yardReload','true'
+            if (providers.gradleProperty('yardStartSave').isPresent()) systemProperty 'yardStartSave','true'
+            if (providers.gradleProperty('blueprintFixtures').isPresent()) systemProperty 'railbrakes.blueprintFixtures', providers.gradleProperty('blueprintFixtures').get()
+            if (providers.gradleProperty('dbsFixtures').isPresent()) systemProperty 'dbs.fixtures', providers.gradleProperty('dbsFixtures').get()
+            jvmArgument '-Xmx2G'
+        }
+    }
+}
+// A matching cached userdev config may be supplied when the Maven TLS endpoint is unavailable.
+if (providers.gradleProperty('couplingRunConfig').isPresent()) {
+    tasks.named('prepareCouplingSmokeRun') {
+        runTypeTemplatesSource.setFrom(file(providers.gradleProperty('couplingRunConfig').get()))
+    }
+}
+
+// Opt-in graphical fixture: isolated title-screen preview, screenshot, then clean exit.
+if (providers.gradleProperty('hudPreview').isPresent()) {
+    neoForge.runs {
+        hudPreview {
+            type = 'client'
+            sourceSet = sourceSets.couplingSmoke
+            gameDirectory = project.file(providers.gradleProperty('hudRunDirectory').getOrElse('build/hud-preview-run'))
+            if (providers.gradleProperty('yardTrial').isPresent()) systemProperty 'yardTrial','true'
+            if (providers.gradleProperty('threeStationTrial').isPresent()) systemProperty 'threeStationTrial','true'
+            else if (!providers.gradleProperty('worldBrakeLampPreview').isPresent()) systemProperty 'cabHudPreview', 'true'
+            if (providers.gradleProperty('worldBrakeLampPreview').isPresent()) systemProperty 'worldBrakeLampPreview', 'true'
+            if (providers.gradleProperty('dbsFixtures').isPresent()) systemProperty 'dbs.fixtures', providers.gradleProperty('dbsFixtures').get()
+            if (providers.gradleProperty('vehiclePreview').isPresent()) systemProperty 'vehiclePreview', 'true'
+            if (providers.gradleProperty('lampPreview').isPresent()) systemProperty 'lampPreview', 'true'
+            if (providers.gradleProperty('vehiclePackPreview').isPresent()) systemProperty 'vehiclePackPreview', 'true'
+            if (providers.gradleProperty('bpEditorPreview').isPresent()) systemProperty 'bpEditorPreview', 'true'
+            if (providers.gradleProperty('bpInteractionPreview').isPresent()) systemProperty 'bpInteractionPreview', 'true'
+            if (providers.gradleProperty('pantographPreview').isPresent()) systemProperty 'pantographPreview', 'true'
+            if (providers.gradleProperty('cableWorldFixed').isPresent()) systemProperty 'cableWorldFixed', 'true'
+            if (providers.gradleProperty('cableWorldPreview').isPresent()) systemProperty 'cableWorldPreview', 'true'
+            if (providers.gradleProperty('panelPickingPreview').isPresent()) systemProperty 'panelPickingPreview', 'true'
+            if (providers.gradleProperty('sableInteractionPreview').isPresent()) systemProperty 'sableInteractionPreview', 'true'
+            if (providers.gradleProperty('couplingPreview').isPresent()) systemProperty 'couplingPreview', 'true'
+            if (providers.gradleProperty('electricalHudPreview').isPresent()) systemProperty 'electricalHudPreview', 'true'
+            if (providers.gradleProperty('hudCleanupPreview').isPresent()) systemProperty 'hudCleanupPreview', 'true'
+            if (providers.gradleProperty('navigationHudPreview').isPresent()) systemProperty 'navigationHudPreview', 'true'
+            programArguments.addAll('--width', '1440', '--height', '1000')
+            jvmArgument '-Xmx2G'
+        }
+    }
+    if (providers.gradleProperty('couplingRunConfig').isPresent()) {
+        tasks.named('prepareHudPreviewRun') {
+            runTypeTemplatesSource.setFrom(file(providers.gradleProperty('couplingRunConfig').get()))
+        }
+    }
+}
+
+if (providers.gradleProperty('pantographSmoke').isPresent()) {
+    dependencies {
+        def dir=file('C:/Minecraft/.minecraft/versions/1.21.1SS43/mods')
+        couplingSmokeRuntimeOnly files(new File(dir,'electroenergetics-1.21.1-1.2.0-127.jar'))
+        if (providers.gradleProperty('pantographCompat').isPresent()) couplingSmokeRuntimeOnly files(
+            new File(dir,'ceeconnected-1.0.5-pantograph-fix.2.jar'),
+            new File(dir,'【0927add】OmiyaP&W-CEEcompact-0.2.3.jar'),
+            new File(dir,'【0905add】pantographsandwires-neoforge-1.21.1-beta-0.2.3-C6.jar'),
+            new File(dir,'【P&W前置】dragonlib-neoforge-1.21.1-beta-3.0.28.jar'),
+            new File(dir,'【P&W前置】geckolib-neoforge-1.21.1-4.9.2.jar'))
+    }
+}
+
+// Integration fixtures use bundled RailBrakes and installed SimuRail, never the user's saves.
+if (providers.gradleProperty('gizmoPreview').isPresent()) {
+    neoForge.runs {
+        gizmoPreview {
+            type = 'client'
+            sourceSet = sourceSets.couplingSmoke
+            gameDirectory = project.file('build/gizmo-preview-run')
+            systemProperty 'moduleGizmoPreview', 'true'
+            programArguments.addAll('--width', '1440', '--height', '1000')
+            jvmArgument '-Xmx2G'
+        }
+    }
+    if (providers.gradleProperty('couplingRunConfig').isPresent()) {
+        tasks.named('prepareGizmoPreviewRun') {
+            runTypeTemplatesSource.setFrom(file(providers.gradleProperty('couplingRunConfig').get()))
+        }
+    }
+}
+
+if (providers.gradleProperty('railwaySmoke').isPresent()) {
+    dependencies {
+        def dir=file('C:/Minecraft/.minecraft/versions/1.21.1SS43/mods')
+        couplingSmokeRuntimeOnly files(new File(dir,'simurail-0.1.0+mc1.21.1+1023.jar'),
+            new File(dir,'create-aeronautics-bundled-1.21.1-1.3.2.jar'))
+    }
+}
+if (providers.gradleProperty('electricCouplerJar').isPresent()) {
+    dependencies {
+        couplingSmokeImplementation files(providers.gradleProperty('electricCouplerJar').get())
+        couplingSmokeRuntimeOnly files('C:/Minecraft/.minecraft/versions/1.21.1SS43/mods/railways-0.3.0-beta.2+neoforge-mc1.21.1.jar')
+    }
+}
+if (providers.gradleProperty('tractionPlusSmoke').isPresent()) {
+    dependencies { couplingSmokeRuntimeOnly files('C:/Minecraft/.minecraft/versions/1.21.1SS43/mods/OmiyaSimurailPlus-vAstra1.0.20-1023.jar',
+        'C:/Minecraft/.minecraft/versions/1.21.1SS43/mods/railways-0.3.0-beta.2+neoforge-mc1.21.1.jar') }
+}
+
+if (providers.gradleProperty('vehiclePackPreview').isPresent()) {
+    dependencies { couplingSmokeRuntimeOnly files(
+        'C:/Minecraft/.minecraft/versions/1.21.1SS43/mods/omiyadoors-1.21.1-0.3.7.jar',
+        'C:/Minecraft/.minecraft/versions/1.21.1SS43/mods/armourersworkshop-forge-1.21.1-3.4.0-astrabeta8.jar') }
+}

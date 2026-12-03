@@ -1,0 +1,58 @@
+{
+  "loader": "neoforge:separate_transforms",
+  "gui_light": "front",
+  "base": {
+    "parent": "minecraft:item/generated",
+    "textures": {
+      "layer0": "reverser_addon:item/dual_coupling_socket"
+    },
+    "loader": "neoforge:item_layers"
+  },
+  "perspectives": {
+    "gui": {
+      "loader": "neoforge:composite",
+      "gui_light": "front",
+      "textures": {
+        "particle": "reverser_addon:block/speedmeter_base"
+      },
+      "transform": {
+        "origin": "corner",
+        "scale": [
+          1.6894296,
+          1.6894296,
+          1.6894296
+        ],
+        "translation": [
+          0.0565247,
+          0.3285547,
+          0.4683232
+        ]
+      },
+      "display": {
+        "gui": {
+          "rotation": [
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      "children": {
+        "part_0": {
+          "parent": "reverser_addon:block/coupling_socket_item"
+        },
+        "part_1": {
+          "parent": "reverser_addon:block/coupling_socket_item",
+          "transform": {
+            "origin": "corner",
+            "translation": [
+              0.3375,
+              0.0,
+              0.0
+            ]
+          }
+        }
+      }
+    }
+  }
+}

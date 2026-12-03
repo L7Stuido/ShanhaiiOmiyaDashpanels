@@ -1,0 +1,7 @@
+{
+  "parent": "reverser_addon:block/red_rotor_core",
+  "textures": {
+    "0": "reverser_addon:block/red_rotor_core_on",
+    "particle": "reverser_addon:block/red_rotor_core_on"
+  }
+}

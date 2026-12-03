@@ -15,6 +15,13 @@ import java.util.List;
 @Pseudo
 @Mixin(value = DashPanelCableBridge.class, remap = false)
 public abstract class MixinDashPanelBidirectionalIo {
+    @Inject(method="getPanel",at=@At("HEAD"),cancellable=true)
+    private static void sorr$currentPlot(Level level,BlockPos pos,CallbackInfoReturnable<moth.boxxed.panels.api.panel.AbstractPanelBlockEntity> ci){
+        if(level!=null&&com.shanhaii.dashpanels.reverser.compat.SableDashpanelsAccess.isInServerSubLevel(level,pos)){
+            var be=com.shanhaii.dashpanels.reverser.compat.SableDashpanelsAccess.findServerSubLevelBlockEntity(level,pos);
+            ci.setReturnValue(be instanceof moth.boxxed.panels.api.panel.AbstractPanelBlockEntity panel?panel:null);
+        }
+    }
     @Inject(method = "collectChannels", at = @At("HEAD"), cancellable = true)
     private static void shanhaii$bothDirections(Level level, BlockPos pos, String moduleFilter, boolean wantSources,
                                                CallbackInfoReturnable<List<String>> cir) {

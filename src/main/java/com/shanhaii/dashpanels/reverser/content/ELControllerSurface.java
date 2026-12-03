@@ -142,12 +142,17 @@ public enum ELControllerSurface {
 
     /** Applies the model-space plane basis; local module X/Y/Z map to U/normal/V. */
     public void apply(PoseStack stack, Module module) {
+        stack.mulPose(moduleMatrix(module));
+    }
+
+    /** Common-side geometry for cable endpoints; does not load client rendering classes. */
+    public Matrix4f moduleMatrix(Module module) {
         float localU = (module.getPos().x - this.atlasX) * MODEL_SCALE;
         float localV = (module.getPos().y - this.atlasY) * MODEL_SCALE;
         Vector3f translation = new Vector3f(this.origin)
                 .fma(localU, this.u)
                 .fma(localV, this.v);
-        Matrix4f basis = new Matrix4f()
+        return new Matrix4f()
                 .m00(this.u.x).m01(this.u.y).m02(this.u.z).m03(0.0f)
                 .m10(this.normal.x).m11(this.normal.y).m12(this.normal.z).m13(0.0f)
                 .m20(this.v.x).m21(this.v.y).m22(this.v.z).m23(0.0f)
@@ -155,7 +160,6 @@ public enum ELControllerSurface {
                 .m31(translation.y)
                 .m32(translation.z)
                 .m33(1.0f);
-        stack.mulPose(basis);
     }
 
     public static ELControllerSurface byId(String id) {

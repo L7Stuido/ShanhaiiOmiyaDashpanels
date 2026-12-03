@@ -68,19 +68,35 @@ def localSable = new File(localDeps, 'sable.jar')
 if (localDrive.isFile() && localSable.isFile()) {
     privateSableJars = [localDrive, localSable]
 }
+if (providers.gradleProperty('sableJar').isPresent() && providers.gradleProperty('driveBySableJar').isPresent()) {
+    privateSableJars = [file(providers.gradleProperty('sableJar').get()), file(providers.gradleProperty('driveBySableJar').get())]
+}
 
 if (privateSableJars.size() != 2) {
     throw new GradleException("Expected private DriveBySable and Sable JARs under the sable* folder")
 }
 
+def photomancyJar = providers.gradleProperty('photomancyJar').orElse(
+        'C:/Minecraft/.minecraft/versions/1.21.1SS43/mods/sable-photomancy-1.0.27-hydraulic-blueprint-fix.jar').get()
+def schematicApiJar = providers.gradleProperty('sableSchematicApiJar').orElse(
+        'C:/Users/Administrator/Desktop/旺宫研究所/sable蓝图申海ver/Drive-By-Wire-with-Sable-master/Drive-By-Wire-with-Sable-master/libs/sable-schematic-api-0.1.3.jar').get()
+
 dependencies {
+    compileOnly(files(photomancyJar))
+    compileOnly(files(schematicApiJar))
     implementation("maven.modrinth:dashpanels:2.1+neoforge1.21.1")
-    // Kept compile-only: Create is a required runtime dependency declared in neoforge.mods.toml.
-    compileOnly(files("C:/Users/Administrator/.gradle/caches/modules-2/files-2.1/com.simibubi.create/create-1.21.1/6.0.10-280/92471e8fc5ed4e3c2279001d77ebcec6fd38bcab/create-1.21.1-6.0.10-280-slim.jar"))
+    // Use the cached full artifact (also used by GameTest); keep it compile-only.
+    // Create remains a required external runtime dependency in neoforge.mods.toml.
+    compileOnly(files("C:/Users/Administrator/.gradle/caches/modules-2/files-2.1/com.simibubi.create/create-1.21.1/6.0.10-280/62c085fd48fc84b62f88d7bc98b7c4206492c080/create-1.21.1-6.0.10-280.jar"))
     compileOnly(files("C:/Users/Administrator/.gradle/caches/modules-2/files-2.1/net.createmod.ponder/ponder-neoforge/1.0.82+mc1.21.1/b10a04f40b9d6d33c346fb38df33f10f7e51b713/ponder-neoforge-1.0.82+mc1.21.1.jar"))
-    compileOnly(files("C:/Users/Administrator/.gradle/caches/modules-2/files-2.1/dev.engine-room.flywheel/flywheel-neoforge-1.21.1/1.0.6/a943872ad0bdd4458d818d8d7dc123fb250eb744/flywheel-neoforge-1.0.6.jar","C:/Users/Administrator/.gradle/caches/modules-2/files-2.1/dev.engine-room.flywheel/flywheel-neoforge-api-1.21.1/1.0.6/78de23fcd1796061b2ffe9b8a98d38c2a0e56b3f/flywheel-neoforge-api-1.21.1-1.0.6.jar"))
+    // The local full artifact contains both the Flywheel API and implementation classes.
+    compileOnly(files("C:/Users/Administrator/.gradle/caches/modules-2/files-2.1/dev.engine-room.flywheel/flywheel-neoforge-1.21.1/1.0.6/a943872ad0bdd4458d818d8d7dc123fb250eb744/flywheel-neoforge-1.21.1-1.0.6.jar"))
     compileOnly(files(privateSableJars))
-    compileOnly("dev.ryanhcode.sable-companion:sable-companion-common-${minecraft_version}:${sable_companion_version}")
+    if (providers.gradleProperty('sableJar').isPresent()) {
+        compileOnly files(zipTree(file(providers.gradleProperty('sableJar').get())).matching { include 'META-INF/jarjar/sable-companion-*.jar' })
+    } else {
+        compileOnly("dev.ryanhcode.sable-companion:sable-companion-common-${minecraft_version}:${sable_companion_version}")
+    }
     compileOnly("cc.tweaked:cc-tweaked-$minecraft_version-common-api:$computercraft_tweaked_version")
 }
 
@@ -92,4 +108,38 @@ tasks.named('jar') {
     archiveFileName = "ShanhaiiOmiyaDashpanels-${mod_version}+neoforge${minecraft_version}.jar"
 }
 
+// Optional dedicated GameTest verification; test classes/resources never enter the release JAR.
+if (providers.gradleProperty('couplingSmoke').isPresent()) {
+    apply from: 'tools/coupling-smoke.gradle'
+}
 
+
+
+// Omiya Signals sources are imported with original package/resource identities.
+sourceSets.main.java.srcDir 'src/signals/java'
+sourceSets.main.resources.srcDir 'src/signals/resources'
+
+// Bundled RailBrakes retains its packages, registrations, resources and entry point.
+// Its original mods.toml is merged into ours, never copied over it.
+sourceSets.main.java.srcDir 'src/railbrakes/java'
+sourceSets.main.resources.srcDir 'src/railbrakes/resources'
+sourceSets.test.compileClasspath += sourceSets.main.compileClasspath
+sourceSets.test.runtimeClasspath += sourceSets.main.compileClasspath
+dependencies {
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.11.4'
+}
+tasks.named('test', Test).configure {
+    useJUnitPlatform()
+    if (providers.gradleProperty('blueprintFixtures').isPresent()) {
+        systemProperty 'railbrakes.blueprintFixtures', providers.gradleProperty('blueprintFixtures').get()
+    }
+}
+dependencies {
+    compileOnly files(providers.gradleProperty('simurailCompilePath').getOrElse(
+        'C:/Minecraft/.minecraft/versions/1.21.1SS43/mods/simurail-0.1.0+mc1.21.1+1023.jar'))
+}
+
+// Optional CEE integration: compile against the installed provider, never bundle its classes.
+dependencies { compileOnly files(providers.gradleProperty('ceeJar').getOrElse(
+    'C:/Minecraft/.minecraft/versions/1.21.1SS43/mods/electroenergetics-1.21.1-1.2.0-127.jar')) }

@@ -1,3 +1,79 @@
 {
-  "parent": "reverser_addon:block/pressure_bc_bp_base"
+  "loader": "neoforge:separate_transforms",
+  "gui_light": "front",
+  "base": {
+    "parent": "reverser_addon:block/pressure_bc_bp_base"
+  },
+  "perspectives": {
+    "gui": {
+      "loader": "neoforge:composite",
+      "gui_light": "front",
+      "textures": {
+        "particle": "reverser_addon:block/speedmeter_base"
+      },
+      "transform": {
+        "origin": "corner",
+        "scale": [
+          7.1,
+          7.1,
+          7.1
+        ],
+        "translation": [
+          0.05625,
+          0.05625,
+          0.4334375
+        ]
+      },
+      "display": {
+        "gui": {
+          "rotation": [
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      "children": {
+        "part_0": {
+          "parent": "reverser_addon:block/pressure_bc_bp_base"
+        },
+        "part_1": {
+          "parent": "reverser_addon:block/pressure_bc_bp_glow",
+          "transform": {
+            "origin": "corner",
+            "translation": [
+              0.0,
+              0.0,
+              0.0003125
+            ]
+          }
+        },
+        "part_2": {
+          "parent": "reverser_addon:block/pressure_bc_bp_text",
+          "transform": {
+            "origin": "corner",
+            "translation": [
+              0.0,
+              0.0,
+              0.00075
+            ]
+          }
+        },
+        "part_3": {
+          "parent": "reverser_addon:block/pressure_bc_bp_ping",
+          "transform": {
+            "origin": "corner",
+            "translation": [
+              0.0,
+              0.0,
+              0.001125
+            ]
+          }
+        },
+        "part_4": {
+          "parent": "reverser_addon:block/inventory/pressure_bc_bp_second_needle"
+        }
+      }
+    }
+  }
 }

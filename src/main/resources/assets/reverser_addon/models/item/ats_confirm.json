@@ -1,3 +1,46 @@
 {
-  "parent": "reverser_addon:block/ats_confirm_base"
+  "loader": "neoforge:separate_transforms",
+  "gui_light": "front",
+  "base": {
+    "parent": "reverser_addon:block/ats_confirm_base"
+  },
+  "perspectives": {
+    "gui": {
+      "loader": "neoforge:composite",
+      "gui_light": "front",
+      "textures": {
+        "particle": "reverser_addon:block/speedmeter_base"
+      },
+      "transform": {
+        "origin": "corner",
+        "scale": [
+          7.1,
+          7.1,
+          7.1
+        ],
+        "translation": [
+          0.0673437,
+          0.05625,
+          0.3779687
+        ]
+      },
+      "display": {
+        "gui": {
+          "rotation": [
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      "children": {
+        "part_0": {
+          "parent": "reverser_addon:block/ats_confirm_base"
+        },
+        "part_1": {
+          "parent": "reverser_addon:block/ats_confirm_button"
+        }
+      }
+    }
+  }
 }

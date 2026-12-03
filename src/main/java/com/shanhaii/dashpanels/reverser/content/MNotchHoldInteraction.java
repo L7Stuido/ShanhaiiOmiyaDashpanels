@@ -21,8 +21,8 @@ public final class MNotchHoldInteraction extends ModuleHoldInteraction<MNotchCon
     public boolean activeMouseMove(double yaw, double pitch) {
         this.positionCursor = Mth.clamp(
                 this.positionCursor + (float) (pitch / POSITION_DRAG_SCALE),
-                0.0F, MNotchControllerModule.NOTCH_COUNT - 1.0F);
-        int next = Mth.clamp(Math.round(this.positionCursor), 0, MNotchControllerModule.NOTCH_COUNT - 1);
+                0.0F, this.module.getMaxPosition());
+        int next = Mth.clamp(Math.round(this.positionCursor), 0, this.module.getMaxPosition());
         if (next != this.position) {
             this.position = next;
             this.module.applyClientInteractionPosition(this.position);

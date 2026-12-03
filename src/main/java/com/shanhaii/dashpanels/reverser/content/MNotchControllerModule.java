@@ -32,19 +32,17 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 
 import java.util.function.BiConsumer;
 
-/** Nine-notch brake or throttle lever, 10 degrees per detent. */
+/** Nine-position brake or six-position throttle; both retain the original 80-degree sweep. */
 public final class MNotchControllerModule extends TransformableModule
         implements IExternalUpdatable, IInput, IModuleLuaObject {
     public enum Kind { BRAKE, THROTTLE }
 
-    public static final int NOTCH_COUNT = 9;
+    public static final int NOTCH_COUNT = 9; // Brake positions; use getMaxPosition() for a specific module.
     public static final float DETENT_ANGLE = 10.0F;
     public static final int[] BRAKE_SIGNALS = {15, 14, 12, 10, 8, 6, 4, 2, 0};
-    public static final int[] THROTTLE_SIGNALS = {0, 2, 4, 6, 8, 10, 12, 14, 15};
+    public static final int[] THROTTLE_SIGNALS = {0, 3, 6, 9, 12, 15};
 
     private static final float MODEL_SHIFT_X = -6.0F / 16.0F;
-    private static final float FACE_CENTER_X = 1.5F / 16.0F;
-    private static final float FACE_CENTER_Z = 1.5F / 16.0F;
     private static final float PIVOT_X = 1.5F / 16.0F;
     private static final float PIVOT_Y = 0.5F / 16.0F;
     private static final float PIVOT_Z = 1.5F / 16.0F;
@@ -87,6 +85,7 @@ public final class MNotchControllerModule extends TransformableModule
     @Override
     public boolean saveData(CompoundTag tag, HolderLookup.Provider registries) {
         tag.putInt("position", this.position);
+        tag.putInt("traction_notches", 5);
         tag.putFloat("render_angle", this.renderAngle);
         tag.putFloat("last_render_angle", this.lastRenderAngle);
         return super.saveData(tag, registries);
@@ -94,7 +93,9 @@ public final class MNotchControllerModule extends TransformableModule
 
     @Override
     public boolean loadData(CompoundTag tag, HolderLookup.Provider registries) {
-        this.position = Mth.clamp(tag.getInt("position"), 0, NOTCH_COUNT - 1);
+        int saved = tag.getInt("position");
+        if (isThrottle() && tag.getInt("traction_notches") != 5) saved = Math.round(Mth.clamp(saved, 0, 8) * 5F / 8F);
+        this.position = Mth.clamp(saved, 0, getMaxPosition());
         this.renderAngle = tag.contains("render_angle") ? tag.getFloat("render_angle") : this.targetAngle();
         this.lastRenderAngle = tag.contains("last_render_angle")
                 ? tag.getFloat("last_render_angle") : this.renderAngle;
@@ -106,7 +107,11 @@ public final class MNotchControllerModule extends TransformableModule
                        MultiBufferSource bufferSource, int packedLight, int packedOverlay) {
         poseStack.pushPose();
         poseStack.translate(MODEL_SHIFT_X, 0.0F, 0.0F);
-        poseStack.rotateAround(Axis.YP.rotationDegrees(180.0F), FACE_CENTER_X, 0.0F, FACE_CENTER_Z);
+        // UnifiedPanelRenderer already applies the module's canonical modelFlip.
+        // The old local Y flip was correct in the original DashPanels renderer,
+        // but became a second flip after transformed picking/outlines were added.
+        // Keeping only the authored six-pixel origin shift makes the rendered
+        // 3x3 body occupy the same local volume as getVoxelShape().
         ReverserPreloadedModels.M_CONTROLLER_BASE.render(poseStack, RenderType.solid(), packedLight);
         poseStack.rotateAround(
                 Axis.XP.rotationDegrees(Mth.lerp(partialTick, this.lastRenderAngle, this.renderAngle)),
@@ -136,7 +141,7 @@ public final class MNotchControllerModule extends TransformableModule
                 || !SableDashpanelsAccess.isWithinInteractionRange(player, this.getParentPos())) {
             return;
         }
-        int requested = Mth.clamp(tag.getInt("position"), 0, NOTCH_COUNT - 1);
+        int requested = Mth.clamp(tag.getInt("position"), 0, getMaxPosition());
         if (requested == this.position) return;
         this.position = requested;
         this.parentBlockEntity.setChanged();
@@ -152,7 +157,7 @@ public final class MNotchControllerModule extends TransformableModule
         consumer.accept("getValue", args -> this.getAnalog());
         consumer.accept("setPosition", args -> {
             if (args.count() != 1 || !(args.get(0) instanceof Number value)) return false;
-            this.position = Mth.clamp(value.intValue(), 0, NOTCH_COUNT - 1);
+            this.position = Mth.clamp(value.intValue(), 0, getMaxPosition());
             if (this.parentBlockEntity != null) {
                 this.parentBlockEntity.networkUpdate(this.parentBlockEntity.getOrCreate());
                 this.parentBlockEntity.setChanged();
@@ -162,12 +167,15 @@ public final class MNotchControllerModule extends TransformableModule
         });
     }
 
+    public boolean isThrottle() { return kind == Kind.THROTTLE; }
+    public int getMaxPosition() { return isThrottle() ? 5 : 8; }
+
     public int getPosition() {
         return this.position;
     }
 
     void applyClientInteractionPosition(int position) {
-        this.position = Mth.clamp(position, 0, NOTCH_COUNT - 1);
+        this.position = Mth.clamp(position, 0, getMaxPosition());
     }
 
     void playSwitchSound() {
@@ -184,7 +192,7 @@ public final class MNotchControllerModule extends TransformableModule
     }
 
     private float targetAngle() {
-        return this.position * DETENT_ANGLE;
+        return this.position * (80F / getMaxPosition());
     }
 
     private PreLoadedModel handleModel() {

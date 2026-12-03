@@ -145,6 +145,18 @@ public final class SableDashpanelsAccess {
         }
     }
 
+    /** DBS validates channels against block state and BE together. Use the current
+     * plot for both, including an empty result, instead of a recycled host chunk. */
+    public static net.minecraft.world.level.block.state.BlockState cableBlockState(Level level, BlockPos pos) {
+        ServerSubLevel body=findServerSubLevel(level,pos);
+        if(body==null)return level.getBlockState(pos);
+        var plot=body.getPlot();var chunk=plot.getChunk(plot.toLocal(new ChunkPos(pos)));
+        return chunk==null?net.minecraft.world.level.block.Blocks.AIR.defaultBlockState():chunk.getBlockState(pos);
+    }
+    public static BlockEntity cableBlockEntity(Level level,BlockPos pos){
+        return findServerSubLevel(level,pos)==null?level.getBlockEntity(pos):findServerSubLevelBlockEntity(level,pos);
+    }
+
     public static boolean isInServerSubLevel(BlockEntity blockEntity) {
         if (blockEntity == null) {
             return false;
@@ -428,6 +440,15 @@ public final class SableDashpanelsAccess {
             // Continue with the projection/local-space fallbacks below.
         }
 
+        if (findBlockEntity(player.level(), pos) instanceof moth.boxxed.panels.api.panel.AbstractPanelBlockEntity panel) {
+            var eye = player.getEyePosition();
+            var body = SableCompanion.INSTANCE.getContaining(panel);
+            if (body != null) {
+                var v = new org.joml.Vector3d(eye.x,eye.y,eye.z); body.logicalPose().transformPositionInverse(v);
+                eye = new Vec3(v.x,v.y,v.z);
+            }
+            if (com.shanhaii.dashpanels.reverser.content.PanelGeometry.bounds(panel).inflate(player.blockInteractionRange()+2).contains(eye)) return true;
+        }
         double reach = player.blockInteractionRange() + 2.0D;
         double maxDistance = reach * reach;
         double directDistance = player.position().distanceToSqr(pos.getCenter());

@@ -1,0 +1,22 @@
+{
+  "gui.omiyasignals.responder_title": "ATS-S 应答器设置",
+  "gui.omiyasignals.responder_train_name": "列车显示名称",
+  "gui.omiyasignals.responder_driver_name": "司机名称",
+  "gui.omiyasignals.responder_train_number": "列车编号",
+  "gui.omiyasignals.responder_color": "列车颜色 #RRGGBB",
+  "gui.omiyasignals.responder_active_on": "ATS 已启动",
+  "gui.omiyasignals.responder_active_off": "ATS 未启动",
+  "gui.omiyasignals.save": "保存",
+  "gui.omiyasignals.cancel": "取消",
+  "block.omiyasignals.omiyasignal": "OMIYASIGNAL 信号机",
+  "block.omiyasignals.ats_safety_controller": "ATS-S 安全控制器",
+  "block.omiyasignals.emergency_stop": "紧急停止按钮",
+  "block.omiyasignals.ats_s_responder": "ATS-S 应答器",
+  "message.omiyasignals.no_section": "此轨道尚未划入信号区间，或区间方向不唯一",
+  "message.omiyasignals.bound": "已绑定信号区间：%s",
+  "message.omiyasignals.bind_first": "请先右键信号区间内的轨道进行绑定",
+  "message.omiyasignals.responder_saved": "ATS-S 应答器已保存",
+  "message.omiyasignals.responder_started": "ATS-S 已启动并分配车次",
+  "message.omiyasignals.responder_unavailable": "ATS-S 应答器不可用或你距离太远",
+  "message.omiyasignals.responder_unset": "未设置"
+}

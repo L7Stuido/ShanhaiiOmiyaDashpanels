@@ -35,6 +35,7 @@ public abstract class MixinInstrumentMappings implements InstrumentMappings {
     @Inject(method = "loadData", at = @At("TAIL"))
     private void mappings$load(CompoundTag tag, HolderLookup.Provider registries, CallbackInfoReturnable<Boolean> cir) {
         mappings$rebuild();
+        if((Object)this instanceof com.shanhaii.dashpanels.reverser.content.TrainControlModule)return;
         CompoundTag saved = tag.getCompound("config");
         for (InstrumentChannelConfig mapping : mappings$values.values()) {
             for (ModuleConfigValue<?, ?> value : mapping.values()) {
@@ -45,12 +46,16 @@ public abstract class MixinInstrumentMappings implements InstrumentMappings {
 
     @Unique private void mappings$rebuild() {
         ModuleConfig.Builder builder = new ModuleConfig.Builder();
+        boolean vehicleController = (Object) this instanceof com.shanhaii.dashpanels.reverser.content.TrainControlModule;
         for (ModuleConfigValue<?, ?> value : config.getValues()) {
             if (!value.getId().startsWith("instrument_mapping_")) mappings$add(builder, value);
         }
         for (String channel : FloatInstrumentBridge.channels((Module) (Object) this)) {
-            InstrumentChannelConfig mapping = mappings$values.computeIfAbsent(channel, InstrumentChannelConfig::new);
-            for (ModuleConfigValue<?, ?> value : mapping.values()) mappings$add(builder, value);
+            InstrumentChannelConfig mapping = mappings$values.computeIfAbsent(channel, c->new InstrumentChannelConfig(c,vehicleController));
+            if(vehicleController){
+                var controller=(com.shanhaii.dashpanels.reverser.content.TrainControlModule)(Object)this;
+                for(var input:controller.vehicleParameters().inputs())if(input.channel().equals(channel))mapping.configure(input.type(),input.source(),input.minimum(),input.maximum());
+            }else for (ModuleConfigValue<?, ?> value : mapping.values()) mappings$add(builder, value);
         }
         config = builder.build();
     }

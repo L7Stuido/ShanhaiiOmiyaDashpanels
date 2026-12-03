@@ -23,13 +23,7 @@ public abstract class MixinPanelModulesHitHandler {
     private static void shanhaii$clipElController(Vec3 eye, Vec3 view,
                                                    AbstractPanelBlockEntity panel, float partialTick,
                                                    CallbackInfoReturnable<Double> cir) {
-        if (!(panel instanceof ELControllerBlockEntity elController)) {
-            return;
-        }
-
-        LocalPlayer player = Minecraft.getInstance().player;
-        cir.setReturnValue(ELControllerRenderer.clipPanelDistance(
-                elController, eye, view, player, partialTick));
+        cir.setReturnValue(com.shanhaii.dashpanels.reverser.content.client.PanelPicking.panel(panel,eye,view,partialTick));
     }
 
     @Inject(method = "invalid", at = @At("HEAD"), cancellable = true)
@@ -48,9 +42,8 @@ public abstract class MixinPanelModulesHitHandler {
 
         double reach = player.blockInteractionRange() + 2.0d;
         Vec3 eye = SableCompanion.INSTANCE.getEyePositionInterpolated(player, 1.0f);
-        Vec3 panelPosition = SableCompanion.INSTANCE.projectOutOfSubLevel(
-                player.level(), panel.getBlockPos().getCenter());
-        double distance = eye.distanceToSqr(panelPosition);
-        cir.setReturnValue(distance > reach * reach);
+        var ray = com.shanhaii.dashpanels.reverser.content.client.PanelPicking.ray(panel,eye,player.getViewVector(1),1);
+        Vec3 local = ray.eye().add(Vec3.atLowerCornerOf(panel.getBlockPos()));
+        cir.setReturnValue(!com.shanhaii.dashpanels.reverser.content.PanelGeometry.bounds(panel).inflate(reach).contains(local));
     }
 }

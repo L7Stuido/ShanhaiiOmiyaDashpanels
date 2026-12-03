@@ -42,6 +42,7 @@ public final class ControlClient {
     private static ClientLevel sessionLevel;
     private static ClientPacketListener sessionConnection;
     private static boolean session;
+    private static boolean seated, suspended;
     private static boolean registered;
     private static int ticks;
 
@@ -65,13 +66,14 @@ public final class ControlClient {
         if (id != null) SOURCES.remove(id);
     }
 
-    public static void setSession(boolean active) {
-        if (!active) {
+    public static void setSession(ControlPackets.Session packet) {
+        if (!packet.active()) {
             reset();
             return;
         }
         Minecraft mc = Minecraft.getInstance();
         session = true;
+        selected = packet.anchor(); seated = packet.seated(); suspended = false;
         sessionLevel = mc.level;
         sessionConnection = mc.getConnection();
         ticks = 0;
@@ -82,6 +84,7 @@ public final class ControlClient {
     }
 
     private static void onRightClick(PlayerInteractEvent.RightClickBlock event) {
+        if (!com.shanhaii.omiyadashpanels.cab.CabConfig.LEGACY_SHIFT_CONTROL.get()) return;
         if (event.getHand() != InteractionHand.MAIN_HAND || !event.getLevel().isClientSide()) return;
         Player player = event.getEntity();
         if (!player.isLocalPlayer() || !player.isShiftKeyDown() || !player.getMainHandItem().isEmpty()) return;
@@ -90,7 +93,7 @@ public final class ControlClient {
         selected = event.getPos().immutable();
         try {
             PacketDistributor.sendToServer(new ControlPackets.Select(selected));
-            // The empty-hand shift-click selects the physical body for controls; do not
+            // The empty-hand shift-click selects a panel direction on the body; do not
             // also trigger DashPanels' normal module interaction on the same click.
             event.setCanceled(true);
         } catch (RuntimeException disconnected) {
@@ -102,14 +105,27 @@ public final class ControlClient {
         if (!session) return;
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.level == null || mc.level != sessionLevel
-                || mc.getConnection() != sessionConnection || mc.screen != null || selected == null
-                || !mc.player.isAlive() || mc.player.isSpectator() || !windowFocused(mc)) {
+                || mc.getConnection() != sessionConnection || selected == null
+                || !mc.player.isAlive() || mc.player.isSpectator()) {
             sendExit();
             return;
         }
         ticks++;
         Set<Integer> keys = pollKeys(mc);
-        if (keys.contains(GLFW.GLFW_KEY_ESCAPE)) {
+        boolean blocked = mc.screen != null || !windowFocused(mc);
+        if (blocked || suspended) {
+            IGNORE_UNTIL_RELEASED.addAll(keys);
+            if (blocked) {
+                if (!lastKeys.isEmpty() || !lastInputs.isEmpty() || ticks % 10 == 0) {
+                    try { PacketDistributor.sendToServer(new ControlPackets.Frame(new int[0], List.of(), false)); }
+                    catch (RuntimeException disconnected) { reset(); return; }
+                    lastKeys = Set.of(); lastInputs = List.of();
+                }
+                suspended = true; return;
+            }
+            suspended = false;
+        }
+        if (!seated && keys.contains(GLFW.GLFW_KEY_ESCAPE)) {
             sendExit();
             return;
         }
@@ -206,7 +222,9 @@ public final class ControlClient {
     }
 
     private static void reset() {
-        session = false;
+        session = false; seated = false; suspended = false;
+        com.shanhaii.omiyadashpanels.cab.client.CabHud.clear();
+        com.shanhaii.omiyadashpanels.cab.client.TrainDynamicsClient.clear();
         selected = null;
         sessionLevel = null;
         sessionConnection = null;

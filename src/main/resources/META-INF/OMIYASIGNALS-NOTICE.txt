@@ -1,0 +1,10 @@
+This distribution includes Omiya Signals 0.1.3 sources and resources from the
+user-supplied OmiyaSignals workspace, preserving the omiyasignals mod ID,
+registrations, configuration file and save data names.
+
+Omiya Signals authors: Omiya Laboratory
+Omiya Signals original declared license: All Rights Reserved
+The MIT license of RailwayDashpanels-SORR does not relicense Omiya Signals.
+
+The source import manifest and hashes are documented in
+docs/omiyasignals-import-sha256.json in the project source distribution.

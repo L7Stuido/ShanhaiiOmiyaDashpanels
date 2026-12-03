@@ -1,0 +1,8 @@
+{
+  "parent": "omiyasignals:block/omiyasignal",
+  "textures": {
+    "green": "omiyasignals:block/lamp_green_off",
+    "yellow": "omiyasignals:block/lamp_yellow_on",
+    "red": "omiyasignals:block/lamp_red_off"
+  }
+}

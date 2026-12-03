@@ -27,6 +27,12 @@ public final class ReverserCreativeTabs {
                 output.accept(ReverserItems.ELECTRIC_CONTROLLER.get());
                 output.accept(ReverserItems.M_BRAKE_CONTROLLER.get());
                 output.accept(ReverserItems.M_THROTTLE_CONTROLLER.get());
+                output.accept(ReverserItems.TRAIN_CONTROL.get());
+                output.accept(ReverserItems.COUPLING_SOCKET.get());
+                output.accept(ReverserItems.DUAL_COUPLING_SOCKET.get());
+                output.accept(ReverserItems.COUPLING_CABLE.get());
+                output.accept(ReverserItems.SEAT_BINDING_CABLE.get());
+                output.accept(ReverserItems.PARKING_MARKER.get());
                 output.accept(ReverserItems.RED_ROTOR_LIGHT.get());
                 output.accept(ReverserItems.EOT.get());
                 output.accept(ReverserItems.TRANSPARENT_WALL_PANEL.get());

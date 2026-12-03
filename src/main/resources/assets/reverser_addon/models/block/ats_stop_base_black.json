@@ -1,0 +1,7 @@
+{
+  "parent": "reverser_addon:block/ats_stop_base",
+  "textures": {
+    "0": "reverser_addon:block/ats_stop_base_black",
+    "particle": "reverser_addon:block/ats_stop_base_black"
+  }
+}
