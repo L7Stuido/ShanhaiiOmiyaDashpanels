@@ -22,6 +22,40 @@ async function until(f,label) {for(let i=0;i<140;i++){const value=await f();if(v
     await call('Page.navigate',{url:'http://127.0.0.1:'+port+'/#token='+accessToken});
     await ready();
     await until(()=>evaluate('state.live.stations?.some(s=>s.name==="browser-yard")'),'fixture station');
+    await until(()=>evaluate('state.topology.junctions.some(j=>j.routes.length===2) && state.live.signalSections?.length>=2'),'turnout with signal intervals');
+    await evaluate('(()=>{const j=state.topology.junctions.find(j=>j.routes.length===2);select("junction",j);centerOn(j.x+10,j.z+5,6.8);})()');
+    // Sample the signal centre, the route rim and its outer glow away from the midpoint arrows.
+    const pixels=()=>evaluate(`(() => {
+      const dpr=ctx.getTransform().a;
+      return state.selected.item.routes.map(route=>{
+        const edge=[route.firstEdgeId,route.secondEdgeId].find(id=>state.live.signalSections.some(s=>s.edgeIds.includes(id)));
+        const seg=state.segmentsByEdge.get(edge)[0],a=seg.points[0],b=seg.points.at(-1);
+        const p=worldToScreen(.25*a.x+.75*b.x,.25*a.z+.75*b.z);
+        const dx=b.x-a.x,dz=b.z-a.z,len=Math.hypot(dx,dz);
+        return [0,5,9].map(offset=>Array.from(ctx.getImageData(Math.floor((p.x-offset*dz/len)*dpr),
+                Math.floor((p.y+offset*dx/len)*dpr),1,1).data).slice(0,3));
+      });
+    })()`);
+    await elem('#switchAuto');
+    await until(()=>evaluate('!state.live.switches[state.selected.item.id]'),'initial automatic state');
+    const automatic=await pixels();
+    for(let i=0;i<2;i++){
+      await elem('#routeList .route-button:nth-child('+(i+1)+')');
+      await until(()=>evaluate('state.live.switches[state.selected.item.id]===state.selected.item.routes['+i+'].id'),'turnout route '+i);
+      const active=await pixels();
+      assert.deepEqual(active[i][0],automatic[i][0],'signal aspect remains visible');
+      assert.deepEqual(active[i][1],[118,231,161],'green rim visible outside interval');
+      assert.ok(active[i][2][1]>automatic[i][2][1]+8,'glow visible outside rim');
+      assert.deepEqual(active[1-i],automatic[1-i],'other branch at baseline');
+      if(i===1){
+        const shot=await call('Page.captureScreenshot',{format:'png'});
+        fs.writeFileSync(path.join(basedir,'turnout-route.png'),Buffer.from(shot.data,'base64'));
+      }
+    }
+    await elem('#switchAuto');
+    await until(()=>evaluate('!state.live.switches[state.selected.item.id]'),'turnout returned to automatic');
+    assert.deepEqual(await pixels(),automatic);
+    console.log('TURNOUT_SIGNAL_OVERLAP_BOTH_ROUTES_AND_AUTO_OK');
     await evaluate('select("station",state.live.stations.find(s=>s.name==="browser-yard"))');
     await until(()=>evaluate('!!cachedStationLayout?.layout.handles.size'),'station diagram');
     await elem('#yardEdit');

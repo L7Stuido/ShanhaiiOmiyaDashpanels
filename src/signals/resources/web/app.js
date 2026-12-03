@@ -410,15 +410,25 @@ function drawTracks() {
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
 
-  // Draw the locked switch route as a wider underlay so section states remain visible.
   for (const segment of state.topology.segments) {
     if (selectedLine && selectedLineEdges.has(segment.edgeId)) strokePoints(segment.points, selectedLine.color, 10);
     if (stationApproachEdges.has(segment.edgeId)) strokePoints(segment.points, "#5d86de", 8);
     if (stationTrackEdges.has(segment.edgeId)) strokePoints(segment.points, "#51b8d8", 8);
     if (editingTrackEdges.has(segment.edgeId)) strokePoints(segment.points, "#bff4ff", 12);
-    if (switchEdges.has(segment.edgeId)) {
-      strokePoints(segment.points, "#55c878", 7);
+  }
+  if (switchEdges.size) {
+    ctx.save();
+    // Leave a visible rim outside even the focused 9 px signal interval.
+    ctx.lineWidth = 13;
+    ctx.strokeStyle = "#76e7a1";
+    ctx.shadowColor = "#55c878";
+    ctx.shadowBlur = 6 * ctx.getTransform().a;
+    ctx.beginPath();
+    for (const edge of switchEdges) {
+      for (const segment of state.segmentsByEdge.get(edge) || []) traceTrackPoints(segment.points);
     }
+    ctx.stroke();
+    ctx.restore();
   }
 
   for (const segment of state.topology.segments) {
@@ -443,13 +453,17 @@ function strokePoints(points, color, width, dash = []) {
   ctx.lineWidth = width;
   ctx.setLineDash(dash);
   ctx.beginPath();
+  traceTrackPoints(points);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function traceTrackPoints(points) {
   points.forEach((point, index) => {
     const screen = worldToScreen(point.x, point.z);
     if (index === 0) ctx.moveTo(screen.x, screen.y);
     else ctx.lineTo(screen.x, screen.y);
   });
-  ctx.stroke();
-  ctx.restore();
 }
 
 function drawStations() {

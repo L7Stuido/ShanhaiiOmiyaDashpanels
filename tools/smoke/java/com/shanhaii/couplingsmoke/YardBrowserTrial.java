@@ -10,7 +10,7 @@ import net.neoforged.neoforge.gametest.*;
 public class YardBrowserTrial {
     @GameTest(template="empty",timeoutTicks=9000) public static void live_web_editor(GameTestHelper h){
         var g=new TrackGraph(); TrackNode[] nodes=new TrackNode[4];
-        int[][] coords={{120,100},{160,100},{220,100},{220,140}};
+        int[][] coords={{120,100},{160,100},{220,100},{220,120}};
         for(int i=0;i<4;i++){
             var n=new TrackNode(new TrackNodeLocation(coords[i][0],64,coords[i][1]).in(h.getLevel()),TrackGraph.nextNodeId(),new Vec3(0,1,0));
             nodes[i]=n;g.addNode(n);
@@ -24,6 +24,14 @@ public class YardBrowserTrial {
         var entry=new jp.omiyalab.omiyasignals.model.StationApproach(java.util.UUID.randomUUID(),"入口","up",jp.omiyalab.omiyasignals.rail.RailIds.edge(nodes[0],nodes[1]));
         var track=new jp.omiyalab.omiyasignals.model.StationTrack(java.util.UUID.randomUUID(),"1道",java.util.List.of(jp.omiyalab.omiyasignals.rail.RailIds.edge(nodes[1],nodes[2])),"");
         var zone=data.putStation(new jp.omiyalab.omiyasignals.model.StationZone(java.util.UUID.randomUUID(),"browser-yard","#00aabb","","minecraft:overworld",java.util.List.of(),0,0,500,500,java.util.List.of(entry),java.util.List.of(track)));
+        // Put a signal interval on each branch of a manually selectable turnout.
+        for(int i=2;i<=3;i++){
+            var start=jp.omiyalab.omiyasignals.rail.RailIds.node(nodes[1]);
+            var end=jp.omiyalab.omiyasignals.rail.RailIds.node(nodes[i]);
+            var edge=jp.omiyalab.omiyasignals.rail.RailIds.edge(nodes[1],nodes[i]);
+            data.putSignalSection(new jp.omiyalab.omiyasignals.model.SignalSection(java.util.UUID.randomUUID(),
+                    "branch-"+i,"up",start,end,java.util.List.of(edge),false));
+        }
         long[] ids=new long[3];
         for(int i=0;i<3;i++){
             int part=i==0?0:1;
