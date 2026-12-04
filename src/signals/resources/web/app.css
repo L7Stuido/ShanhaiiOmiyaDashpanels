@@ -368,4 +368,11 @@ dialog button { height: 38px; border: 0; border-radius: 3px; background: var(--r
 .station-schematic.expanded { inset: 8px; width: auto; height: auto; }
 .station-schematic header div { margin-right:auto; }
 .station-schematic header #yardEdit,.station-schematic header #yardSave { width:auto; padding:0 6px; font-size:13px; }
+.station-schematic header #yardOpen {
+  flex: 0 0 auto; width: auto; padding: 0 12px; white-space: nowrap;
+  font-size: 13px; font-weight: 700; line-height: 1;
+  background: #207544; border: 1px solid #49af70; border-radius: 4px; color: white;
+}
+.station-schematic header #yardOpen:hover { background: #29814d; }
+.station-schematic header button { flex-shrink: 0; }
 #schematicCanvas { touch-action:none; }

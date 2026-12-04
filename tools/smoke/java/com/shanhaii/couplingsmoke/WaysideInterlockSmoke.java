@@ -103,6 +103,11 @@ public class WaysideInterlockSmoke {
             routes.tick(server,data,List.of(waiting));service.refresh(data,List.of(waiting));
             var outgoing=routes.openRoute(data,id,e0,b0,"departure");
             check(outgoing.pathEdgeIds().getFirst().equals(edges[0][2]) && service.indication("d;"+id+";"+b0+";"+e0).power()==0,"departure uses reverse traversal and dedicated source");
+            String berthEdge=outgoing.pathEdgeIds().getFirst(),permitted=outgoing.headings().getFirst();
+            var along=new PhysicalSignalSample(waiting.id(),DIM,berthEdge,permitted,0,.5);
+            String opposite=Arrays.stream(berthEdge.split("~")).filter(nid->!nid.equals(permitted)).findFirst().orElseThrow();
+            var against=new PhysicalSignalSample(waiting.id(),DIM,berthEdge,opposite,0,.5);
+            check(service.signalForTrain(along).power()==0 && service.signalForTrain(against).power()==9,"departure grants only the selected direction at rest");
             check(outgoing.occupyingTrainId().equals(waiting.id()),"all carriages on the berth share departure authority");
             routes.tick(server,data,List.of(waiting));
             check(data.getActiveRoute(outgoing.id()).phase().equals("approach"),"rear on departure route leaves starting signal open for the waiting train");
@@ -168,6 +173,13 @@ public class WaysideInterlockSmoke {
             check(power(service,train)==3,"occupied successor propagates through two blocks");
             data.releaseStationRoute(middle.id());
             check(power(service,train)==6,"withdrawn middle route restricts approach");
+            data.releaseStationRoute(last.id());
+            var fixedTerminal=new SignalPoint("fixed-terminal",edge[0],.5,RailIds.node(nodes[1]));
+            data.applyStationRoute(leg(station,edge[0],nodes[1],"own",fixedTerminal));
+            var fixedSection=data.signalSections().stream().filter(s->s.edgeIds().contains(edge[0])).findFirst().orElseThrow();
+            var fixedKey="s;"+fixedSection.id()+";"+edge[0]+";"+RailIds.node(nodes[1]);
+            check(service.indication(fixedKey,fixedTerminal.block()).power()==9 && service.indication(fixedKey,"before").power()!=9,
+                    "exact terminal on a one-way section stays at stop");
             h.succeed();
         } finally {Create.RAILWAYS.trackNetworks.remove(graph.id);}
     }

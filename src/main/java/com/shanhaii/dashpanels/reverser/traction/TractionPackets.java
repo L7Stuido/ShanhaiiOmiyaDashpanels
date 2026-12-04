@@ -14,7 +14,7 @@ import java.util.function.Consumer;
 public final class TractionPackets {
     public static Consumer<Data> clientSettings=p->{};
     public static Consumer<Sound> clientSound=p->{};
-    public static void register(RegisterPayloadHandlersEvent e){var r=e.registrar("traction_10");
+    public static void register(RegisterPayloadHandlersEvent e){var r=e.registrar("traction_11");
         r.playToServer(Edit.TYPE,Edit.CODEC,(p,c)->c.enqueueWork(()->TrainControlMonitor.vehicle((ServerPlayer)c.player(),p)));
         r.playToClient(Data.TYPE,Data.CODEC,(p,c)->c.enqueueWork(()->clientSettings.accept(p)));
         r.playToClient(Sound.TYPE,Sound.CODEC,(p,c)->c.enqueueWork(()->clientSound.accept(p)));}
@@ -42,9 +42,9 @@ public final class TractionPackets {
     }
     private static void writeParameters(RegistryFriendlyByteBuf b,TrainControlModule.VehicleParameters p){
         b.writeUtf(p.trainNumber(),128);b.writeUtf(p.trainName(),128);b.writeUtf(p.driverName(),128);b.writeUtf(p.trainColor(),128);
-        b.writeUtf(p.autoThrottle(),128);b.writeUtf(p.autoBrake(),128);b.writeUtf(p.autoReverser(),128);b.writeUtf(p.atsOutput(),128);b.writeDouble(p.frontOffset());b.writeDouble(p.serviceDeceleration());b.writeUtf(p.moduleName(),128);b.writeVarInt(p.inputs().size());for(var v:p.inputs()){b.writeUtf(v.channel(),32);b.writeUtf(v.type(),16);b.writeUtf(v.source(),128);b.writeDouble(v.minimum());b.writeDouble(v.maximum());}b.writeBoolean(p.internalAts());
+        b.writeUtf(p.autoThrottle(),128);b.writeUtf(p.autoBrake(),128);b.writeUtf(p.autoReverser(),128);b.writeUtf(p.atsOutput(),128);b.writeDouble(p.frontOffset());b.writeDouble(p.serviceDeceleration());b.writeUtf(p.moduleName(),128);b.writeVarInt(p.inputs().size());for(var v:p.inputs()){b.writeUtf(v.channel(),32);b.writeUtf(v.type(),16);b.writeUtf(v.source(),128);b.writeDouble(v.minimum());b.writeDouble(v.maximum());}b.writeBoolean(p.internalAts());b.writeBoolean(p.noTrainNumber());
     }
-    private static TrainControlModule.VehicleParameters readParameters(RegistryFriendlyByteBuf b){return new TrainControlModule.VehicleParameters(b.readUtf(128),b.readUtf(128),b.readUtf(128),b.readUtf(128),b.readUtf(128),b.readUtf(128),b.readUtf(128),b.readUtf(128),b.readDouble(),b.readDouble(),b.readUtf(128),readMappings(b),b.readBoolean());}
+    private static TrainControlModule.VehicleParameters readParameters(RegistryFriendlyByteBuf b){return new TrainControlModule.VehicleParameters(b.readUtf(128),b.readUtf(128),b.readUtf(128),b.readUtf(128),b.readUtf(128),b.readUtf(128),b.readUtf(128),b.readUtf(128),b.readDouble(),b.readDouble(),b.readUtf(128),readMappings(b),b.readBoolean(),b.readBoolean());}
     private static java.util.List<ControllerInputMapping> readMappings(RegistryFriendlyByteBuf b){int count=b.readVarInt();if(count!=ControllerInputMapping.CHANNELS.size())throw new IllegalArgumentException("Invalid mapping count");var list=new java.util.ArrayList<ControllerInputMapping>();for(int i=0;i<count;i++)list.add(new ControllerInputMapping(b.readUtf(32),b.readUtf(16),b.readUtf(128),b.readDouble(),b.readDouble()));return java.util.List.copyOf(list);}
     private static java.util.List<PhysicalTraction.Handle> readHandles(RegistryFriendlyByteBuf b){int count=b.readVarInt();if(count<0||count>256)throw new IllegalArgumentException("Invalid handle count");var list=new java.util.ArrayList<PhysicalTraction.Handle>();for(int i=0;i<count;i++)list.add(new PhysicalTraction.Handle(b.readUtf(32),b.readUtf(128),b.readUtf(64),b.readBoolean(),b.readDouble(),b.readDouble()));return java.util.List.copyOf(list);}
     private static java.util.List<String> readDevices(RegistryFriendlyByteBuf b){int count=b.readVarInt();if(count<0||count>256)throw new IllegalArgumentException("Invalid brake device count");var list=new java.util.ArrayList<String>();for(int i=0;i<count;i++)list.add(b.readUtf(256));return java.util.List.copyOf(list);}

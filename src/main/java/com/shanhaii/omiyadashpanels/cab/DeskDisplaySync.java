@@ -25,12 +25,15 @@ public final class DeskDisplaySync {
     }
 
     private record Service(CabNavigation.StopDisplay stop, DeskDisplay.Notice notice) {}
+    /** Both HUD widgets use the code observed by the lead ATS, including its stationary heading. */
+    public static SignalRuntimeAccess.TrainSignal signal(ServerLevel level, TrainControlModule desk) {
+        if (desk.atsEnabled() && desk.internalAts() && desk.status() == TrainControlModule.TRANSMITTING)
+            return desk.observedSignal;
+        var sample = AutomaticDriving.atsSample(level, desk);
+        return sample == null ? null : SignalRuntimeAccess.provider().signalForTrain(sample);
+    }
     private static Service sample(ServerLevel level, TrainControlModule desk) {
-        var signal = desk.observedSignal;
-        if (!desk.atsEnabled() || !desk.internalAts() || desk.status() != TrainControlModule.TRANSMITTING) {
-            var sample = AutomaticDriving.atsSample(level, desk);
-            signal = sample == null ? null : SignalRuntimeAccess.provider().signalForTrain(sample);
-        }
+        var signal = signal(level, desk);
         return new Service(CabNavigation.nextStop(level, desk), desk.protection.notice(signal, desk.atsEnabled(),
                 desk.internalAts(), desk.emergency()));
     }

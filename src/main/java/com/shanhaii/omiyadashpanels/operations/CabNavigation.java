@@ -34,24 +34,32 @@ public final class CabNavigation {
         return matches.size()==1?matches.getFirst():null;
     }
     public static RailwayOperations.Run matchingRun(ServerLevel level,TrainControlModule controller){
+        return matchingRun(level,controller,null);
+    }
+    public static RailwayOperations.Run displayRun(ServerLevel level,TrainControlModule controller,String train) {
+        return train.isEmpty()?null:matchingRun(level,controller,number(train));
+    }
+    private static RailwayOperations.Run matchingRun(ServerLevel level,TrainControlModule controller,String displayNumber){
         UUID id=((com.shanhaii.dashpanels.reverser.content.ModuleIdentity)(Object)controller).moduleId();
         var body=com.shanhaii.dashpanels.reverser.content.CouplingPanels.body(controller);
         if(body==null)return null;
         var runs=RailwayOperations.get(level.getServer()).runs();
         UUID vehicle=body.getUniqueId();
         var bound=runs.stream().filter(r->id.equals(r.controller)&&vehicle.equals(r.vehicle)
+                && (displayNumber==null || displayNumber.equals(number(r.trainNumber)))
                 && !Set.of("COMPLETE","CANCELLED").contains(r.state)).toList();
         if(bound.size()==1)return bound.getFirst();
         if(!bound.isEmpty() || runs.stream().anyMatch(r->body.getUniqueId().equals(r.vehicle) && r.controller!=null
                 && !Set.of("COMPLETE","CANCELLED").contains(r.state)))return null;
         var legacy=runs.stream().filter(r->id.equals(r.controller) && r.vehicle==null
+                && (displayNumber==null || displayNumber.equals(number(r.trainNumber)))
                 && !Set.of("COMPLETE","CANCELLED").contains(r.state)).toList();
         if(!legacy.isEmpty()){
             var possible=legacy.stream().filter(r->r.requiredVehicle==null||vehicle.equals(r.requiredVehicle)).toList();
             if(possible.size()==1 && (vehicle.equals(possible.getFirst().requiredVehicle) || uniqueLoadedController(level,id)))
                 return possible.getFirst();
         }
-        var number=number(ControllerTrainIdentity.resolve(controller).number());
+        var number=displayNumber==null?number(ControllerTrainIdentity.resolve(controller).number()):displayNumber;
         if(number.isEmpty())return null;
         var matches=RailwayOperations.get(level.getServer()).runs().stream().filter(r->r.controller==null
                 && (r.requiredVehicle==null||r.requiredVehicle.equals(body.getUniqueId()))
@@ -80,9 +88,27 @@ public final class CabNavigation {
         if(sign!=null?sign<0:!reverseControls.isEmpty()&&reverseControls.stream().allMatch(m->((com.shanhaii.dashpanels.reverser.content.KeyedReverserModule)m).getPosition()<0))facing=facing.getOpposite();
         return RailPosition.sample(level,panel.getBlockPos(),facing,controller==null?0:controller.frontOffset.get());
     }
+    private static String displayNumber(AbstractPanelBlockEntity panel,TrainControlModule controller) {
+        if (controller!=null) return number(ControllerTrainIdentity.forDisplay(controller).number());
+        var body=dev.ryanhcode.sable.companion.SableCompanion.INSTANCE.getContaining(panel);
+        if (body==null) return "";
+        var responders=jp.omiyalab.omiyasignals.block.AtsResponderBlockEntity.LOADED.stream()
+                .filter(r->r.active() && !r.isRemoved() && r.getLevel()==panel.getLevel()
+                        && dev.ryanhcode.sable.companion.SableCompanion.INSTANCE.getContaining(r)==body).toList();
+        return responders.size()==1?number(responders.getFirst().trainNumber()):"";
+    }
     public static Sample sample(ServerLevel level,UUID cab,AbstractPanelBlockEntity panel,TrainControlModule controller) {
+        return sample(level,cab,panel,controller,displayNumber(panel,controller));
+    }
+    private static Sample sample(ServerLevel level,UUID cab,AbstractPanelBlockEntity panel,TrainControlModule controller,String train) {
+        var run=controller==null?matchingRun(level,train):displayRun(level,controller,train);
+        if(controller==null && run!=null){
+            var body=dev.ryanhcode.sable.companion.SableCompanion.INSTANCE.getContaining(panel);
+            if(body==null || run.vehicle!=null && !run.vehicle.equals(body.getUniqueId())
+                    || run.requiredVehicle!=null && !run.requiredVehicle.equals(body.getUniqueId()))run=null;
+        }
         var position=position(level,panel,controller);
-        if(position==null){OPTIONS.computeIfAbsent(level,k->new HashMap<>()).put(cab,List.of());CHOICES.computeIfAbsent(level,k->new HashMap<>()).remove(cab);return new Sample(null,null,null,controller==null?null:matchingRun(level,controller),"轨道定位不可用");}
+        if(position==null){OPTIONS.computeIfAbsent(level,k->new HashMap<>()).put(cab,List.of());CHOICES.computeIfAbsent(level,k->new HashMap<>()).remove(cab);return new Sample(null,null,null,run,"轨道定位不可用");}
         // While moving use actual travel direction; at rest the selected cab/reverser decides.
         if(position.speed()<-.1){var reversed=TrackPath.reversed(position);if(reversed!=null)position=reversed;}
         var signals=DispatchSavedData.get(level.getServer());var path=TrackPath.forward(position,200,signals);
@@ -115,14 +141,7 @@ public final class CabNavigation {
         if(parking==null){CHOICES.computeIfAbsent(level,k->new HashMap<>()).remove(cab);if(!candidates.isEmpty()){var first=candidates.getFirst();parking=new Target(first.name(),first.distance(),0,first.id());}}
         if(parking!=null)locks.put(cab,new Lock(parking.id,jp.omiyalab.omiyasignals.rail.RailIds.node(position.edge().node1)));
         if(parking!=null&&Math.abs(parking.distance())<=.75&&Math.abs(position.speed())<.05)parking=new Target(parking.name()+" · 已停稳",parking.distance(),parking.planned(),parking.id());
-        String train=controller==null?"":ControllerTrainIdentity.resolve(controller).number();
-        if(train.isBlank()) {
-            var body=dev.ryanhcode.sable.companion.SableCompanion.INSTANCE.getContaining(panel);
-            var responders=jp.omiyalab.omiyasignals.block.AtsResponderBlockEntity.LOADED.stream().filter(r->r.active()&&r.getLevel()!=null
-                    &&dev.ryanhcode.sable.companion.SableCompanion.INSTANCE.getContaining(r)==body).toList();
-            if(responders.size()==1)train=responders.getFirst().trainNumber();
-        }
-        var run=controller==null?matchingRun(level,train):matchingRun(level,controller);if(run==null&&controller!=null&&ControllerTrainIdentity.resolve(controller).number().isBlank())run=matchingRun(level,train);if(run!=null&&run.vehicle!=null&&!run.vehicle.equals(position.vehicle()))run=null;Target station=null;
+        Target station=null;
         var ahead=TrackPath.forward(position,100000,signals);
         if(run!=null)for(int i=run.step;i<run.route.steps().size();i++) {
             var step=run.route.steps().get(i);
@@ -154,14 +173,16 @@ public final class CabNavigation {
             }
         return found;
     }
-    private static List<RailwayOperations.Candidate> candidates(ServerLevel level,TrainControlModule c){
-        if(c==null||!c.isTransmitter()||c.status()!=TrainControlModule.TRANSMITTING||c.automatic())return List.of();
+    private static List<RailwayOperations.Candidate> candidates(ServerLevel level,TrainControlModule c,String train){
+        if(train.isEmpty()||c==null||!c.isTransmitter()||c.status()!=TrainControlModule.TRANSMITTING||c.automatic())return List.of();
         var body=com.shanhaii.dashpanels.reverser.content.CouplingPanels.body(c);
-        return body==null?List.of():RailwayOperations.get(level.getServer()).candidates(ControllerTrainIdentity.resolve(c).number(),body.getUniqueId());
+        return body==null?List.of():RailwayOperations.get(level.getServer()).candidates(train,body.getUniqueId()).stream()
+                .filter(candidate->train.equals(number(candidate.number()))).toList();
     }
     public static void selectService(ServerLevel level,CabBindings.Cab cab,UUID choice){
         var c=controller(level,cab);
-        for(var candidate:candidates(level,c))if(candidate.id().equals(choice)){
+        if(c==null)return;
+        for(var candidate:candidates(level,c,displayNumber(c.parentBlockEntity,c)))if(candidate.id().equals(choice)){
             var ops=RailwayOperations.get(level.getServer());var run=ops.select(candidate);
             if(run!=null){
                 run.controller=((com.shanhaii.dashpanels.reverser.content.ModuleIdentity)(Object)c).moduleId();
@@ -174,26 +195,28 @@ public final class CabNavigation {
         var ops=RailwayOperations.get(level.getServer());long now=(long)ops.seconds();
         var clock=text("clock","当前运行时间",time(now));
         var controller=controller(level,cab);
-        var choices=candidates(level,controller).stream().map(c->new CabPackets.ServiceChoice(c.id(),c.number()+" · "+c.route()+" · "+time(c.departure()))).toList();
-        SERVICES.computeIfAbsent(level,k->new HashMap<>()).put(cab.id,choices);
         AbstractPanelBlockEntity panel=controller==null?null:controller.parentBlockEntity;
         if(panel==null)for(var ref:cab.panels)if(SableDashpanelsAccess.findBlockEntity(level,ref.pos()) instanceof AbstractPanelBlockEntity p){panel=p;break;}
+        String train=panel==null?"":displayNumber(panel,controller);
+        var choices=candidates(level,controller,train).stream().map(c->new CabPackets.ServiceChoice(c.id(),c.number()+" · "+c.route()+" · "+time(c.departure()))).toList();
+        SERVICES.computeIfAbsent(level,k->new HashMap<>()).put(cab.id,choices);
         if(panel==null){OPTIONS.computeIfAbsent(level,k->new HashMap<>()).put(cab.id,List.of());return List.of(clock);}
-        var sample=sample(level,cab.id,panel,controller);
-        var signal=SignalRuntimeAccess.provider().sampleTrain(level,panel.getBlockPos());
+        var sample=sample(level,cab.id,panel,controller,train);
+
         var displayRun=sample.run;
-        if(displayRun==null&&controller!=null){
+        if(displayRun==null && controller!=null && !train.isEmpty() && cab.body!=null){
             var deskId=((com.shanhaii.dashpanels.reverser.content.ModuleIdentity)(Object)controller).moduleId();
-            displayRun=ops.runs().stream().filter(r->"COMPLETE".equals(r.state)&&deskId.equals(r.controller)&&Objects.equals(cab.body,r.vehicle))
+            displayRun=ops.runs().stream().filter(r->"COMPLETE".equals(r.state)&&train.equals(number(r.trainNumber))&&deskId.equals(r.controller)&&Objects.equals(cab.body,r.vehicle))
                     .max(Comparator.comparingLong(r->r.lastObserved)).orElse(null);
         }
         var view=controller==null?null:com.shanhaii.dashpanels.reverser.content.TrainControlNetwork.view(level,controller);
         var atsDesk=view!=null&&view.transmitter()!=null?view.transmitter():controller;
+        var signal=atsDesk==null?SignalRuntimeAccess.provider().sampleTrain(level,panel.getBlockPos()):DeskDisplaySync.signal(level,atsDesk);
         String ats=atsDesk==null?"无总控":!atsDesk.atsEnabled()?"ATS 已关闭":atsDesk.internalAts()?atsDesk.protection.description():"外置 ATS 接线";
         return List.of(row("parking","停车对标",sample.parking,sample.unavailable.isEmpty()?"前方 200 m 无停车标":sample.unavailable),
                 stationRow(sample,now,level.getServer().overworld().getGameRules().getBoolean(net.minecraft.world.level.GameRules.RULE_DAYLIGHT)?ops.clockRate():0),
                 text("signal","信号",signal==null?"不可用":"信号代码 "+signal.power()),
-                text("timetable","运行时刻表",displayRun==null?(choices.isEmpty()?"未绑定运行实例":"在 F8 时刻表属性中选择班次"):timetable(displayRun,now)),
+                text("timetable","运行时刻表",train.isEmpty()?"无车次":displayRun==null?(choices.isEmpty()?"未绑定运行实例":"在 F8 时刻表属性中选择班次"):timetable(displayRun,now)),
                 clock,text("ats","车载 ATS-S",ats));
     }
     public static String timetable(RailwayOperations.Run r,long now){
@@ -236,7 +259,7 @@ public final class CabNavigation {
     }
 
     public static StopDisplay nextStop(ServerLevel level, TrainControlModule controller) {
-        var run = matchingRun(level, controller);
+        var run = displayRun(level,controller,displayNumber(controller.parentBlockEntity,controller));
         if (run == null) return StopDisplay.EMPTY;
         var signals = DispatchSavedData.get(level.getServer());
         for (int i = run.step; i < run.route.steps().size(); i++) {

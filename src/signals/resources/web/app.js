@@ -543,6 +543,13 @@ function drawSignalIntervals() {
   const sections = state.live.signalSections || [];
   const selected = state.selected?.kind === "signalSection" ? sections.find(s => s.id === state.selected.item.id) : null;
   const draft = state.mode === "signal" ? state.signalDraft : null;
+  const routes = new Map();
+  for (const route of state.live.activeStationRoutes || []) {
+    if (route.phase === "delay") continue;
+    route.pathEdgeIds.forEach((edge, i) => {
+      if (route.headings?.[i]) routes.set(edge, {heading:route.headings[i], origin:route.origin, terminal:route.terminal});
+    });
+  }
   function paint(section, focused) {
     const aspect = aspectColor(signalAspect(section));
     const color = (focused && draft ? draft.color : section.color) || defaultSignalColor;
@@ -551,7 +558,8 @@ function drawSignalIntervals() {
       const points = signalSpanPoints(segment, span);
       strokePoints(points, color, focused ? 9 : 7);
       strokePoints(points, aspect, focused ? 4 : 3, dash);
-      drawDirectionArrow(points, aspect);
+      const directed = section.direction === "both" ? routeSpan(segment,span,routes.get(span.edgeId)) : span;
+      if (directed) drawDirectionArrow(directed === span ? points : signalSpanPoints(segment,directed), aspect);
     }
   }
   for (const section of sections) if (section !== selected) paint(section, false);
@@ -572,6 +580,20 @@ function signalBoundaryPosition(id) {
       return signalSegmentPoint(segment, f);
   }
   return null;
+}
+
+// Fractions are measured from the lexically smaller node, independently of map segment enumeration.
+function routeSpan(segment, span, route) {
+  if (!route || (route.heading !== segment.fromNodeId && route.heading !== segment.toNodeId)) return null;
+  const increasing = route.heading === (segment.fromNodeId < segment.toNodeId ? segment.toNodeId : segment.fromNodeId);
+  let lo = Math.min(span.start,span.end), hi = Math.max(span.start,span.end);
+  if (route.origin?.edge === span.edgeId) {
+    if (increasing) lo = Math.max(lo,route.origin.fraction); else hi = Math.min(hi,route.origin.fraction);
+  }
+  if (route.terminal?.edge === span.edgeId) {
+    if (increasing) hi = Math.min(hi,route.terminal.fraction); else lo = Math.max(lo,route.terminal.fraction);
+  }
+  return hi > lo ? {edgeId:span.edgeId,start:increasing ? lo : hi,end:increasing ? hi : lo} : null;
 }
 
 function drawDirectionArrow(points, color) {
@@ -913,9 +935,36 @@ function stationLayout(segments, width, height, configuration) {
 
 let cachedStationLayout;
 let yardStation="",yardDraft=null,yardDrag=null,yardStraight=null,yardPreview=null;
-let yardOrigin=null, yardTrack=null, yardConflict=null, yardRequest=0, yardHeads=[];
+let yardOrigin=null, yardTrack=null, yardConflict=null, yardRequest=0, yardHeads=[], yardEnd=null;
 let yardZoom=1,yardPan={x:0,y:0};
 const emptyYard=()=>({revision:0,lanes:{},nodes:{},straight:{}});
+function clearYardSelection(clearStart = true) {
+  ++yardRequest;
+  yardEnd = yardPreview = yardConflict = null;
+  if (clearStart) yardOrigin = yardTrack = state.stationRouteApproach = null;
+}
+function toggleYardSelection(kind, id) {
+  if (!id) return false;
+  const first = kind === "track" ? yardTrack : kind === "approach" ? state.stationRouteApproach : yardOrigin?.point.block;
+  const last = kind === "track" ? yardEnd?.trackId : kind === "approach" ? yardEnd?.approachId : yardEnd?.terminalHead;
+  if (first !== id && last !== id) return false;
+  clearYardSelection(first === id);
+  drawStationSchematic();
+  return true;
+}
+function selectYardChip(station, kind, id) {
+  if (toggleYardSelection(kind,id)) return;
+  if (kind === "track" && (state.stationRouteApproach || yardOrigin && !yardTrack)) {
+    previewYardRoute(station,id);
+  } else if (kind === "approach" && yardTrack) {
+    previewYardRoute(station,yardTrack,id,true);
+  } else {
+    clearYardSelection();
+    if (kind === "track") yardTrack=id; else state.stationRouteApproach=id;
+    notify(kind === "track" ? "已选择发车股道，请选择出口线路" : "已选择入口，请选择接车股道");
+    drawStationSchematic();
+  }
+}
 function yardHit(e){
   const layout=cachedStationLayout?.layout;if(!layout)return {};
   const rect=schematicCanvas.getBoundingClientRect(), x=(e.clientX-rect.left-yardPan.x)/yardZoom,y=(e.clientY-rect.top-yardPan.y)/yardZoom;
@@ -935,6 +984,7 @@ function yardHit(e){
 }
 document.getElementById("yardEdit").onclick=()=>{
   const station=currentSelectedStation();if(!station||state.session?.readOnly)return;
+  clearYardSelection();
   yardDraft=yardDraft?null:structuredClone(state.live.layouts?.[station.id]||emptyYard());yardStraight=null;
   if(yardDraft)notify("上下拖股道，左右拖道岔。右键道岔后依次点选两条直股。");
   drawStationSchematic();
@@ -986,36 +1036,33 @@ schematicCanvas.addEventListener("pointerup",e=>{
   const entry=station.approaches.find(a=>a.edgeId===edge);
   if(d.hit.head && !d.hit.head.head.repeater){
     const head=d.hit.head.head;
+    if (toggleYardSelection("head", head.point.block)) return;
     if(yardOrigin){
-      if(yardOrigin.point.block===head.point.block){yardOrigin=null;yardPreview=null;drawStationSchematic();return;}
       previewYardRoute(station,yardTrack||track?.id||null,yardTrack?entry?.id:state.stationRouteApproach,!!yardTrack,head);return;
     }
-    yardOrigin=head;yardPreview=null;yardConflict=null;yardRequest++;
+    clearYardSelection(); yardOrigin=head;
     const binding=head.source.split(";");
     state.stationRouteApproach=binding[0]==="r"?binding[2]:entry?.id||null;
     yardTrack=binding[0]==="d"?binding[2]:state.stationRouteApproach?null:track?.id||null;
     notify((head.number||"始端信号机")+" · 请选择终端信号机或目标股道");drawStationSchematic();return;
   }
-  if(yardOrigin && track){previewYardRoute(station,track.id,state.stationRouteApproach);return;}
-  if(entry && yardTrack){previewYardRoute(station,yardTrack,entry.id,true);return;}
-  if(track && state.stationRouteApproach){previewYardRoute(station,track.id);return;}
-  yardPreview=null;yardConflict=null;yardRequest++;
-  if(entry){yardOrigin=null;state.stationRouteApproach=entry.id;yardTrack=null;notify(entry.name+" · 请选择接车股道");}
-  else if(track){yardOrigin=null;yardTrack=track.id;state.stationRouteApproach=null;notify(track.name+" · 请选择发车出口");}
-  drawStationSchematic();
+  if (entry && (!track || yardTrack || state.stationRouteApproach === entry.id)) selectYardChip(station,"approach",entry.id);
+  else if (track) selectYardChip(station,"track",track.id);
 });
 schematicCanvas.addEventListener("pointercancel",()=>yardDrag=null);
 async function previewYardRoute(station,trackId,approachId=state.stationRouteApproach,departure=false,terminal=null){
   if(stationSchematic.hidden){stationSchematic.hidden=false;drawStationSchematic();}
-  const seq=++yardRequest;yardConflict=null;yardPreview=null;drawStationSchematic();
+  clearYardSelection(false);
+  const seq=yardRequest;
   const request={stationId:station.id,approachId,trackId,originHead:yardOrigin?.point.block,terminalHead:terminal?.point.block,departure,coupling:!departure && !!document.getElementById("couplingRoute")?.checked};
+  yardEnd=request;drawStationSchematic();
   try{
     const route=await api("/api/v1/station-routes/preview",{method:"POST",body:JSON.stringify(request)});
     if(seq!==yardRequest || yardStation!==station.id)return;
     if(route.conflict){yardConflict=route.conflict;throw new Error(route.message);}
-    yardPreview={...request,path:route.pathEdgeIds,headings:route.headings};drawStationSchematic();
+    yardPreview={...request,path:route.pathEdgeIds,headings:route.headings,origin:route.origin,terminal:route.terminal};drawStationSchematic();
     const button=document.getElementById("yardOpen");button.hidden=false;
-    button.onclick=async()=>{if(!yardPreview)return;const body={...request,path:yardPreview.path};yardPreview=null;yardTrack=null;yardOrigin=null;state.stationRouteApproach=null;button.hidden=true;
+    button.onclick=async()=>{if(!yardPreview)return;const body={...request,path:yardPreview.path};clearYardSelection();button.hidden=true;drawStationSchematic();
       await mutate("/api/v1/station-routes/open",body,"进路已开放",()=>refreshStationEditor(station.id));drawStationSchematic();};
     notify("已高亮预计经由，点击「开放」办理");
   }catch(error){if(seq!==yardRequest)return;yardPreview=null;document.getElementById("yardOpen").hidden=true;notify(error.message,true);drawStationSchematic();}
@@ -1060,13 +1107,13 @@ function drawStationSchematic() {
   }
   schematicCtx.restore();
 
-  if(yardStation!==station.id){yardStation=station.id;yardTrack=null;yardOrigin=null;yardConflict=null;yardRequest++;yardDraft=null;yardPreview=null;yardStraight=null;yardDrag=null;yardZoom=1;yardPan={x:0,y:0};}
+  if(yardStation!==station.id){yardStation=station.id;clearYardSelection();yardDraft=null;yardStraight=null;yardDrag=null;yardZoom=1;yardPan={x:0,y:0};}
   document.getElementById("yardEdit").disabled=!!state.session?.readOnly;
   document.getElementById("yardEdit").textContent=yardDraft?"撤销编辑":"编辑";
   document.getElementById("yardSave").hidden=!yardDraft;
   document.getElementById("yardOpen").hidden=!yardPreview;
-  document.querySelectorAll("[data-approach-route]").forEach(b=>b.classList.toggle("selected",b.dataset.approachRoute===(yardPreview?.approachId||state.stationRouteApproach)));
-  document.querySelectorAll("[data-track-route]").forEach(b=>b.classList.toggle("selected",b.dataset.trackRoute===(yardPreview?.trackId||yardTrack)));
+  document.querySelectorAll("[data-approach-route]").forEach(b=>b.classList.toggle("selected",b.dataset.approachRoute===(yardEnd?.approachId||state.stationRouteApproach)));
+  document.querySelectorAll("[data-track-route]").forEach(b=>b.classList.toggle("selected",b.dataset.trackRoute===(yardEnd?.trackId||yardTrack)));
   yardHeads=[];
   if (!segments.length) {
     cachedStationLayout=null;
@@ -1150,13 +1197,22 @@ function drawStationSchematic() {
   if(yardDraft)for(const [id,n] of layout.handles){
     schematicCtx.fillStyle=yardStraight?.id===id?"#ffcc6d":"#c3ddff";schematicCtx.fillRect(n.x-3,n.y-3,6,6);
   }
-  const directedRoutes=yardPreview?[...routes,{pathEdgeIds:yardPreview.path,headings:yardPreview.headings}]:routes;
+  const directedRoutes=routes.filter(route=>route.phase!=="delay");
+  if(yardPreview)directedRoutes.push({...yardPreview,pathEdgeIds:yardPreview.path});
   for(const route of directedRoutes)for(let i=0;i<route.pathEdgeIds.length;i++){
-    const edge=route.pathEdgeIds[i],seg=segments.find(s=>s.edgeId===edge),path=seg&&layout.get(seg);
-    if(!path?.length||!route.headings?.[i])continue;
-    const a=path[0],b=path.at(-1),heading=route.headings[i]===seg.toNodeId?1:-1,angle=Math.atan2((b.y-a.y)*heading,(b.x-a.x)*heading);
-    schematicCtx.save();schematicCtx.translate((a.x+b.x)/2,(a.y+b.y)/2);schematicCtx.rotate(angle);schematicCtx.fillStyle="#d5ffd9";
-    schematicCtx.beginPath();schematicCtx.moveTo(5,0);schematicCtx.lineTo(-3,-3);schematicCtx.lineTo(-3,3);schematicCtx.fill();schematicCtx.restore();
+    const edgeId=route.pathEdgeIds[i],heading=route.headings?.[i];
+    for(const seg of state.segmentsByEdge.get(edgeId)||[]){
+      if(!layout.has(seg))continue;
+      const forward=seg.fromNodeId<seg.toNodeId;
+      const span={edgeId,start:forward?seg.startFraction:1-seg.startFraction,end:forward?seg.endFraction:1-seg.endFraction};
+      const range=routeSpan(seg,span,{heading,origin:route.origin,terminal:route.terminal});
+      if(!range)continue;
+      const at=yardPosition(layout,seg,(range.start+range.end)/2);
+      if(!at)continue;
+      const sign=heading===seg.toNodeId?1:-1,angle=Math.atan2((at.b.y-at.a.y)*sign,(at.b.x-at.a.x)*sign);
+      schematicCtx.save();schematicCtx.translate(at.x,at.y);schematicCtx.rotate(angle);schematicCtx.fillStyle="#d5ffd9";
+      schematicCtx.beginPath();schematicCtx.moveTo(5,0);schematicCtx.lineTo(-3,-3);schematicCtx.lineTo(-3,3);schematicCtx.fill();schematicCtx.restore();
+    }
   }
   for(const head of state.live.waysideHeads||[]){
     if(head.dimension!==station.dimension)continue;
@@ -1178,7 +1234,7 @@ function drawStationSchematic() {
     schematicCtx.save();schematicCtx.translate(x,y);schematicCtx.rotate(angle);
     schematicCtx.fillStyle=({0:"#4ff2a4",3:"#d5e66e",6:"#ffd45d",9:"#ff5c63"})[head.power];
     schematicCtx.beginPath();schematicCtx.moveTo(6,0);schematicCtx.lineTo(-4,-4);schematicCtx.lineTo(-4,4);schematicCtx.closePath();schematicCtx.fill();
-    if(yardOrigin?.point.block===head.point.block){schematicCtx.strokeStyle="white";schematicCtx.stroke();}
+    if(yardOrigin?.point.block===head.point.block || yardEnd?.terminalHead===head.point.block){schematicCtx.strokeStyle="white";schematicCtx.stroke();}
     schematicCtx.restore();
     yardHeads.push({x,y,seg,head});
     schematicCtx.fillStyle="#d6e7ef";schematicCtx.fillText((head.number||entry?.name||track?.name||head.head.toUpperCase())+" "+(head.destination||""),x+7,y-3);
@@ -1422,8 +1478,8 @@ function select(kind, item, force = true) {
   else if (state.mode === "line") setMode("inspect");
   state.lineEndpoints = new Set(kind === "line" ? item.endpointIds : []);
   state.selectedLineEdges = new Set(kind === "line" ? item.edgeIds : []);
+  if (state.selected?.kind === "station" && (kind !== "station" || state.selected.item.id !== item.id)) clearYardSelection();
   if (kind === "station" && state.selected?.item?.id !== item.id) {
-    state.stationRouteApproach = null;
     state.stationEdgeAssignment = null;
   }
   stationSchematic.hidden = kind !== "station";
@@ -2017,24 +2073,11 @@ function showStationEditor(station, draft = false) {
 
 function bindStationRouting(station) {
   const showDiagram=()=>{stationSchematic.hidden=false;drawStationSchematic();};
-  document.querySelectorAll("[data-approach-route]").forEach(button => button.addEventListener("click", () => {
-    showDiagram();
-    if(yardTrack){previewYardRoute(station,yardTrack,button.dataset.approachRoute,true);return;}
-    yardPreview=null;yardConflict=null;yardRequest++;
-    yardOrigin=null;state.stationRouteApproach = button.dataset.approachRoute;
-    drawStationSchematic();
-    document.querySelectorAll("[data-approach-route]").forEach(candidate => candidate.classList.toggle("selected", candidate === button));
-  }));
-  document.querySelectorAll("[data-track-route]").forEach(button => button.addEventListener("click", () => {
-    showDiagram();
-    if (!state.stationRouteApproach) {
-      yardOrigin=null;yardTrack=button.dataset.trackRoute;yardPreview=null;yardConflict=null;yardRequest++;
-      notify("已选择发车股道，请选择出口线路");
-      drawStationSchematic();
-      return;
-    }
-    previewYardRoute(station,button.dataset.trackRoute);
-  }));
+  for (const kind of ["approach","track"]) {
+    document.querySelectorAll(`[data-${kind}-route]`).forEach(button => button.onclick = () => {
+      showDiagram();selectYardChip(station,kind,button.getAttribute(`data-${kind}-route`));
+    });
+  }
   document.querySelectorAll("[data-release-route]").forEach(button => button.addEventListener("click", () => mutate(
     "/api/v1/station-routes/release", { routeId: button.dataset.releaseRoute }, "车站进路已取消", () => refreshStationEditor(station.id)
   )));

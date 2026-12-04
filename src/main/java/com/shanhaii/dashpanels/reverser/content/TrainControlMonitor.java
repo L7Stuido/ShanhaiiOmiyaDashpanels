@@ -62,8 +62,8 @@ public final class TrainControlMonitor {
         var pressure=CouplingPanels.body(c) instanceof dev.ryanhcode.sable.sublevel.ServerSubLevel body
                 ?com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.pressures(body):null;
         canonical=com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.canonicalController(c);
-        var identity=com.shanhaii.omiyadashpanels.operations.ControllerTrainIdentity.resolve(c);
-        var active=com.shanhaii.omiyadashpanels.operations.CabNavigation.matchingRun(player.serverLevel(),c);
+        var identity=com.shanhaii.omiyadashpanels.operations.ControllerTrainIdentity.forDisplay(c);
+        var active=com.shanhaii.omiyadashpanels.operations.CabNavigation.displayRun(player.serverLevel(),c,identity.number());
         var vehicle=CouplingPanels.body(c);
         var schedule=com.shanhaii.omiyadashpanels.operations.RailwayOperations.get(player.getServer());
         String match=active!=null ? (active.controller==null?"已匹配，待接管":"已接管")+" · "+active.trainNumber+" · "+active.route.name()+(active.pathOnly?" · 通达测试":"")

@@ -110,7 +110,7 @@ public final class WaysidePackets {
         reg.playToServer(ReadPower.TYPE,ReadPower.CODEC,(p,c)->{
             if(!(c.player() instanceof ServerPlayer player) || !mayEdit(player,p.pos) ||
                     !(player.level().getBlockEntity(p.pos) instanceof OmiyaSignalBlockEntity be))return;
-            int code=SignalRuntimeAccess.provider().indication(p.key).power();
+            int code=SignalRuntimeAccess.provider().indication(p.key,p.pos).power();
             if(p.key.startsWith("m;")){
                 code=9;
                 try {

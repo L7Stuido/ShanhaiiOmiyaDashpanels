@@ -66,6 +66,12 @@ public final class TrainControlModule extends TransformableModule implements IMu
         }
     }
     private boolean confirmHigh, resetHigh, confirmPressed, resetPressed;
+    private boolean noTrainNumber;
+    public boolean noTrainNumber(){return noTrainNumber;}
+    public void setTrainNumber(String number, boolean disabled){
+        noTrainNumber = disabled;
+        trainNumber.set(disabled ? "" : number);
+    }
     public boolean internalAts(){return internalAts;}
     public boolean emergencyInput(){return emergencyInput;}
     private void atsButton(boolean confirm,boolean high){
@@ -101,11 +107,16 @@ public final class TrainControlModule extends TransformableModule implements IMu
     }
     public record VehicleParameters(String trainNumber,String trainName,String driverName,String trainColor,
                                     String autoThrottle,String autoBrake,String autoReverser,String atsOutput,
-                                    double frontOffset,double serviceDeceleration,String moduleName,List<ControllerInputMapping> inputs,boolean internalAts) {
+                                    double frontOffset,double serviceDeceleration,String moduleName,List<ControllerInputMapping> inputs,boolean internalAts,boolean noTrainNumber) {
+        public VehicleParameters {
+            if ("无车次".equals(trainNumber == null ? null : trainNumber.strip())) noTrainNumber = true;
+            if (noTrainNumber) trainNumber = "";
+        }
+        public VehicleParameters(String a,String b,String c,String d,String e,String f,String g,String h,double i,double j,String k,List<ControllerInputMapping> inputs,boolean internalAts){this(a,b,c,d,e,f,g,h,i,j,k,inputs,internalAts,false);}
         public VehicleParameters(String a,String b,String c,String d,String e,String f,String g,String h,double i,double j,String k,List<ControllerInputMapping> inputs){this(a,b,c,d,e,f,g,h,i,j,k,inputs,false);}
         public VehicleParameters(String a,String b,String c,String d,String e,String f,String g,String h,double i,double j,String k){this(a,b,c,d,e,f,g,h,i,j,k,ControllerInputMapping.defaults());}
-        public VehicleParameters withInputs(List<ControllerInputMapping> values){return new VehicleParameters(trainNumber,trainName,driverName,trainColor,autoThrottle,autoBrake,autoReverser,atsOutput,frontOffset,serviceDeceleration,moduleName,values,internalAts);}
-        public VehicleParameters withModuleName(String value){return new VehicleParameters(trainNumber,trainName,driverName,trainColor,autoThrottle,autoBrake,autoReverser,atsOutput,frontOffset,serviceDeceleration,value,inputs,internalAts);}
+        public VehicleParameters withInputs(List<ControllerInputMapping> values){return new VehicleParameters(trainNumber,trainName,driverName,trainColor,autoThrottle,autoBrake,autoReverser,atsOutput,frontOffset,serviceDeceleration,moduleName,values,internalAts,noTrainNumber);}
+        public VehicleParameters withModuleName(String value){return new VehicleParameters(trainNumber,trainName,driverName,trainColor,autoThrottle,autoBrake,autoReverser,atsOutput,frontOffset,serviceDeceleration,value,inputs,internalAts,noTrainNumber);}
         public VehicleParameters(String a,String b,String c,String d,String e,String f,String g,String h,double i,double j){this(a,b,c,d,e,f,g,h,i,j,"");}
         public static final VehicleParameters DEFAULT=new VehicleParameters("","","","","","","","",0,.5);
         public boolean valid(){return finite(frontOffset)&&finite(serviceDeceleration)&&serviceDeceleration>0
@@ -113,13 +124,13 @@ public final class TrainControlModule extends TransformableModule implements IMu
                 &&valid(autoThrottle)&&valid(autoBrake)&&valid(autoReverser)&&valid(atsOutput)&&valid(moduleName)&&ControllerInputMapping.valid(inputs);}
         private static boolean finite(double v){return Double.isFinite(v);}
         private static boolean valid(String s){return s!=null&&s.length()<=128;}
-        public CompoundTag save(){var n=new CompoundTag();n.putString("train_number",trainNumber);n.putString("train_name",trainName);n.putString("driver_name",driverName);n.putString("train_color",trainColor);n.putString("auto_throttle",autoThrottle);n.putString("auto_brake",autoBrake);n.putString("auto_reverser",autoReverser);n.putString("ats_output",atsOutput);n.putDouble("front_offset",frontOffset);n.putDouble("service_deceleration",serviceDeceleration);n.putString("module_name",moduleName);n.putBoolean("internal_ats",internalAts);n.put("inputs",ControllerInputMapping.save(inputs));return n;}
-        public static VehicleParameters load(CompoundTag n){var p=new VehicleParameters(n.getString("train_number"),n.getString("train_name"),n.getString("driver_name"),n.getString("train_color"),n.getString("auto_throttle"),n.getString("auto_brake"),n.getString("auto_reverser"),n.getString("ats_output"),n.getDouble("front_offset"),n.getDouble("service_deceleration"),n.getString("module_name"),ControllerInputMapping.load(n.getList("inputs",10)),n.getBoolean("internal_ats"));return p.valid()?p:DEFAULT;}
+        public CompoundTag save(){var n=new CompoundTag();n.putString("train_number",trainNumber);n.putString("train_name",trainName);n.putString("driver_name",driverName);n.putString("train_color",trainColor);n.putString("auto_throttle",autoThrottle);n.putString("auto_brake",autoBrake);n.putString("auto_reverser",autoReverser);n.putString("ats_output",atsOutput);n.putDouble("front_offset",frontOffset);n.putDouble("service_deceleration",serviceDeceleration);n.putString("module_name",moduleName);n.putBoolean("internal_ats",internalAts);n.putBoolean("no_train_number",noTrainNumber);n.put("inputs",ControllerInputMapping.save(inputs));return n;}
+        public static VehicleParameters load(CompoundTag n){var p=new VehicleParameters(n.getString("train_number"),n.getString("train_name"),n.getString("driver_name"),n.getString("train_color"),n.getString("auto_throttle"),n.getString("auto_brake"),n.getString("auto_reverser"),n.getString("ats_output"),n.getDouble("front_offset"),n.getDouble("service_deceleration"),n.getString("module_name"),ControllerInputMapping.load(n.getList("inputs",10)),n.getBoolean("internal_ats"),n.getBoolean("no_train_number"));return p.valid()?p:DEFAULT;}
     }
-    public VehicleParameters vehicleParameters(){return new VehicleParameters(trainNumber.get(),trainName.get(),driverName.get(),trainColor.get(),autoThrottle.get(),autoBrake.get(),autoReverser.get(),atsOutput.get(),frontOffset.get(),serviceDeceleration.get(),getName(),inputMappings,internalAts);}
+    public VehicleParameters vehicleParameters(){return new VehicleParameters(trainNumber.get(),trainName.get(),driverName.get(),trainColor.get(),autoThrottle.get(),autoBrake.get(),autoReverser.get(),atsOutput.get(),frontOffset.get(),serviceDeceleration.get(),getName(),inputMappings,internalAts,noTrainNumber);}
     public void vehicleParameters(VehicleParameters p){
         if(p==null||!p.valid())throw new IllegalArgumentException("Invalid vehicle parameters");
-        trainNumber.set(p.trainNumber());trainName.set(p.trainName());driverName.set(p.driverName());trainColor.set(p.trainColor());
+        setTrainNumber(p.trainNumber(),p.noTrainNumber());trainName.set(p.trainName());driverName.set(p.driverName());trainColor.set(p.trainColor());
         autoThrottle.set(p.autoThrottle());autoBrake.set(p.autoBrake());autoReverser.set(p.autoReverser());atsOutput.set(p.atsOutput());
         frontOffset.set(p.frontOffset());serviceDeceleration.set(p.serviceDeceleration());inputMappings=List.copyOf(p.inputs());internalAts=p.internalAts();
         var mappings=(com.shanhaii.omiyadashpanels.telemetry.InstrumentMappings)(Object)this;

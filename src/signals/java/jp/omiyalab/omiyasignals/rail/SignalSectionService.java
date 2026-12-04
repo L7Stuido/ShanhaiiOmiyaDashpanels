@@ -760,7 +760,8 @@ public final class SignalSectionService {
             // A selected interval mast also acts as the exact route entry. Keep it at
             // danger behind the owner until the rear has cleared the route.
             if(block!=null && (fields.length==1 || fields.length==4 && fields[0].equals("s"))){
-                for(var route:data.activeStationRoutes().values()){
+                var active=data.activeStationRoutes().values();
+                for(var route:active){
                     if(route.origin()==null || !route.origin().block().equals(block))continue;
                     var section=sections.get(UUID.fromString(fields.length==1?key:fields[1]));
                     String edge=route.origin().edge();
@@ -769,6 +770,7 @@ public final class SignalSectionService {
                     if(!Set.of("set","approach").contains(route.phase()))return STOP;
                     return new SignalRuntimeAccess.Indication(routePower(route,edge,route.occupyingTrainId()),"");
                 }
+                if(active.stream().anyMatch(r->r.terminal()!=null && block.equals(r.terminal().block())))return STOP;
             }
             if(fields.length==1) {
                 UUID id=UUID.fromString(key); var section=sections.get(id);

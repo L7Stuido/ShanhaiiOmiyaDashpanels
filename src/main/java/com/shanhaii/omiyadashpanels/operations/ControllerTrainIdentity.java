@@ -31,13 +31,22 @@ public final class ControllerTrainIdentity {
     public record Identity(String number,String name,String color) {}
 
     public static Identity resolve(TrainControlModule controller) {
+        return resolve(controller, true);
+    }
+
+    /** A run previously claimed by this desk cannot by itself identify the train on the HUD. */
+    public static Identity forDisplay(TrainControlModule controller) {
+        return resolve(controller, false);
+    }
+
+    private static Identity resolve(TrainControlModule controller, boolean includeClaimedRuns) {
         String number=controller.trainNumber.get(), name=controller.trainName.get(), color=controller.trainColor.get();
         var body=controller.parentBlockEntity==null ? null : CouplingPanels.body(controller);
         if(body==null || !(CouplingPanels.root(controller) instanceof net.minecraft.server.level.ServerLevel level))
             return new Identity(number,name,color);
         var responders=AtsResponderBlockEntity.LOADED.stream().filter(r->r.active() && !r.isRemoved()
                 && r.getLevel()!=null && dev.ryanhcode.sable.Sable.HELPER.getContaining(r)==body).toList();
-        if(number.isBlank()) {
+        if(!controller.noTrainNumber() && number.isBlank()) {
             UUID controllerId=((ModuleIdentity)(Object)controller).moduleId();
             var ops=RailwayOperations.get(level.getServer());
             var bodyId=body.getUniqueId();
@@ -45,14 +54,14 @@ public final class ControllerTrainIdentity {
             if(number.isBlank())number=consistNumbers.getOrDefault(bodyId,"");
             if(!number.isBlank())number=ops.serviceNumberForAts(number);
             var matches=ops.runs().stream().filter(r->!Set.of("CANCELLED","COMPLETE").contains(r.state)
-                    && (bodyId.equals(r.vehicle) || bodyId.equals(r.requiredVehicle)
-                    || (r.vehicle==null && r.requiredVehicle==null && controllerId.equals(r.controller)))).map(r->r.trainNumber).distinct().toList();
+                    && (bodyId.equals(r.requiredVehicle) || includeClaimedRuns && (bodyId.equals(r.vehicle)
+                    || r.vehicle==null && r.requiredVehicle==null && controllerId.equals(r.controller)))).map(r->r.trainNumber).distinct().toList();
             if(number.isBlank() && matches.size()==1) number=matches.getFirst();
             if(number.isBlank() && matches.isEmpty()) number=ops.nextAssignedNumber(body.getUniqueId());
         }
         if(name.isBlank()) name=unique(responders,AtsResponderBlockEntity::trainName);
         if(name.isBlank()) name=Objects.toString(body.getName(),"");
-        if(number.isBlank()&&!name.isBlank()){
+        if(!controller.noTrainNumber() && number.isBlank()&&!name.isBlank()){
             var ops=RailwayOperations.get(level.getServer());
             if(ops.hasNumber(name,body.getUniqueId()))number=name.strip();
         }
@@ -120,7 +129,7 @@ public final class ControllerTrainIdentity {
         @Override public String trainNumber(){return resolve(controller).number();}
         @Override public String color(){return resolve(controller).color();}
         @Override public boolean active(){return controller.status()==TrainControlModule.TRANSMITTING;}
-        @Override public void assignTrainNumber(String number){controller.trainNumber.set(CabNavigation.number(number));CouplingPanels.sync(controller);}
+        @Override public void assignTrainNumber(String number){controller.setTrainNumber(CabNavigation.number(number),CabNavigation.number(number).isEmpty());CouplingPanels.sync(controller);}
         @Override public void assignColor(String color){controller.trainColor.set(normalizeColor(color));CouplingPanels.sync(controller);}
         @Override public void setSettings(String train,String driver,boolean enabled,String number,String color){
             controller.trainName.set(normalizeName(train));controller.driverName.set(normalizeName(driver));assignTrainNumber(number);assignColor(color);

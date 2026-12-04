@@ -15,7 +15,7 @@ import java.util.*;
 public final class TrainVehicleScreen extends Screen {
     private static final String[] SOUND={"EF63 · 直流电机","189 系 · 直流电机","京急新 1000 · 西门子 GTO","HXD1B · IGBT","柴油机","静音"};
     private static final String[] BASE_LABEL={"物理体质量 · t（实时）","额定功率 · kW","最大牵引力 · kN","400 kPa 制动力 · kN","最高速度 · km/h","牵引建立时间 · s","坡度 · ‰（座椅前方）","轮轨黏着系数",
-        "总控元件名称","车次（留空自动）","列车名称（留空自动）","司机名称","列车颜色（留空自动）","车头停车基准偏移 · m","最大减速度 · m/s²","指定牵引元件名（留空自动）","制动元件名（唯一时自动）","换向器元件名（唯一时自动）","ATS 输出元件名","最大加速度 · m/s²"};
+        "总控元件名称","车次","列车名称（留空自动）","司机名称","列车颜色（留空自动）","车头停车基准偏移 · m","最大减速度 · m/s²","指定牵引元件名（留空自动）","制动元件名（唯一时自动）","换向器元件名（唯一时自动）","ATS 输出元件名","最大加速度 · m/s²"};
     private static final String[] LABEL=labels();
     private static String[] labels(){var labels=new ArrayList<String>(List.of(BASE_LABEL));for(var channel:List.of("重联模式","自动驾驶","紧急输入","解除确认","录制输入","ATS 确认（点按）","ATS 复位（点按）","ATS 开关（ats_enable）")){labels.add(channel+" · 数据类型");labels.add(channel+" · 源通道");labels.add(channel+" · 量程下限");labels.add(channel+" · 量程上限");}return labels.toArray(String[]::new);}
     private final UUID token;
@@ -28,7 +28,8 @@ public final class TrainVehicleScreen extends Screen {
     private TractionSettings.Mode mode=TractionSettings.Mode.NONE;
     private int profile=3,left,top,w,h,ticks,revision,scroll;
     private boolean internalAts;
-    private Button atsMode;
+    private Button atsMode, numberMode;
+    private boolean noTrainNumber;
     private Button enableButton,soundButton,apply,calibrate;
     private final Button[] mappingTypes=new Button[ControllerInputMapping.CHANNELS.size()];
     private String result="正在读取车辆参数…";
@@ -40,7 +41,6 @@ public final class TrainVehicleScreen extends Screen {
         if(!loaded||p.applied()||p.revision()!=revision&&!dirty)loadSettings(p);
         else if(p.revision()!=revision)result="同车参数已更新；草稿已保留，点击载入同车新参数后继续";
         if(!p.result().isEmpty())result=p.result();else if(result.startsWith("正在"))result="数值无上限；参数保存后同步至本车所有总控";
-        fields[9].setHint(Component.literal(p.detectedNumber().isBlank()?"自动识别或手填":p.detectedNumber()));
         fields[10].setHint(Component.literal(p.detectedName().isBlank()?"自动识别或手填":p.detectedName()));
         fields[12].setHint(Component.literal(p.detectedColor().isBlank()?"自动识别或手填":p.detectedColor()));
         if(!p.seatDriver().isEmpty()) fields[11].setValue(p.seatDriver());
@@ -63,6 +63,18 @@ public final class TrainVehicleScreen extends Screen {
             fields[i].setMaxLength(i<8||i==13||i==14||i>=20&&(i-20)%4>=2?64:128);fields[i].setValue(draft);
             fields[i].setTooltip(Tooltip.create(Component.literal(LABEL[i]+(i<8||i==13||i==14||i==19?"；支持小数和科学计数法":""))));
         }
+        int numberButtonWidth = Math.min(76, col / 2);
+        fields[9].setWidth(col-numberButtonWidth-4);
+        numberMode=addRenderableWidget(Button.builder(Component.empty(),b->{
+            boolean disable=!noTrainNumber;
+            fields[9].setValue("");
+            noTrainNumber=disable;
+            updateNumberMode();
+        }).bounds(fields[9].getX()+col-numberButtonWidth,0,numberButtonWidth,18).build());
+        fields[9].setResponder(value->{
+            noTrainNumber=value.isBlank();
+            updateNumberMode();
+        });
         fields[0].setEditable(false);fields[6].setEditable(false);
         for(int m=0;m<mappingTypes.length;m++){final int id=m;mappingTypes[m]=addRenderableWidget(Button.builder(Component.empty(),b->cycleType(id)).bounds(fields[20+m*4].getX(),0,col,18).build());}
         calibrate=addRenderableWidget(Button.builder(Component.literal("校准座椅前方"),b->send(false,true)).bounds(left+8,top+h-27,110,20).build());
@@ -73,6 +85,12 @@ public final class TrainVehicleScreen extends Screen {
         addRenderableWidget(Button.builder(Component.literal("完成"),b->onClose()).bounds(left+w-67,top+h-27,59,20).build());
         update();positions();send(false,false);
     }
+    private void updateNumberMode(){
+        numberMode.setMessage(Component.literal(noTrainNumber?"自动识别":"设为无车次"));
+        numberMode.setTooltip(Tooltip.create(Component.literal(noTrainNumber?"恢复自动识别车次":"清空车次和驾驶席时刻表")));
+        String detected=data==null?"":data.detectedNumber();
+        fields[9].setHint(Component.literal(noTrainNumber?"无车次":detected.isBlank()?"自动识别":detected));
+    }
     private int handleCount(){return data==null?0:data.handles().size();}
     private int brakeCount(){return data==null?0:data.brakeDevices().size();}
     private int businessOffset(){return 160+80+Math.max(1,handleCount())*14+44+Math.max(1,brakeCount())*14;}
@@ -81,15 +99,17 @@ public final class TrainVehicleScreen extends Screen {
     private void positions(){
         scroll=Math.clamp(scroll,0,maxScroll());
         for(int i=0;i<fields.length;i++){fields[i].setY(top+96+offset(i)-scroll);fields[i].visible=fields[i].getY()>=top+96&&fields[i].getY()+18<=top+h-54;}
+        numberMode.setY(fields[9].getY());numberMode.visible=fields[9].visible;
         for(int m=0;m<mappingTypes.length;m++){int i=20+m*4;mappingTypes[m].setY(fields[i].getY());mappingTypes[m].visible=fields[i].visible;fields[i].visible=false;}
     }
     @Override public boolean mouseScrolled(double x,double y,double horizontal,double vertical){scroll-=Math.round(vertical*28);positions();return true;}
     private void setFields(TractionSettings s,VehicleParameters p){mode=s.mode();profile=s.sound();internalAts=p.internalAts();
         String[] v={"",Double.toString(s.powerKW()),Double.toString(s.forceKN()),Double.toString(s.brakeKN()),Double.toString(s.maxKmh()),Double.toString(s.responseSeconds()),"",Double.toString(s.adhesion()),p.moduleName(),p.trainNumber(),p.trainName(),p.driverName(),p.trainColor(),Double.toString(p.frontOffset()),Double.toString(p.serviceDeceleration()),p.autoThrottle(),p.autoBrake(),p.autoReverser(),p.atsOutput(),Double.toString(s.maxAcceleration())};
         for(int i=0;i<v.length;i++)if(i!=0&&i!=6)fields[i].setValue(v[i]);
+        noTrainNumber=p.noTrainNumber();
         for(int m=0;m<mappingTypes.length;m++){final String channel=ControllerInputMapping.CHANNELS.get(m);var input=p.inputs().stream().filter(a->a.channel().equals(channel)).findFirst().orElseThrow();int i=20+m*4;fields[i].setValue(input.type());fields[i+1].setValue(input.source());fields[i+2].setValue(Double.toString(input.minimum()));fields[i+3].setValue(Double.toString(input.maximum()));}}
     private TractionSettings draft(){return new TractionSettings(mode,number(1),number(2),number(3),number(4),number(5),number(7),number(19),profile);}
-    private VehicleParameters parameters(){return new VehicleParameters(value(9),value(10),data!=null && !data.seatDriver().isEmpty() ? loadedParameters.driverName() : value(11),value(12),value(15),value(16),value(17),value(18),number(13),number(14),value(8),mappingDraft(),internalAts);}
+    private VehicleParameters parameters(){return new VehicleParameters(value(9),value(10),data!=null && !data.seatDriver().isEmpty() ? loadedParameters.driverName() : value(11),value(12),value(15),value(16),value(17),value(18),number(13),number(14),value(8),mappingDraft(),internalAts,noTrainNumber);}
     private List<ControllerInputMapping> mappingDraft(){var list=new ArrayList<ControllerInputMapping>();for(int m=0;m<mappingTypes.length;m++){int i=20+m*4;list.add(new ControllerInputMapping(ControllerInputMapping.CHANNELS.get(m),value(i),value(i+1),number(i+2),number(i+3)));}return List.copyOf(list);}
     private void cycleType(int m){int i=20+m*4;var types=com.shanhaii.omiyadashpanels.telemetry.InstrumentChannelConfig.DataType.values();int next=0;for(int n=0;n<types.length;n++)if(types[n].getSerializedName().equals(value(i)))next=(n+1)%types.length;var type=types[next];fields[i].setValue(type.getSerializedName());fields[i+1].setValue(type.sourceChannels()[0]);fields[i+2].setValue("0");fields[i+3].setValue(Double.toString(type.defaultMaximum()));update();}
     private String value(int i){return fields[i].getValue();}
@@ -105,7 +125,7 @@ public final class TrainVehicleScreen extends Screen {
         enableButton.setTooltip(Tooltip.create(Component.literal(mode.description+"；点击切换，保存后生效")));
         soundButton.setMessage(Component.literal(SOUND[Math.clamp(profile,0,SOUND.length-1)]));
         soundButton.setTooltip(Tooltip.create(Component.literal("原创风格合成音效；减速时随速度降低音调")));
-        boolean can=data!=null&&data.editable();atsMode.setMessage(Component.literal(internalAts?"ATS-S · 总控内置":"ATS-S · 外置接线"));atsMode.active=enableButton.active=soundButton.active=apply.active=calibrate.active=can;
+        boolean can=data!=null&&data.editable();numberMode.active=can;updateNumberMode();atsMode.setMessage(Component.literal(internalAts?"ATS-S · 总控内置":"ATS-S · 外置接线"));atsMode.active=enableButton.active=soundButton.active=apply.active=calibrate.active=can;
         atsMode.setTooltip(Tooltip.create(Component.literal("选择 ATS 实现方式。将本务驾驶台的保持开关接到 ats_enable，0 或未接线时关闭，1–15 时开启。")));
         boolean stale=data!=null&&data.revision()!=revision;
         apply.setMessage(Component.literal(stale?"载入同车新参数":"保存车辆参数"));if(stale){apply.active=true;calibrate.active=false;}

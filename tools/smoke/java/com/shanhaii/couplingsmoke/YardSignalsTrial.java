@@ -68,6 +68,9 @@ public class YardSignalsTrial {
             h.assertTrue(CouplingNetworkSavedData.connect(h.getLevel(),CouplingEndpointReference.of(ends[i]),CouplingEndpointReference.of(ends[i+1])),"trainline socket pair "+i);
         for(int i=0;i<2;i++){
             var c=cars[i*3];meters[i]=CouplingSmoke.module(c.cab.parentBlockEntity,ReverserModules.SPEEDMETER.get(),"车速",15);
+            var settings=c.cab.vehicleParameters().save();
+            settings.putBoolean("internal_ats",true);
+            PhysicalTraction.saveSharedConfiguration(c.cab,c.cab.traction(),TrainControlModule.VehicleParameters.load(settings));
             c.signalChannel(c.cab.getParentPos().north(2),TrainControlModule.ATS_ENABLE);
         }
         h.runAfterDelay(50,()->check(0));
@@ -117,7 +120,15 @@ public class YardSignalsTrial {
             double speed=dev.ryanhcode.sable.Sable.HELPER.getVelocity(h.getLevel(),c.train,c.cab.getParentPos().getCenter()).length()*3.6;
             double hud=CabTelemetry.sample("meter",meters[i],speed).readings().getFirst().value();
             if(tick%100==0)System.out.println("YARD_ACTUAL "+i+" t="+tick+" pos="+head+" hud="+hud+" status="+c.cab.status()+" ats="+c.cab.atsEnabled()+" signal="+signal+" lamp="+lights[i].power()+" phase="+(r==null?"gone":r.phase())+" traction="+PhysicalTraction.status(c.cab));
-            if(lights[i].power()==0 && signal!=null && signal.power()==0)clear[i]=true;
+            var binding=PhysicalTraction.cab(c.cab);
+            var row=com.shanhaii.omiyadashpanels.operations.CabNavigation.rows(h.getLevel(),binding).stream()
+                    .filter(item->item.key().equals("system/signal")).findFirst().orElseThrow();
+            var observed=c.cab.observedSignal;
+            if(c.cab.internalAts() && c.cab.atsEnabled() && c.cab.status()==TrainControlModule.TRANSMITTING){
+                String expected=observed==null?"不可用":"信号代码 "+observed.power();
+                h.assertTrue(expected.equals(row.state().getString()),"cab HUD must display the lead ATS observation at rest and in motion");
+                if(lights[i].power()==0 && signal!=null && signal.power()==0 && observed!=null && observed.power()==0)clear[i]=true;
+            }
             if(tick>=10 && clear[i]){
                 for(var m:PhysicalTraction.localModules(c.cab)){
                     if(m instanceof MNotchControllerModule n)CouplingControls.command(m,n.isThrottle()?4:8);

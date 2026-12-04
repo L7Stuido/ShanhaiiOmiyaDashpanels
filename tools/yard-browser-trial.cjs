@@ -37,7 +37,7 @@ async function until(f,label) {for(let i=0;i<140;i++){const value=await f();if(v
       });
     })()`);
     await elem('#switchAuto');
-    await until(()=>evaluate('!state.live.switches[state.selected.item.id]'),'initial automatic state');
+    await until(()=>evaluate('document.getElementById("toast").textContent.includes("道岔已恢复自动") && !state.live.switches[state.selected.item.id]'),'initial automatic state');
     const automatic=await pixels();
     for(let i=0;i<2;i++){
       await elem('#routeList .route-button:nth-child('+(i+1)+')');
@@ -86,6 +86,19 @@ async function until(f,label) {for(let i=0;i<140;i++){const value=await f();if(v
     assert.equal(await evaluate('api("/api/v1/station-layout",{method:"POST",body:JSON.stringify({...emptyYard(),stationId:yardStation})}).then(()=>200,e=>e.status)'),409);
     await until(()=>evaluate('yardHeads.length===5'),'five visible real masts');
     const exits=await evaluate('currentSelectedStation().approaches');
+    const firstTrack='[data-track-route]', firstExit='[data-approach-route="'+exits[0].id+'"]';
+    for(const chip of [firstTrack,firstExit]){
+      await elem(chip);await elem(chip);
+      assert.ok(await evaluate('!yardTrack && !state.stationRouteApproach && !yardPreview && document.querySelector("#yardOpen").hidden'));
+    }
+    // Hold a successful preview response until after its target has been deselected.
+    await evaluate('window.originalApi=api;api=async(...args)=>{const reply=await originalApi(...args);if(args[0].endsWith("/preview"))await new Promise(r=>window.finishPreview=r);return reply;}');
+    await elem(firstTrack);await elem(firstExit);
+    await until(()=>evaluate('typeof window.finishPreview==="function"'),'pending response');
+    await elem(firstExit);
+    await evaluate('api=originalApi;window.finishPreview()');
+    assert.ok(await evaluate('!!yardTrack && !yardEnd && !yardPreview && document.querySelector("#yardOpen").hidden'));
+    await elem(firstTrack);
     for(const [index,exit] of exits.entries()){
       const west=index<2;
       const openHead=west?'X1':'X2', otherHead=west?'X2':'X1';
@@ -96,10 +109,46 @@ async function until(f,label) {for(let i=0;i<140;i++){const value=await f();if(v
       assert.equal(await evaluate('yardPreview.path.length'),west?3:2);
       assert.equal(await evaluate('yardPreview.path.at(-1)'),exit.edgeId);
       assert.ok(await evaluate('!!document.querySelector("[data-track-route].selected") && !!document.querySelector("[data-approach-route].selected")'));
+      await elem('[data-approach-route="'+exit.id+'"]');
+      assert.ok(await evaluate('!!yardTrack && !yardEnd && !yardPreview'));
+      await elem('[data-approach-route="'+exit.id+'"]');
+      await until(()=>evaluate('!!yardPreview'),'reselected terminal');
+      assert.ok(await evaluate(`(()=>{
+        const panel=stationSchematic,button=document.querySelector("#yardOpen"),range=document.createRange();
+        range.selectNodeContents(button);
+        const widths=[panel.style.width,"240px"];
+        const valid=widths.every(w=>{
+          panel.style.width=w;
+          const r=range.getBoundingClientRect(),b=button.getBoundingClientRect(),p=panel.getBoundingClientRect();
+          return r.left>=b.left && r.right<=b.right && b.left>=p.left && b.right<=p.right && getComputedStyle(button).backgroundColor==="rgb(32, 117, 68)";
+        });panel.style.width=widths[0];return valid;})()`));
       await elem('#yardOpen');
       await until(()=>evaluate('stationRoutes(yardStation).some(r=>r.source==="departure")'),'departure reserved');
       await until(()=>evaluate('state.live.waysideHeads.find(h=>h.number==='+JSON.stringify(openHead)+')?.power<9'),'selected exit mast clears');
       const powers=await evaluate('Object.fromEntries(state.live.waysideHeads.map(h=>[h.number,h.power]))');
+      assert.ok(await evaluate(`(()=>{
+        const original=drawDirectionArrow, drawn=[];
+        try{drawDirectionArrow=(pts)=>{if(pts.length>=2)drawn.push(pts)};drawSignalIntervals();}
+        finally{drawDirectionArrow=original;}
+        const route=stationRoutes(yardStation)[0], sections=state.live.signalSections;
+        let checked=0;
+        for(const s of sections)for(const span of s.spans){
+          if(s.direction!=="both")continue;
+          for(const seg of state.segmentsByEdge.get(span.edgeId)||[]){
+            const p=seg.points[0],q=seg.points.at(-1),dx=q.x-p.x,dz=q.z-p.z,len=Math.hypot(dx,dz);
+            const on=drawn.filter(line=>line.every(v=>Math.abs((v.x-p.x)*dz-(v.z-p.z)*dx)<1e-6 && (v.x-p.x)*dx+(v.z-p.z)*dz>=-1e-6 && (v.x-q.x)*dx+(v.z-q.z)*dz<=1e-6));
+            const i=route.pathEdgeIds.indexOf(seg.edgeId);
+            if(i<0){if(on.length)return false;continue;}
+            if(!on.length)return false;
+            const from=on[0][0],to=on[0].at(-1);
+            if(((to.x-from.x)*dx+(to.z-from.z)*dz)*(route.headings[i]===seg.toNodeId?1:-1)<=0)return false;
+            checked++;
+          }
+        }
+        return checked>0;
+      })()`),'rendered interval arrows follow this route only');
+      await elem(firstTrack);await elem(firstTrack);
+      assert.ok(await evaluate('stationRoutes(yardStation).length===1 && !yardTrack'),'cancel selection preserves the active route');
       assert.equal(powers[otherHead],9);
       assert.equal(powers.X4,9);
       if(west)assert.ok(powers.X3<9,'along-route interval clears toward west');
@@ -114,10 +163,16 @@ async function until(f,label) {for(let i=0;i<140;i++){const value=await f();if(v
       await click(...p);
     };
     await mast('X0');assert.equal(await evaluate('yardOrigin?.number'),'X0');
+    await mast('X0');assert.ok(await evaluate('!yardOrigin && !yardPreview'));
+    await mast('X0');await mast('X2');await until(()=>evaluate('!!yardPreview'),'mast to mast selection');
+    await mast('X2');assert.ok(await evaluate('yardOrigin?.number==="X0" && !yardPreview && !yardEnd'));
     await mast('X2');
     await until(()=>evaluate('!!yardPreview?.path?.length'),'preview route');
     assert.ok(await evaluate('yardPreview.originHead===yardHeads.find(x=>x.head.number==="X0").head.point.block && yardPreview.terminalHead===yardHeads.find(x=>x.head.number==="X2").head.point.block'));
     await elem('#yardOpen');
     console.log('YARD_BROWSER_DRAG_SAVE_REVISION_PREVIEW_OPEN_OK');
+  } catch(error){
+    console.error(await evaluate('({toast:document.querySelector("#toast")?.textContent,selection:state.selected?.kind,route:yardPreview?.path?.length,pending:yardEnd!=null})').catch(()=>({})));
+    throw error;
   } finally {ws.close();proc.kill();}
 })().catch(e=>{console.error(e);proc.kill();process.exitCode=1;});

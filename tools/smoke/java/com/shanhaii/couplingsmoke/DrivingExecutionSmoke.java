@@ -14,6 +14,9 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.*;
 import java.util.*;
+import com.shanhaii.omiyadashpanels.cab.CabPackets;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import io.netty.buffer.Unpooled;
 import static com.shanhaii.couplingsmoke.CouplingExtensionsSmoke.check;
 
 /** Deterministic track feedback exercises real module actuators, not a physical driving acceptance. */
@@ -109,6 +112,75 @@ public class DrivingExecutionSmoke {
             check(run.actual.size()==4,"one durable result per physical action");
         }finally{com.simibubi.create.Create.RAILWAYS.trackNetworks.remove(graph.id);SignalRuntimeAccess.install(previous);dev.ryanhcode.sable.api.sublevel.SubLevelContainer.getContainer(level).removeSubLevel(body,dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason.REMOVED);}
         h.succeed();
+    }
+    @GameTest(template="empty",timeoutTicks=100,batch="hud_timetable")
+    public static void timetable_follows_current_number(GameTestHelper h)throws Exception {
+        var level=h.getLevel();
+        var body=CouplingSmoke.body(h,2);
+        var ops=RailwayOperations.get(level.getServer());
+        var serviceIds=new ArrayList<UUID>();
+        var prefix="HUD"+body.getUniqueId().toString().substring(0,8).toUpperCase(Locale.ROOT);
+        String firstNumber=prefix+"A",secondNumber=prefix+"B";
+        try {
+            var panel=CouplingExtensionsSmoke.panel(body,0);
+            var desk=CouplingSmoke.module(panel,ReverserModules.TRAIN_CONTROL.get(),"master",0);
+            var cab=new com.shanhaii.omiyadashpanels.cab.CabBindings.Cab(UUID.randomUUID(),panel.getBlockPos());
+            cab.body=body.getUniqueId();
+            cab.panels.add(new com.shanhaii.omiyadashpanels.cab.CabBindings.Panel(UUID.randomUUID(),panel.getBlockPos()));
+            var draft=ops.putRoute(JsonParser.parseString("""
+                    {"name":"HUD test","steps":[{"action":"ORIGIN","station":"A","offsetSeconds":0},
+                    {"action":"TERMINATE","station":"B","offsetSeconds":30}]}
+                    """).getAsJsonObject());
+            var route=ops.publish(draft.id(),draft.revision());
+            var runs=new ArrayList<RailwayOperations.Run>();
+            for(String number:List.of(firstNumber,secondNumber)){
+                var request=new JsonObject();
+                request.addProperty("route",route.id().toString());
+                request.addProperty("departureSecond",70000);
+                request.addProperty("trainNumber",number);
+                var service=ops.putService(request);
+                serviceIds.add(service.id());
+                runs.add(ops.departNow(service.id()));
+            }
+            var old=runs.getFirst();
+            old.controller=((ModuleIdentity)(Object)desk).moduleId();
+            old.vehicle=cab.body;
+            java.util.function.Supplier<String> timetable=()->CabNavigation.rows(level,cab).stream()
+                    .filter(row->row.key().equals("system/timetable")).findFirst().orElseThrow().state().getString();
+            desk.setTrainNumber(firstNumber.toLowerCase(Locale.ROOT),false);
+            check(timetable.get().contains(firstNumber)&&CabNavigation.nextStop(level,desk).station().equals("B"),"current active run and stop");
+            var before=new CabPackets.Data(cab.id,CabNavigation.rows(level,cab),Map.of());
+            desk.setTrainNumber("",true);
+            var saved=TrainControlModule.VehicleParameters.load(desk.vehicleParameters().save());
+            desk.vehicleParameters(saved.withModuleName(desk.getName()));
+            check(saved.noTrainNumber()&&timetable.get().equals("无车次")&&CabNavigation.nextStop(level,desk).equals(CabNavigation.StopDisplay.EMPTY),"clear active run while retaining operational history");
+            var after=new CabPackets.Data(cab.id,CabNavigation.rows(level,cab),Map.of());
+            var buffer=new RegistryFriendlyByteBuf(Unpooled.buffer(),level.registryAccess());
+            try {
+                CabPackets.Delta.CODEC.encode(buffer,CabPackets.Delta.between(before,after));
+                var received=CabPackets.Delta.CODEC.decode(buffer).apply(before);
+                check(received.rows().stream().filter(row->row.key().equals("system/timetable")).findFirst().orElseThrow()
+                        .state().getString().equals("无车次"),"client HUD delta replaces the old timetable");
+            } finally {buffer.release();}
+            check(CabNavigation.options(level,cab.id).services().isEmpty(),"no stale service choices");
+            desk.setTrainNumber("",false);
+            check(timetable.get().equals("无车次"),"automatic identification cannot recover a number from a stale desk claim");
+            old.state="COMPLETE";
+            desk.setTrainNumber(firstNumber,false);
+            check(timetable.get().contains(firstNumber),"same-number completion available");
+            desk.setTrainNumber("",true);
+            check(timetable.get().equals("无车次"),"completed run cleared");
+            desk.setTrainNumber(secondNumber,false);
+            check(timetable.get().contains(secondNumber),"new number resolves its own run");
+            runs.getLast().vehicle=UUID.randomUUID();
+            check(!timetable.get().contains(prefix),"another vehicle cannot supply a timetable");
+            check(old.state.equals("COMPLETE")&&old.vehicle.equals(cab.body),"dashboard leaves history intact");
+            h.succeed();
+        } finally {
+            for(var run:ops.runs())if(serviceIds.contains(run.service))ops.controlRun(run.id,"cancel");
+            for(var id:serviceIds)ops.removeService(id);
+            dev.ryanhcode.sable.api.sublevel.SubLevelContainer.getContainer(level).removeSubLevel(body,dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason.REMOVED);
+        }
     }
     private static void pressure(moth.boxxed.panels.api.module.Module gauge,double bp,double bc){for(var e:Map.of("BP",bp,"BC",bc).entrySet()){((FloatReadingStore)(Object)gauge).readings$values().put(e.getKey(),new FloatReadingStore.Reading(e.getValue(),"kPa",500,e.getKey()));ReadingFreshness.touch(gauge,e.getKey());}}
 }
