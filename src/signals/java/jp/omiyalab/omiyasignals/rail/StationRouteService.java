@@ -72,6 +72,7 @@ public class StationRouteService {
         StationTrack track=station.tracks().stream().filter(t->t.id().equals(trackId)).findFirst().orElse(null);
         if(origin==null && terminal==null && (approach==null || track==null))throw new IllegalArgumentException("入口或股道不存在");
         boolean departure = source.equals("departure");
+        if (track != null && track.edgeIds().isEmpty()) throw new IllegalArgumentException("股道范围失效，请重新选择本站信号区间");
         String start=origin!=null?origin.edge():departure && track!=null?track.edgeIds().getFirst():approach!=null?approach.edgeId():null;
         List<String> targets=terminal!=null?List.of(terminal.edge()):departure && approach!=null?List.of(approach.edgeId()):track!=null?track.edgeIds():List.of();
         if(start==null || targets.isEmpty())throw new IllegalArgumentException("请选择始端和终端");
@@ -84,7 +85,11 @@ public class StationRouteService {
             unavailable.addAll(r.pathEdgeIds());unavailable.addAll(r.crossingEdges());
             fixedTurnouts.putAll(r.switches());
         }
-        for(var t:TRAFFIC.getOrDefault(data,List.of()))for(String edge:t.occupiedEdges()){
+        var traffic = TRAFFIC.getOrDefault(data,List.of());
+        var waiting = departure && track != null ? traffic.stream().filter(t -> overlaps(track,t)).toList() : List.<TrainPosition>of();
+        var owner = waiting.size() == 1 && outside(track,waiting.getFirst()) == null ? waiting.getFirst() : null;
+        for(var t:traffic)for(String edge:t.occupiedEdges()){
+            if (t == owner && track.edgeIds().contains(edge)) continue;
             if(!edge.equals(start) && !(source.equals("coupling") && targets.contains(edge))) unavailable.add(edge);
         }
         List<String> starts = List.of(start);
@@ -238,12 +243,14 @@ public class StationRouteService {
                 waiting = traffic.stream().filter(train -> entryEdge.equals(train.edgeId())
                         && plan.headings().getFirst().equals(train.headingNodeId())).toList();
             } else {
-                waiting = traffic.stream().filter(train -> train.occupiedEdges().stream()
-                        .anyMatch(departureBerth::contains)).toList();
+                waiting = traffic.stream().filter(train -> overlaps(destination.orElseThrow(),train)).toList();
                 if (waiting.size() > 1)
                     throw new RouteBlocked("发车股道上有多列候发车，无法确定本次出站列车", entryEdge, "", stationId, "");
-                if (waiting.size() == 1 && !departureBerth.containsAll(waiting.getFirst().occupiedEdges()))
-                    throw new RouteBlocked("候发列车尚未完全进入发车股道", entryEdge, "", stationId, waiting.getFirst().id());
+                if (waiting.size() == 1) {
+                    var edge = outside(destination.orElseThrow(),waiting.getFirst());
+                    if (edge != null) throw new RouteBlocked("候发列车尚未完全进入 " + destination.get().name() + " · 越界轨段 " + edge,
+                            edge,"",stationId,waiting.getFirst().id());
+                }
             }
             if (waiting.size() == 1) waitingTrain = waiting.getFirst().id();
         }
@@ -251,9 +258,9 @@ public class StationRouteService {
         var berth = source.equals("departure") ? List.<String>of() : destination.map(StationTrack::edgeIds).orElse(List.of());
         for (var train : traffic) {
             if (train.id().equals(allowedTrain) || train.id().equals(waitingTrain)) continue;
-            if (train.occupiedEdges().stream().noneMatch(berth::contains)) continue;
+            if (berth.isEmpty() || !overlaps(destination.orElseThrow(),train)) continue;
             if (!coupling || source.startsWith("run:") && !train.id().equals(requestedTarget)
-                    || !targetTrain.isEmpty() || !berth.containsAll(train.occupiedEdges()))
+                    || !targetTrain.isEmpty() || outside(destination.orElseThrow(),train) != null)
                 throw new RouteBlocked("目标股道已占用或目标车辆尚未完全进入股道",plan.pathEdgeIds().getLast(),"",stationId,train.id());
             targetTrain = train.id();
         }
@@ -381,7 +388,7 @@ public class StationRouteService {
                 train.headingNodeId(),
                 headEdgeId,
                 train.occupiedGroups(),
-                train.occupiedEdges(),
+                train.occupiedEdges(), train.occupiedSpans(),
                 headEdgeId == null ? null : train.occupiedSpans().get(headEdgeId)
             ));
         }
@@ -622,10 +629,10 @@ public class StationRouteService {
         TrackNode heading = train.speed < 0 ? point.node1 : point.node2;
         var wheels = new ArrayList<TravellingPoint>();
         train.forEachTravellingPointBackwards((wheel, distance) -> wheels.add(wheel));
-        var edges = TrainOccupancy.collect(train.graph, wheels);
+        var spans = TrainOccupancy.extents(train.graph, wheels);
         return new TrainPosition(
             train.id.toString(), train.name.getString(), RailIds.edge(point.edge), RailIds.node(heading),
-            RailIds.edge(point.edge), Set.copyOf(train.occupiedSignalBlocks.keySet()), edges,TrainOccupancy.Extent.point(RailIds.fraction(point.edge,point.position))
+            RailIds.edge(point.edge), Set.copyOf(train.occupiedSignalBlocks.keySet()), spans.keySet(),spans,TrainOccupancy.Extent.point(RailIds.fraction(point.edge,point.position))
         );
     }
 
@@ -907,6 +914,23 @@ public class StationRouteService {
     ) {
     }
 
+    private static boolean overlaps(StationTrack track, TrainPosition train) {
+        if (track.spans().isEmpty()) return train.occupiedEdges.stream().anyMatch(track.edgeIds()::contains);
+        for (var s : track.spans()) {
+            if (!train.occupiedEdges.contains(s.edgeId())) continue;
+            var axle = train.extents.get(s.edgeId());
+            if (axle == null || axle.intersects(Math.min(s.start(),s.end()),Math.max(s.start(),s.end()))) return true;
+        }
+        return false;
+    }
+    private static String outside(StationTrack track, TrainPosition train) {
+        for (var id : train.occupiedEdges) {
+            var axle = train.extents.get(id);
+            if (!track.contains(id, axle == null ? 0 : axle.low(), axle == null ? 1 : axle.high())) return id;
+        }
+        return null;
+    }
+
     private record TrainPosition(
         String id,
         String name,
@@ -914,7 +938,7 @@ public class StationRouteService {
         String headingNodeId,
         String headEdgeId,
         Set<UUID> occupiedGroups,
-        Set<String> occupiedEdges, TrainOccupancy.Extent front
+        Set<String> occupiedEdges, Map<String,TrainOccupancy.Extent> extents, TrainOccupancy.Extent front
     ) {
         private TrainPosition {
             occupiedGroups = occupiedGroups == null ? Set.of() : Set.copyOf(occupiedGroups);

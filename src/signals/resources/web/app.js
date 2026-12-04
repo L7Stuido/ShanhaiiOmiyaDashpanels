@@ -413,8 +413,11 @@ function drawTracks() {
   for (const segment of state.topology.segments) {
     if (selectedLine && selectedLineEdges.has(segment.edgeId)) strokePoints(segment.points, selectedLine.color, 10);
     if (stationApproachEdges.has(segment.edgeId)) strokePoints(segment.points, "#5d86de", 8);
-    if (stationTrackEdges.has(segment.edgeId)) strokePoints(segment.points, "#51b8d8", 8);
-    if (editingTrackEdges.has(segment.edgeId)) strokePoints(segment.points, "#bff4ff", 12);
+    if (stationTrackEdges.has(segment.edgeId)) {
+      for (const t of selectedStation.tracks) if (trackEdgeIds(t).includes(segment.edgeId))
+        drawBerthSegment(segment,t.spans,"#51b8d8",8);
+    }
+    if (editingTrackEdges.has(segment.edgeId)) drawBerthSegment(segment,state.stationEdgeAssignment.spans,"#bff4ff",12);
   }
   if (switchEdges.size) {
     ctx.save();
@@ -598,7 +601,18 @@ function drawDirectionArrow(points, color) {
   }
 }
 
+function drawBerthSegment(segment, spans, color, width) {
+  if (!spans?.length) {strokePoints(segment.points,color,width);return;}
+  for (const span of spans) if (span.edgeId === segment.edgeId) strokePoints(signalSpanPoints(segment,span),color,width);
+}
 function drawSignalNodes() {
+  const berth=state.stationEdgeAssignment;
+  if (berth?.mode === "points") for (const [i,id] of berth.endpointIds.entries()) {
+    const w=signalBoundaryPosition(id); if (!w) continue;
+    const p=worldToScreen(w.x,w.z);
+    ctx.save();ctx.fillStyle=i ? "#ffc45e" : "#78f5bd";ctx.beginPath();ctx.arc(p.x,p.y,5,0,2*Math.PI);ctx.fill();
+    ctx.fillText(i ? "终点" : "起点",p.x+8,p.y-6);ctx.restore();
+  }
   const lineMode = state.mode === "line";
   if (!lineMode && state.mode !== "signal") return;
   for (const node of state.topology.nodes || []) {
@@ -1969,6 +1983,8 @@ function showStationEditor(station, draft = false) {
           <input type="hidden" id="trackId">
           <div class="field"><label for="trackName">股道名称</label><input id="trackName" maxlength="64" required></div>
           <div class="field"><label for="trackPattern">列车名称特征</label><input id="trackPattern" maxlength="256"></div>
+          <div class="field"><label for="trackMode">股道范围</label><select id="trackMode"><option value="manual">逐段多选</option><option value="points">两端点最短路径</option><option value="signal">跟随本站信号区间</option></select></div>
+          <div class="field" id="trackSignalField" hidden><label for="trackSignal">本站信号区间</label><select id="trackSignal"><option value="">请选择</option>${(state.live.signalSections || []).filter(s => s.stationId === station.id && s.valid).map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)}</option>`).join("")}</select></div>
           <button class="secondary edge-picker" id="trackEdgePicker" type="button">选择多根轨道</button>
           <div class="edge-selection-summary" id="trackSelectionSummary">尚未选择轨道</div>
           <button class="action wide-action" type="submit">保存股道</button>
@@ -2047,24 +2063,28 @@ function bindStationRouting(station) {
     };
     notify("请在地图上选择线路入口轨道");
   });
-  document.getElementById("trackEdgePicker").addEventListener("click", () => {
-    if (state.stationEdgeAssignment?.kind === "track" && state.stationEdgeAssignment.selecting) {
-      state.stationEdgeAssignment.selecting = false;
-      updateTrackPickerStatus();
-      notify("股道轨道选择完成");
-      return;
-    }
-    const existing = state.stationEdgeAssignment?.kind === "track"
-      ? state.stationEdgeAssignment.edgeIds || [] : [];
-    setMode("inspect");
-    state.stationEdgeAssignment = {
-      stationId: station.id, kind: "track", buttonId: "trackEdgePicker",
-      edgeIds: [...existing], selecting: true,
-    };
-    updateTrackPickerStatus();
-    notify("连续点击轨道进行多选，再点击完成选择");
-    draw();
-  });
+  const mode = document.getElementById("trackMode"), signal = document.getElementById("trackSignal");
+  function trackSelection() {
+    const assignment = {stationId:station.id, kind:"track", mode:mode.value, endpointIds:[], edgeIds:[], spans:[], selecting:false};
+    state.stationEdgeAssignment = assignment;
+    return assignment;
+  }
+  function followSignal() {
+    const a = trackSelection();
+    const section = (state.live.signalSections || []).find(s => s.stationId === station.id && s.valid && s.id === signal.value);
+    if (section) Object.assign(a,{sectionId:section.id,edgeIds:[...section.edgeIds],spans:section.spans});
+    updateTrackPickerStatus();draw();
+  }
+  mode.onchange = () => { if (mode.value === "signal") followSignal(); else {trackSelection();updateTrackPickerStatus();draw();} };
+  signal.onchange = followSignal;
+  document.getElementById("trackEdgePicker").onclick = () => {
+    let a = state.stationEdgeAssignment;
+    if (!a || a.kind !== "track" || a.stationId !== station.id) a = trackSelection();
+    a.selecting = !a.selecting;
+    if (a.selecting) stationSchematic.hidden = true;
+    if (a.selecting && a.mode === "points") { a.endpointIds=[];a.edgeIds=[];a.spans=[];a.error=""; }
+    updateTrackPickerStatus();draw();
+  };
 
   document.querySelectorAll("[data-edit-approach]").forEach(button => button.addEventListener("click", () => {
     const item = station.approaches.find(candidate => candidate.id === button.dataset.editApproach);
@@ -2081,9 +2101,12 @@ function bindStationRouting(station) {
     document.getElementById("trackPattern").value = item.matchPattern || "";
     state.stationEdgeAssignment = {
       stationId: station.id, kind: "track", buttonId: "trackEdgePicker",
-      edgeIds: [...trackEdgeIds(item)], selecting: false,
+      edgeIds: [...trackEdgeIds(item)], selecting: false, mode:item.sectionId ? "signal" : item.endpointIds?.length ? "points" : "manual",
+      endpointIds:item.endpointIds || [], sectionId:item.sectionId, spans:item.spans || [],
+
     };
-    updateTrackPickerStatus();
+    mode.value=state.stationEdgeAssignment.mode;signal.value=item.sectionId || "";
+    updateTrackPickerStatus();draw();
   }));
 
   document.getElementById("approachForm").addEventListener("submit", event => {
@@ -2106,7 +2129,8 @@ function bindStationRouting(station) {
     const next = station.tracks.filter(item => item.id !== id);
     next.push({
       ...(id ? { id } : {}), name: document.getElementById("trackName").value,
-      edgeIds, matchPattern: document.getElementById("trackPattern").value,
+      edgeIds, endpointIds:mode.value === "points" ? state.stationEdgeAssignment.endpointIds : [],
+      sectionId:mode.value === "signal" ? state.stationEdgeAssignment.sectionId : null, matchPattern: document.getElementById("trackPattern").value,
     });
     persistStation(station, { tracks: next }, "股道信息已保存");
   });
@@ -2123,6 +2147,14 @@ function updateTrackPickerStatus() {
   const count = assignment?.edgeIds?.length || 0;
   const button = document.getElementById("trackEdgePicker");
   const summary = document.getElementById("trackSelectionSummary");
+  const mode=document.getElementById("trackMode")?.value || "manual";
+  document.getElementById("trackSignalField").hidden = mode !== "signal";
+  button.hidden = mode === "signal";
+  if (mode !== "manual") {
+    button.textContent=assignment?.selecting ? "取消选点" : "在地图上重选两端点";
+    summary.textContent=assignment?.error || (count ? `已选 ${count} 根轨道` : mode === "signal" ? "请选择本站信号区间" : assignment?.endpointIds?.length === 2 ? "正在计算站内路径…" : assignment?.endpointIds?.length === 1 ? "请点击终点" : "请在轨道上点击起点和终点");
+    return;
+  }
   if (button) {
     button.textContent = assignment?.selecting ? `完成选择 (${count})` : count ? `已选 ${count} 根 · 继续选择` : "选择多根轨道";
     button.classList.toggle("selecting", Boolean(assignment?.selecting));
@@ -2130,6 +2162,25 @@ function updateTrackPickerStatus() {
   if (summary) {
     summary.textContent = count ? `已选择 ${count} 根轨道；地图中的亮青色宽线为当前选择。` : "尚未选择轨道";
   }
+}
+
+async function pickBerthPoint(point) {
+  const a=state.stationEdgeAssignment, id=pickSignalBoundary(point.x,point.y,false);
+  if (!id || a.endpointIds.includes(id)) return;
+  a.endpointIds=[...a.endpointIds,id];
+  updateTrackPickerStatus();draw();
+  if (a.endpointIds.length !== 2) return;
+  const points=a.endpointIds; a.selecting=false;
+  updateTrackPickerStatus();
+  try {
+    const spans=await api("/api/v1/stations/track-preview",{method:"POST",body:JSON.stringify({stationId:a.stationId,endpointIds:points})});
+    if (state.stationEdgeAssignment !== a || a.endpointIds !== points) return;
+    a.spans=spans; a.edgeIds=[...new Set(spans.map(s=>s.edgeId))];
+  } catch(e) {
+    if (state.stationEdgeAssignment !== a || a.endpointIds !== points) return;
+    a.error=e.message;
+  }
+  updateTrackPickerStatus();draw();
 }
 
 function toggleStationTrackEdge(edgeId) {
@@ -2433,6 +2484,10 @@ canvas.addEventListener("pointerup", event => {
   } else if (!state.drag.moved) {
     if (state.stationEdgeAssignment?.kind === "approach"
       || state.stationEdgeAssignment?.kind === "track" && state.stationEdgeAssignment.selecting) {
+      if (state.stationEdgeAssignment.mode === "points") {
+        if(event.button === 0) pickBerthPoint(point);
+        state.drag=null; return;
+      }
       const segment = nearestSegment(point.x, point.y, 12);
       if (segment) {
         if (state.stationEdgeAssignment.kind === "track") {

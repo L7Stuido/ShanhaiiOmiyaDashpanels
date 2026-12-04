@@ -32,7 +32,24 @@ public final class TrainDynamicsSampler {
 
     private TrainDynamicsSampler() { }
 
-    public static void clear() { TOPOLOGY.clear(); }
+    private record Gauges(long tick, double bp, double bc) {}
+    private static final Map<ServerSubLevel, Gauges> GAUGES = new WeakHashMap<>();
+    private static Gauges gauges(ServerSubLevel body, long tick) {
+        var old = GAUGES.get(body);
+        if (old != null && tick >= old.tick && tick - old.tick < 5) return old;
+        double bp = Double.POSITIVE_INFINITY, bc = Double.NEGATIVE_INFINITY;
+        for (var holder : body.getPlot().getLoadedChunks()) for (var be : holder.getChunk().getBlockEntities().values()) {
+            if (!(be instanceof cn.wanggong.railbrakes.blockentity.AirBrakeBlockEntity air) || be.isRemoved()) continue;
+            var sample = cn.wanggong.railbrakes.api.BrakePressureSnapshot.read(air);
+            if (sample.channels().containsKey("BP")) bp = Math.min(bp, sample.value("BP"));
+            if (sample.channels().containsKey("BC")) bc = Math.max(bc, sample.value("BC"));
+        }
+        var result = new Gauges(tick, Double.isFinite(bp) ? bp : Double.NaN, Double.isFinite(bc) ? bc : Double.NaN);
+        GAUGES.put(body,result);
+        return result;
+    }
+
+    public static void clear() { TOPOLOGY.clear(); GAUGES.clear(); }
 
     public static void forget(ServerLevel level) { TOPOLOGY.remove(level); }
 
@@ -58,11 +75,12 @@ public final class TrainDynamicsSampler {
             Vec3 localPoint = Vec3.atCenterOf(ordered.point());
             double speed = speedKmh(level, body, localPoint);
             Forces forces = forces(body);
+            var pressure = gauges(body,tick);
             cars.add(new TrainDynamicsPackets.Car(body.getUniqueId(), i,
                     forces.available() ? forces.traction() / 1000 : Double.NaN,
                     forces.resistanceAvailable() ? forces.resistance() / 1000 : Double.NaN,
                     forces.available() ? forces.brake() / 1000 : Double.NaN,
-                    speed, forces.available(), forces.resistanceAvailable(), forces.resistanceEstimated()));
+                    speed, forces.available(), forces.resistanceAvailable(), forces.resistanceEstimated(), pressure.bp, pressure.bc));
         }
 
         boolean truncated = topology.truncated() || bodies.size() > included;

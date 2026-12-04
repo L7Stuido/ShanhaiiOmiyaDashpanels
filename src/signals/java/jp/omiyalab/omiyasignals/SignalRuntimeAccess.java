@@ -10,6 +10,7 @@ public final class SignalRuntimeAccess {
     private SignalRuntimeAccess() {}
 
     public interface Provider {
+        default String trainLabel(String id) { return id; }
         String bindTrack(ServerLevel level, BlockPos clicked);
         default String bindTrack(ServerLevel level, BlockPos clicked, net.minecraft.world.phys.Vec3 look) { return bindTrack(level, clicked); }
         default java.util.List<Source> sources(ServerLevel level, BlockPos pos, int radius) { return java.util.List.of(); }

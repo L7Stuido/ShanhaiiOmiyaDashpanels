@@ -78,6 +78,14 @@ public final class CabHudRenderer {
         g.pose().pushPose();g.pose().translate((width(row.key())-WIDTH)/2,0,0);
         centered(g, row.name(), 1, 0xFFE0E1D6);
         g.pose().popPose();
+        if (row.display() != null) {
+            g.pose().pushPose();
+            g.pose().translate(0, 16, 1);
+            g.pose().scale(WIDTH / (float)DeskDisplayRenderer.WIDTH, WIDTH / (float)DeskDisplayRenderer.WIDTH, 1);
+            DeskDisplayRenderer.hud(g, row.display(), DeskDisplayRenderer.now());
+            g.pose().popPose();
+            return;
+        }
         if(row.appearance().type().getPath().startsWith("navigation_")) {
             if (height == NAVIGATION_HEIGHT) {
                 compactNavigation(g, row, widget);

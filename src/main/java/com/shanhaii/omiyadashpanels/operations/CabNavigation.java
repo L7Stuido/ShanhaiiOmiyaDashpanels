@@ -67,7 +67,7 @@ public final class CabNavigation {
                     if(m instanceof TrainControlModule && id.equals(((com.shanhaii.dashpanels.reverser.content.ModuleIdentity)m).moduleId()) && ++found>1)return false;
         return found==1;
     }
-    public static Sample sample(ServerLevel level,UUID cab,AbstractPanelBlockEntity panel,TrainControlModule controller) {
+    private static RailPosition position(ServerLevel level, AbstractPanelBlockEntity panel, TrainControlModule controller) {
         var cabBinding=controller==null?null:com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.cab(controller);
         var facing=cabBinding!=null&&cabBinding.forward!=null?cabBinding.forward:panel.getBlockState().getValue(AbstractPanelBlock.FACING);
         var reverseControls=com.shanhaii.dashpanels.reverser.content.CouplingPanels.loaded(level).stream()
@@ -78,7 +78,10 @@ public final class CabNavigation {
                 .filter(m->controller==null||controller.autoReverser.get().isBlank()||m.getName().equals(controller.autoReverser.get())).toList();
         Integer sign=controller==null?null:com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.reverserSign(controller,com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.cabModules(controller));
         if(sign!=null?sign<0:!reverseControls.isEmpty()&&reverseControls.stream().allMatch(m->((com.shanhaii.dashpanels.reverser.content.KeyedReverserModule)m).getPosition()<0))facing=facing.getOpposite();
-        var position=RailPosition.sample(level,panel.getBlockPos(),facing,controller==null?0:controller.frontOffset.get());
+        return RailPosition.sample(level,panel.getBlockPos(),facing,controller==null?0:controller.frontOffset.get());
+    }
+    public static Sample sample(ServerLevel level,UUID cab,AbstractPanelBlockEntity panel,TrainControlModule controller) {
+        var position=position(level,panel,controller);
         if(position==null){OPTIONS.computeIfAbsent(level,k->new HashMap<>()).put(cab,List.of());CHOICES.computeIfAbsent(level,k->new HashMap<>()).remove(cab);return new Sample(null,null,null,controller==null?null:matchingRun(level,controller),"轨道定位不可用");}
         // While moving use actual travel direction; at rest the selected cab/reverser decides.
         if(position.speed()<-.1){var reversed=TrackPath.reversed(position);if(reversed!=null)position=reversed;}
@@ -228,7 +231,36 @@ public final class CabNavigation {
             label+="\n预计 "+time(estimatedArrival(now,target.distance,sample.position.speed(),rate));
         return new CabTelemetry.Row("system/next_station","下一站",Component.literal(label),List.of(new CabTelemetry.Reading("",target.distance,"m",0,100000)),appearance("next_station",true));
     }
-    private static String time(long seconds){long day=Math.floorDiv(seconds,86400);long t=Math.floorMod(seconds,86400);return (day>0?"D"+(day+1)+" ":"")+String.format(Locale.ROOT,"%02d:%02d:%02d",t/3600,t/60%60,t%60);}
+    public record StopDisplay(String station, String track, String distance) {
+        public static final StopDisplay EMPTY = new StopDisplay("无下一停车站", "—", "—");
+    }
+
+    public static StopDisplay nextStop(ServerLevel level, TrainControlModule controller) {
+        var run = matchingRun(level, controller);
+        if (run == null) return StopDisplay.EMPTY;
+        var signals = DispatchSavedData.get(level.getServer());
+        for (int i = run.step; i < run.route.steps().size(); i++) {
+            var step = run.route.steps().get(i);
+            if (step.action() != RailwayOperations.Action.STOP && step.action() != RailwayOperations.Action.TERMINATE) continue;
+            var station = step.stationId() == null ? null : signals.getStation(step.stationId());
+            String name = station == null ? step.station() : station.name();
+            String track = station == null ? "—" : station.tracks().stream().filter(t -> t.id().equals(step.trackId()))
+                    .map(t -> t.name()).filter(n -> !n.isBlank()).findFirst().orElse("—");
+            Double remaining = null;
+            if (i == run.step && run.distanceKnown && run.distanceStep == i && run.distanceCycle == run.cycle) {
+                remaining = run.remaining;
+            } else {
+                var position = position(level, controller.parentBlockEntity, controller);
+                if (position != null && position.speed() < -.1) position = TrackPath.reversed(position);
+                if (position != null) remaining = TrackPath.distance(TrackPath.forward(position, 100000, signals),
+                        step.edgeId(), step.fromNodeId(), step.position(), true);
+            }
+            return new StopDisplay(name.isBlank() ? "未命名站" : name, track,
+                    remaining == null || !Double.isFinite(remaining) ? "—" : Math.round(remaining) + " m");
+        }
+        return StopDisplay.EMPTY;
+    }
+    public static String time(long seconds){long day=Math.floorDiv(seconds,86400);long t=Math.floorMod(seconds,86400);return (day>0?"D"+(day+1)+" ":"")+String.format(Locale.ROOT,"%02d:%02d:%02d",t/3600,t/60%60,t%60);}
     private static CabTelemetry.Row row(String id,String title,Target target,String unavailable) {
         return new CabTelemetry.Row("system/"+id,title,Component.literal(target==null?unavailable:target.name),target==null?List.of():List.of(new CabTelemetry.Reading("",target.distance,"m",-30,200)),appearance(id,target!=null));
     }

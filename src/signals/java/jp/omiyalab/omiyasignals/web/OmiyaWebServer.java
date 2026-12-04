@@ -301,6 +301,13 @@ public class OmiyaWebServer {
             JsonObject request = readObject(body);
             return GSON.toJson(updateSection(request));
         }
+        if ("POST".equals(method) && "/api/v1/stations/track-preview".equals(path)) {
+            var request = readObject(body);
+            var zone = data.getStation(uuid(requiredString(request,"stationId"),"stationId"));
+            if (zone == null) throw new ApiException(404,"车站已删除");
+            try { return GSON.toJson(snapshots.signalSections().berthSpans(zone,signalEndpoints(request),null)); }
+            catch (IllegalArgumentException e) { throw new ApiException(400,e.getMessage()); }
+        }
         if ("POST".equals(method) && "/api/v1/signal-intervals/preview".equals(path)) {
             JsonObject request = readObject(body);
             try {
@@ -594,7 +601,19 @@ public class OmiyaWebServer {
             Level.OVERWORLD.location().toString(), polygon,
             minX, minZ, maxX, maxZ, approaches, tracks
         );
-        StationZone saved = data.putStation(station);
+        var zone = station.normalized();
+        List<StationTrack> resolved = new ArrayList<>();
+        for (var track : tracks) {
+            if (track.endpointIds().isEmpty() && track.sectionId() == null) { resolved.add(track); continue; }
+            try { resolved.add(track.withSpans(snapshots.signalSections().berthSpans(zone,track.endpointIds(),track.sectionId()))); }
+            catch (IllegalArgumentException e) {
+                var old = existing == null ? null : existing.tracks().stream().filter(t -> t.id().equals(track.id())).findFirst().orElse(null);
+                if (old == null || !java.util.Objects.equals(old.sectionId(),track.sectionId()) || track.sectionId()==null || !old.edgeIds().isEmpty())
+                    throw new ApiException(400,track.name()+" · "+e.getMessage());
+                resolved.add(track.withSpans(List.of()));
+            }
+        }
+        StationZone saved = data.putStation(zone.withTracks(resolved));
         DispatchLog.record(data, minecraftServer, DispatchLog.ACTOR_WEBUI, existing == null ? "station.create" : "station.update", saved.id().toString(), saved.name());
         snapshots.rebuildState(minecraftServer, data);
         return objectWith("station", GSON.toJsonTree(saved));
@@ -1106,12 +1125,15 @@ public class OmiyaWebServer {
                 edgeIds.add(bounded(entry.get("edgeId").getAsString(), "edgeId", 1200));
             }
             edgeIds = edgeIds.stream().filter(edge -> !edge.isBlank()).distinct().toList();
-            if (edgeIds.isEmpty()) {
+            var endpoints = entry.has("endpointIds") && !entry.getAsJsonArray("endpointIds").isEmpty() ? signalEndpoints(entry) : List.<String>of();
+            var section = optionalUuid(entry,"sectionId");
+            if (section != null && !endpoints.isEmpty()) throw new ApiException(400,"请选择一种股道范围模式");
+            if (edgeIds.isEmpty() && endpoints.isEmpty() && section == null) {
                 throw new ApiException(400, "station track must contain at least one edge");
             }
             tracks.add(new StationTrack(
                 id == null ? UUID.randomUUID() : id,
-                name(entry, "name"), edgeIds, matchPattern
+                name(entry, "name"), edgeIds, matchPattern, endpoints, section, List.of()
             ));
         }
         return tracks;

@@ -179,6 +179,9 @@ public final class SignalSectionService {
     }
 
     private List<Step> intervalPaths(List<String> terminals, String direction, Set<String> allowed, boolean shortest) {
+        return intervalPaths(terminals, direction, allowed, shortest, null);
+    }
+    private List<Step> intervalPaths(List<String> terminals, String direction, Set<String> allowed, boolean shortest, StationZone zone) {
         Map<String, SortedMap<Integer, String>> cuts = new HashMap<>();
         for (String vertex : terminals) {
             if (adjacency.containsKey(vertex)) continue;
@@ -210,10 +213,25 @@ public final class SignalSectionService {
             links.add(new IntervalCoverage.Link(id, previous, ascending ? edge.b : edge.a,
                     edge.track.getLength() * ((SCALE - offset) / (double) SCALE)));
         }
-        var coverage = shortest ? IntervalCoverage.shortest(links, terminals) : IntervalCoverage.orient(links, terminals);
+        if (zone != null) links.removeIf(link -> !containedIn(new Step(edges.get(link.track()),link.from(),link.to()),zone));
+        var coverage = shortest ? IntervalCoverage.shortest(links, terminals, zone == null ? 256 : Integer.MAX_VALUE) : IntervalCoverage.orient(links, terminals);
         return coverage.stream().map(link -> "down".equals(direction)
                 ? new Step(edges.get(link.track()), link.to(), link.from())
                 : new Step(edges.get(link.track()), link.from(), link.to())).toList();
+    }
+
+    public List<jp.omiyalab.omiyasignals.model.StationTrack.Span> berthSpans(StationZone zone, List<String> points, UUID section) {
+        List<Step> steps;
+        if (section == null) {
+            if (points.size() != 2) throw new IllegalArgumentException("请选择两个不同的股道端点");
+            steps = intervalPaths(points,"up",null,true,zone);
+        } else {
+            if (!zone.id().equals(stationOwners.get(section))) throw new IllegalArgumentException("信号区间未归属本站");
+            steps = paths.getOrDefault(section,List.of());
+            if (steps.isEmpty() || steps.stream().anyMatch(step -> !containedIn(step,zone)))
+                throw new IllegalArgumentException("信号区间超出本站范围");
+        }
+        return steps.stream().map(Step::span).map(s -> new jp.omiyalab.omiyasignals.model.StationTrack.Span(s.edgeId,s.start,s.end)).toList();
     }
 
     public record Preview(List<Span> spans, long count, String previewKey) {}
@@ -295,6 +313,17 @@ public final class SignalSectionService {
         topologyChanged = false;
         sections.keySet().retainAll(live);
         spansChanged |= paths.keySet().retainAll(live);
+        if (spansChanged || zonesChanged) {
+            for (var zone : zones) {
+                var updated = zone.tracks().stream().map(t -> {
+                    if (t.sectionId() == null) return t;
+                    if (!zone.id().equals(stationOwners.get(t.sectionId())) || saved.getSignalSection(t.sectionId()) == null)
+                        return t.withSpans(List.of());
+                    return t.withSpans(berthSpans(zone, List.of(), t.sectionId()));
+                }).toList();
+                if (!updated.equals(zone.tracks())) saved.putStation(zone.withTracks(updated));
+            }
+        }
         if (spansChanged) rebuildDirectedSpans();
         stationOwners.keySet().retainAll(live);
         Map<String, Map<String, TrainOccupancy.Extent>> byEdge = new HashMap<>();

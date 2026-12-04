@@ -18,7 +18,7 @@ public final class TrainDynamicsPackets {
     private TrainDynamicsPackets() { }
 
     public static void register(RegisterPayloadHandlersEvent event) {
-        var registrar = event.registrar("train_dynamics_1");
+        var registrar = event.registrar("train_dynamics_2");
         registrar.playToServer(Query.TYPE, Query.CODEC, (packet, context) ->
                 context.enqueueWork(() -> TrainControlMonitor.dynamics((net.minecraft.server.level.ServerPlayer) context.player(), packet)));
         registrar.playToClient(Frame.TYPE, Frame.CODEC, (packet, context) ->
@@ -35,7 +35,7 @@ public final class TrainDynamicsPackets {
     /** Force values are kN and speed is km/h. NaN means that the physical reading is unavailable. */
     public record Car(UUID body, int order, double tractionKN, double resistanceKN, double brakeKN,
                       double speedKmh, boolean forceAvailable, boolean resistanceAvailable,
-                      boolean resistanceEstimated) { }
+                      boolean resistanceEstimated, double bpKpa, double bcKpa) { }
 
     public record Frame(UUID stream, UUID train, long tick, int consistSize, boolean truncated,
                         String status, List<Car> cars) implements CustomPacketPayload {
@@ -56,7 +56,7 @@ public final class TrainDynamicsPackets {
                 buf.writeDouble(car.brakeKN()); buf.writeDouble(car.speedKmh());
                 int flags = (car.forceAvailable() ? 1 : 0) | (car.resistanceAvailable() ? 2 : 0)
                         | (car.resistanceEstimated() ? 4 : 0);
-                buf.writeByte(flags);
+                buf.writeByte(flags); buf.writeDouble(car.bpKpa()); buf.writeDouble(car.bcKpa());
             }
         }, buf -> {
             UUID stream = buf.readUUID(), train = buf.readUUID(); long tick = buf.readLong();
@@ -70,7 +70,7 @@ public final class TrainDynamicsPackets {
                 double brake = finiteOrNaN(buf.readDouble()); double speed = finiteOrNaN(buf.readDouble());
                 int flags = buf.readUnsignedByte();
                 cars.add(new Car(body, order, traction, resistance, brake, speed,
-                        (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0));
+                        (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, finiteOrNaN(buf.readDouble()), finiteOrNaN(buf.readDouble())));
             }
             return new Frame(stream, train, tick, consistSize, truncated, status, cars);
         });

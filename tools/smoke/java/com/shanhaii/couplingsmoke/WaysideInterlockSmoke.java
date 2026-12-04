@@ -97,6 +97,9 @@ public class WaysideInterlockSmoke {
             var straddling=car("straddling",edges[0][2],n[0][2],Set.of(edges[0][1],edges[0][2]));
             routes.tick(server,data,List.of(straddling));
             blocked(()->routes.openRoute(data,id,e0,b0,"departure"),"train straddling exit throat");
+            var exitOccupied = car("next-train",edges[0][1],n[0][1],Set.of(edges[0][1]));
+            routes.tick(server,data,List.of(waiting,exitOccupied));
+            blocked(()->routes.openRoute(data,id,e0,b0,"departure"),"waiting owner's clearance never includes another train on exit");
             routes.tick(server,data,List.of(waiting));service.refresh(data,List.of(waiting));
             var outgoing=routes.openRoute(data,id,e0,b0,"departure");
             check(outgoing.pathEdgeIds().getFirst().equals(edges[0][2]) && service.indication("d;"+id+";"+b0+";"+e0).power()==0,"departure uses reverse traversal and dedicated source");
@@ -108,6 +111,21 @@ public class WaysideInterlockSmoke {
             var reg=h.getLevel().registryAccess();
             var copy=DispatchSavedData.factory().deserializer().apply(data.save(new CompoundTag(),reg),reg);
             check(copy.layouts().get(id).equals(layout) && copy.getActiveRoute(outgoing.id()).equals(data.getActiveRoute(outgoing.id())),"saved diagram and directed locks round trip");
+            var points = List.of(edges[0][2]+"#200000000",edges[0][2]+"#800000000");
+            var partial = new StationTrack(b0,"端点道",List.of(),"",points,null,List.of())
+                    .withSpans(service.berthSpans(station,points,null));
+            check(partial.contains(edges[0][2],.2,.8) && !partial.contains(edges[0][2],.19,.7),"sub-edge train extent must fit");
+            var linked = new StationTrack(b1,"跟随",List.of(),"",List.of(),ahead.id(),List.of());
+            station=data.putStation(station.withTracks(List.of(partial,linked)));service.refresh(data,List.of());
+            check(data.getStation(id).tracks().getLast().edgeIds().equals(ahead.edgeIds()),"link resolved to station signal");
+            var newEnds = List.of(edges[0][3]+"#125000000",edges[0][3]+"#750000000");
+            service.configure(ahead.id(),"新范围","up",newEnds,true,data);service.refresh(data,List.of());
+            var updated=data.getStation(id).tracks().getLast();
+            check(updated.contains(edges[0][3],.13,.7) && !updated.contains(edges[0][3],.1,.5),"edited signal span updates the berth immediately");
+            var restored=DispatchSavedData.factory().deserializer().apply(data.save(new CompoundTag(),reg),reg);
+            check(restored.getStation(id).tracks().equals(data.getStation(id).tracks()),"persist exact points, coverage and linked source");
+            data.removeSignalSection(ahead.id());service.refresh(data,List.of());
+            check(data.getStation(id).tracks().getLast().edgeIds().isEmpty(),"removed signal cannot leave an active berth");
             h.succeed();
         } finally {Create.RAILWAYS.trackNetworks.remove(g.id);}
     }

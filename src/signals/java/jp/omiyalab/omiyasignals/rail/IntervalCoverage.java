@@ -25,6 +25,10 @@ final class IntervalCoverage {
     private record Distance(String node, double meters) {}
 
     static List<Link> shortest(List<Link> tracks, List<String> terminals) {
+        return shortest(tracks, terminals, 256);
+    }
+
+    static List<Link> shortest(List<Link> tracks, List<String> terminals, int limit) {
         validateTerminals(terminals);
         Map<String, List<Link>> adjacent = new HashMap<>();
         for (Link track : tracks) connect(adjacent, track);
@@ -55,7 +59,7 @@ final class IntervalCoverage {
                         Link step = previous.get(vertex);
                         used.add(step);
                         physicalTracks.add(step.track());
-                        if (physicalTracks.size() > 256) throw new IllegalArgumentException("各端点间最短路径合计超过 256 条轨道");
+                        if (physicalTracks.size() > limit) throw new IllegalArgumentException("各端点间最短路径合计超过 256 条轨道");
                         vertex = step.other(vertex);
                     }
                     if (remaining.isEmpty()) break;
@@ -71,7 +75,7 @@ final class IntervalCoverage {
                 }
             }
         }
-        return orient(tracks.stream().filter(used::contains).toList(), terminals);
+        return orient(tracks.stream().filter(used::contains).toList(), terminals, limit);
     }
 
     private static void validateTerminals(List<String> terminals) {
@@ -81,6 +85,10 @@ final class IntervalCoverage {
 
     /** Orient the union from the first boundary; also reconstructs coverage for pre-shortest-path saves. */
     static List<Link> orient(List<Link> tracks, List<String> terminals) {
+        return orient(tracks, terminals, 256);
+    }
+
+    static List<Link> orient(List<Link> tracks, List<String> terminals, int limit) {
         validateTerminals(terminals);
         String source = terminals.getFirst(), sink = ""; // Never a rail vertex.
         Map<String, List<Link>> adjacent = new HashMap<>();
@@ -138,7 +146,7 @@ final class IntervalCoverage {
             ids.add(link.track);
         }
         if (!vertices.containsAll(terminals)) throw new IllegalArgumentException("部分端点之间没有相连的轨道");
-        if (ids.size() > 256) throw new IllegalArgumentException("一个信号区间最多包含 256 条轨道");
+        if (ids.size() > limit) throw new IllegalArgumentException("一个信号区间最多包含 256 条轨道");
 
         // Bipolar orientation gives both arms of a detour a through direction,
         // even when their lengths differ. Dead ends and attached loops were popped above.

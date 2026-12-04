@@ -418,6 +418,13 @@ public class DispatchSavedData extends SavedData {
                 if (!track.edgeIds().isEmpty()) {
                     trackTag.putString("Edge", track.edgeIds().getFirst());
                 }
+                trackTag.put("Endpoints", strings(track.endpointIds()));
+                if (track.sectionId() != null) trackTag.putUUID("Section", track.sectionId());
+                ListTag spans = new ListTag();
+                for (var span : track.spans()) {
+                    var s = new CompoundTag(); s.putString("Edge",span.edgeId()); s.putDouble("From",span.start()); s.putDouble("To",span.end()); spans.add(s);
+                }
+                trackTag.put("Spans", spans);
                 trackTag.putString("Match", track.matchPattern());
                 trackTags.add(trackTag);
             }
@@ -581,9 +588,14 @@ public class DispatchSavedData extends SavedData {
                 if (edgeIds.isEmpty() && trackTag.contains("Edge")) {
                     edgeIds.add(trackTag.getString("Edge"));
                 }
+                var spans = new ArrayList<StationTrack.Span>();
+                for (var rawSpan : trackTag.getList("Spans", Tag.TAG_COMPOUND)) {
+                    var s = (CompoundTag)rawSpan; spans.add(new StationTrack.Span(s.getString("Edge"),s.getDouble("From"),s.getDouble("To")));
+                }
                 tracks.add(new StationTrack(
                     trackTag.getUUID("Id"), trackTag.getString("Name"),
-                    edgeIds, trackTag.getString("Match")
+                    edgeIds, trackTag.getString("Match"), stringList(trackTag.getList("Endpoints", Tag.TAG_STRING)),
+                    trackTag.hasUUID("Section") ? trackTag.getUUID("Section") : null, spans
                 ));
             }
             StationZone station = new StationZone(

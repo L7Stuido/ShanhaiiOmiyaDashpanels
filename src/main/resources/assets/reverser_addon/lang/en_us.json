@@ -201,6 +201,7 @@
   "cab.reverser_addon.bound": "Panel bound to seat; sit to control, F8 to edit HUD",
   "cab.reverser_addon.failed": "Binding failed: use a seat and panel on the same body within 64 m",
   "cab.reverser_addon.removed": "Seat/panel cab bindings removed",
+  "key.reverser_addon.desk_details": "Cycle cab timetable and vehicle status",
   "key.reverser_addon.hud": "Edit driver HUD",
   "hud.reverser_addon.title": "Driver HUD",
   "hud.reverser_addon.save": "Save to cab",

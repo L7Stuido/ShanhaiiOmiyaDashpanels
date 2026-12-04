@@ -38,6 +38,38 @@ public final class CabAtsProtection {
         sampled=restrictive=cut=awaitingMotion=false;
         return changed;
     }
+    public com.shanhaii.omiyadashpanels.cab.DeskDisplay.Notice notice(TrainSignal signal, boolean enabled, boolean internal, boolean emergency) {
+        String aspect = signal == null ? "无信号" : switch (signal.power()) {
+            case 0 -> "绿灯"; case 3 -> "减速"; case 6 -> signal.coupling() ? "连挂许可" : "黄灯";
+            case 9 -> "红灯"; default -> "信号码 " + signal.power();
+        };
+        boolean monitored = enabled && internal;
+        String action;
+        boolean flash = false;
+        if (emergency || monitored && tripped()) {
+            action = monitored && tripped() ? "紧急锁定 · 停稳后点按 ATS 复位" : "紧急制动";
+            flash = true;
+        } else if (monitored && (restrictive || phase != Phase.READY)) {
+            action = phase == Phase.WINDOW ? "请点按 ATS 确认" : phase == Phase.INITIAL ? "ATS 初期警告" : "切除牵引";
+            flash = true;
+        } else if (monitored && startup) {
+            action = startupBrake ? "启动检查 · 请点按 ATS 确认" : "启动检查 · 先操作制动手柄，再按 ATS 确认";
+            flash = true;
+        } else if (monitored && !stationWarning.isEmpty()) {
+            action = "接近停车站 " + stationWarning + " · 请点按 ATS 确认";
+            flash = true;
+        } else if (signal != null && signal.coupling()) {
+            String target = jp.omiyalab.omiyasignals.SignalRuntimeAccess.provider().trainLabel(signal.couplingTarget());
+            action = "目标 " + target + " · 限速 5 km/h" + (monitored && cut ? " · 切除牵引" : "");
+        } else if (monitored && (yellowWarning || yellow)) {
+            action = yellowWarning ? "黄灯警告 · 请点按 ATS 确认" : "已确认";
+            flash = true;
+        } else {
+            action = !enabled ? "ATS 关闭" : !internal ? "外置 ATS" : reason.isBlank() ? "ATS 监控中" : reason;
+        }
+        return new com.shanhaii.omiyadashpanels.cab.DeskDisplay.Notice(aspect + " · " + action, flash);
+    }
+
     public String description(){
         String status=switch(phase){
             case INITIAL -> "ATS 初期警告";

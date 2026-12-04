@@ -23,7 +23,10 @@ public final class CabTelemetry {
         public static final Appearance UNKNOWN = new Appearance(ResourceLocation.parse("reverser_addon:unknown"),
                 false, 0, 0, 0, true, true, false, 0);
     }
-    public record Row(String key,String name,Component state,List<Reading> readings,Appearance appearance,String imageUrl,Map<String,Integer> keyHints) {
+    public record Row(String key,String name,Component state,List<Reading> readings,Appearance appearance,String imageUrl,Map<String,Integer> keyHints, DeskDisplay display) {
+        public Row(String key, String name, Component state, List<Reading> readings, Appearance appearance, String imageUrl, Map<String,Integer> hints) {
+            this(key, name, state, readings, appearance, imageUrl, hints, null);
+        }
         public Row(String key,String name,Component state,List<Reading> readings,Appearance appearance){this(key,name,state,readings,appearance,"",Map.of());}
         public Row(String key, String name, Component state, List<Reading> readings) {
             this(key, name, state, readings, Appearance.UNKNOWN);
@@ -97,7 +100,7 @@ public final class CabTelemetry {
                 present,ready,active,detail,lamp == null ? 1 : (float)lamp.diameter(),
                 rectangle ? (float)lamp.lengthMeters() : 0, rectangle ? (float)lamp.widthMeters() : 0,
                 lamp == null ? 0 : (float)lamp.flashHz()),module instanceof ElectronicDisplayModule display?display.hudImageUrl():"",
-                module instanceof com.shanhaii.omiyadashpanels.controls.ModuleBindings bindings?bindings.controls$bindings().entrySet().stream().filter(e->e.getValue().get()>=0).limit(16).collect(java.util.stream.Collectors.toMap(Map.Entry::getKey,e->e.getValue().get())):Map.of());
+                module instanceof com.shanhaii.omiyadashpanels.controls.ModuleBindings bindings?bindings.controls$bindings().entrySet().stream().filter(e->e.getValue().get()>=0).limit(16).collect(java.util.stream.Collectors.toMap(Map.Entry::getKey,e->e.getValue().get())):Map.of(),module instanceof TrainControlModule desk ? desk.display : null);
     }
     private static String alias(Module module, String primary, String alternate) {
         return module instanceof FloatReadingStore store && !store.readings$values().containsKey(primary)

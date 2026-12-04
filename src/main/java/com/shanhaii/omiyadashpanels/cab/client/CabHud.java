@@ -17,26 +17,63 @@ import java.util.*;
 /** Shared, cab-specific layout. Coordinates are fractions of available viewport space. */
 public final class CabHud {
     private static final KeyMapping EDIT = new KeyMapping("key.reverser_addon.hud", GLFW.GLFW_KEY_F8, "key.categories.reverser_addon");
+    private static final KeyMapping DETAILS = new KeyMapping("key.reverser_addon.desk_details", GLFW.GLFW_KEY_F7, "key.categories.reverser_addon");
+    private static int detailPage;
     static CabPackets.Data data;
     static CabPackets.ParkingOptions parking;
     private static net.minecraft.client.multiplayer.ClientLevel dataLevel;
     private static long received;
     public static void register(IEventBus bus) {
-        bus.addListener((RegisterKeyMappingsEvent e) -> e.register(EDIT));
+        bus.addListener((RegisterKeyMappingsEvent e) -> {e.register(EDIT);e.register(DETAILS);});
         bus.addListener((RegisterGuiLayersEvent e) -> e.registerAboveAll(ReverserAddon.path("cab_hud"), (g, t) -> {
             var mc = Minecraft.getInstance();
-            if (current() && mc.screen == null && !mc.options.hideGui) draw(g, data.layout(), false, null);
+            if (current() && mc.screen == null && !mc.options.hideGui) {
+                draw(g, data.layout(), false, null);
+                if (detailPage > 0) drawDetails(g);
+            }
         }));
         com.shanhaii.dashpanels.reverser.content.TrainDynamicsPackets.clientHandler = TrainDynamicsClient::accept;
-        CabPackets.clientHandler = p -> { if (data == null || !data.cab().equals(p.cab())) { if (data != null) TrainDynamicsClient.clear(data.cab()); CabHudRenderer.clear(); } CabHudRenderer.retain(p.rows()); data = p; dataLevel = Minecraft.getInstance().level; received = System.nanoTime(); };
+        CabPackets.clientHandler = p -> { if (data == null || !data.cab().equals(p.cab())) { if (data != null) TrainDynamicsClient.clear(data.cab()); CabHudRenderer.clear(); detailPage=0; } CabHudRenderer.retain(p.rows()); data = p; dataLevel = Minecraft.getInstance().level; received = System.nanoTime(); };
+        CabPackets.displayHandler = DeskDisplayRenderer::receive;
         CabPackets.parkingHandler=p->{if(data!=null&&data.cab().equals(p.cab()))parking=p;};
         CabPackets.deltaHandler=p->{var updated=p.apply(data);if(updated!=null)CabPackets.clientHandler.accept(updated);};
         NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post e) -> {
+            DeskDisplayRenderer.tick(Minecraft.getInstance().level);
+            while (DETAILS.consumeClick()) if (current() && Minecraft.getInstance().screen == null) {
+                var latest = TrainDynamicsClient.latest(data.cab());
+                int pages = latest == null ? 1 : Math.max(1,(latest.cars().size()+5)/6);
+                detailPage = (detailPage+1) % (2+pages);
+            }
             while (EDIT.consumeClick()) if (current() && Minecraft.getInstance().screen == null) Minecraft.getInstance().setScreen(new CabHudEditor());
             if (!current()) clear();
         });
     }
-    public static void clear() { if(data!=null)TrainDynamicsClient.clear(data.cab()); data = null; parking=null; dataLevel = null; CabHudRenderer.clear(); }
+    private static void drawDetails(GuiGraphics g) {
+        var rows = new ArrayList<String>();
+        var desk = data.rows().stream().map(CabTelemetry.Row::display).filter(Objects::nonNull).findFirst().orElse(null);
+        if (detailPage == 1) {
+            rows.add("运行时刻表");
+            if (desk != null) rows.add(desk.station()+" · 股道 "+desk.track()+" · "+desk.distance());
+            data.rows().stream().filter(r->r.key().equals("system/timetable")).findFirst()
+                    .ifPresent(r -> rows.addAll(r.state().getString().lines().toList()));
+        } else {
+            var latest = TrainDynamicsClient.latest(data.cab());
+            if (latest == null || latest.cars().isEmpty()) rows.add("车辆状态 · 等待全列数据");
+            else {
+                int pages=(latest.cars().size()+5)/6;
+                detailPage=Math.min(detailPage,pages+1);
+                int from=(detailPage-2)*6;
+                rows.add("车辆状态 "+(detailPage-1)+"/"+pages+" · 共 "+latest.consistSize()+" 节");
+                for (var c : latest.cars().subList(from,Math.min(from+6,latest.cars().size())))
+                    rows.add((c.order()+1)+"车  BP "+reading(c.bpKpa())+"  BC "+reading(c.bcKpa())+" kPa  牵引 "+reading(c.tractionKN())+"  制动 "+reading(c.brakeKN())+" kN");
+            }
+        }
+        DeskDisplayRenderer.details(g, rows);
+    }
+    private static String reading(double value) {
+        return Double.isFinite(value) ? String.format(java.util.Locale.ROOT,"%.1f",value) : "—";
+    }
+    public static void clear() { detailPage=0; if(data!=null)TrainDynamicsClient.clear(data.cab()); data = null; parking=null; dataLevel = null; CabHudRenderer.clear(); }
     static boolean current() {
         var mc = Minecraft.getInstance();
         return data != null && mc.level != null && mc.level == dataLevel && mc.player != null

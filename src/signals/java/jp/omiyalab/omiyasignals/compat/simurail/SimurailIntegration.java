@@ -174,7 +174,9 @@ public class SimurailIntegration implements PhysicalTrainProvider {
             }
         }
         occupiedEdges.addAll(spans.keySet());
-        if (responderSample != null) {
+        // A body-mounted responder can project onto the adjacent platform road or throat.
+        // Once axle contacts are available only those contacts define physical occupancy.
+        if (occupiedEdges.isEmpty() && responderSample != null) {
             occupiedEdges.add(responderSample.edgeId());
             occupied.addAll(responderSample.groups());
             spans.merge(responderSample.edgeId(), TrainOccupancy.Extent.point(RailIds.fraction(responderSample.edge(),
@@ -204,10 +206,9 @@ public class SimurailIntegration implements PhysicalTrainProvider {
         String headingNode = movementPoint != null && movementPoint.node1 != null && movementPoint.node2 != null
             ? RailIds.node(speed < 0 ? movementPoint.node1 : movementPoint.node2)
             : null;
-        String edgeId = responderSample == null
-            ? (movementPoint == null || movementPoint.edge == null ? null : RailIds.edge(movementPoint.edge))
-            : responderSample.edgeId();
-        if (responderSample != null) {
+        String edgeId = movementPoint != null && movementPoint.edge != null ? RailIds.edge(movementPoint.edge) : null;
+        if (edgeId == null && responderSample != null) {
+            edgeId = responderSample.edgeId();
             headingNode = responderSample.headingNodeId();
         }
         return view(consist, identity, dimension, head, tail, speed, edgeId, headingNode, occupied, occupiedEdges, spans, cars);

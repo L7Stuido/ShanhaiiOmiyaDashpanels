@@ -72,6 +72,28 @@ public class YardSignalsTrial {
         }
         h.runAfterDelay(50,()->check(0));
     }
+    private void verifyDeparture(String owner) {
+        var data = new DispatchSavedData();
+        var c = cars[0];
+        var zone = new StationZone(UUID.randomUUID(),"发车试验","#126688","","minecraft:overworld",List.of(),0,-31,29,143,List.of(),List.of()).normalized();
+        var topology = new SignalSectionService(); topology.rebuildTopology();
+        var ends = new ArrayList<String>();
+        for (int z : List.of(-24,30)) {
+            var p = c.point(z,1); double f = p.edgeId().startsWith(p.fromNodeId()+"~") ? p.position() : 1-p.position();
+            ends.add(p.edgeId()+"#"+Math.round(f*1_000_000_000));
+        }
+        var track = new StationTrack(UUID.randomUUID(),"双端点股道",List.of(),"",ends,null,List.of())
+                .withSpans(topology.berthSpans(zone,ends,null));
+        var exit = new StationApproach(UUID.randomUUID(),"北出口","up",c.point(60,1).edgeId());
+        data.putStation(new StationZone(zone.id(),zone.name(),zone.color(),"",zone.dimension(),zone.polygon(),
+                zone.minX(),zone.minZ(),zone.maxX(),zone.maxZ(),List.of(exit),List.of(track)));
+        var service = new StationRouteService();
+        var traffic = SimurailBridge.capture(h.getLevel().getServer());
+        service.tick(h.getLevel().getServer(),data,traffic);
+        var route = service.openRoute(data,zone.id(),exit.id(),track.id(),"departure");
+        h.assertTrue(owner.equals(route.occupyingTrainId()),"three physically coupled cars own the departure");
+        System.out.println("PHYSICAL_THREE_CAR_DEPARTURE_OK edges="+track.edgeIds().size());
+    }
     void check(int tick){
         var data=DispatchSavedData.get(h.getLevel().getServer());var api=SignalRuntimeAccess.provider();
         var samples=Arrays.stream(cars).map(c->PhysicalSignalBridge.sample(h.getLevel(),c.cab.getParentPos())).toList();
@@ -80,6 +102,7 @@ public class YardSignalsTrial {
             h.assertTrue(samples.stream().noneMatch(Objects::isNull),"all four physical vehicles have rail samples");
             h.assertTrue(samples.get(0).trainId().equals(samples.get(1).trainId()) && samples.get(0).trainId().equals(samples.get(2).trainId())
                     && !samples.get(0).trainId().equals(samples.get(3).trainId()),"head middle and tail share identity, adjacent consist is distinct");
+            verifyDeparture(samples.getFirst().trainId());
             var service=new StationRouteService();
             for(int i=0;i<2;i++){
                 var origin=api.locate(lights[i]);h.assertTrue(origin!=null,"mast projected onto actual graph");

@@ -30,12 +30,20 @@ public final class LampOverlay {
     private static final List<Draw> DRAWS=new ArrayList<>();
     private static final ByteBufferBuilder MEMORY=new ByteBufferBuilder(4096);
     private static ShaderInstance shader;
+    private record TextDraw(Matrix4f view, Matrix4f projection, Runnable draw) {}
+    private static final List<TextDraw> TEXT = new ArrayList<>();
+    public static boolean collectText() {
+        return collecting && shader != null && LampShaders.irisShader() != null;
+    }
+    public static void queueText(Runnable draw) {
+        TEXT.add(new TextDraw(new Matrix4f(RenderSystem.getModelViewMatrix()),new Matrix4f(RenderSystem.getProjectionMatrix()),draw));
+    }
     private static boolean collecting;
     private LampOverlay(){}
     @SubscribeEvent public static void frame(RenderFrameEvent.Pre event){
         // Also discard a frame interrupted by world unload or resource reload.
         for(var draw:DRAWS)draw.mesh.close();
-        DRAWS.clear();collecting=false;
+        DRAWS.clear();TEXT.clear();collecting=false;
     }
     static boolean queue(PreLoadedModel model,PoseStack pose,float alpha,float red,float green,float blue){
         if(!collecting||shader==null||LampShaders.irisShader()==null)return false;
@@ -56,7 +64,7 @@ public final class LampOverlay {
         }
         if(event.getStage()!=RenderLevelStageEvent.Stage.AFTER_LEVEL)return;
         collecting=false;
-        if(DRAWS.isEmpty())return;
+        if(DRAWS.isEmpty() && TEXT.isEmpty())return;
         var projection=new Matrix4f(RenderSystem.getProjectionMatrix());
         var sorting=RenderSystem.getVertexSorting();
         var previousShader=RenderSystem.getShader();
@@ -88,9 +96,14 @@ public final class LampOverlay {
                 RenderSystem.setProjectionMatrix(draw.projection,sorting);
                 BufferUploader.drawWithShader(draw.mesh);
             }
+            for (var text : TEXT) {
+                view.set(text.view); RenderSystem.applyModelViewMatrix();
+                RenderSystem.setProjectionMatrix(text.projection,sorting);
+                text.draw.run();
+            }
         }finally{
             for(var draw:DRAWS)draw.mesh.close();
-            DRAWS.clear();view.popMatrix();RenderSystem.applyModelViewMatrix();
+            DRAWS.clear();TEXT.clear();view.popMatrix();RenderSystem.applyModelViewMatrix();
             RenderSystem.setProjectionMatrix(projection,sorting);
             RenderSystem.setShader(()->previousShader);RenderSystem.setShaderTexture(0,texture);
             RenderSystem.depthMask(depthWrite);

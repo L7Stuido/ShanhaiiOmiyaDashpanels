@@ -201,6 +201,7 @@
   "cab.reverser_addon.bound": "驾驶席已绑定仪表台；坐下控制，F8 编辑 HUD",
   "cab.reverser_addon.failed": "绑定失败：须为同一物理体上的坐垫与仪表台，距离不超过 64 米",
   "cab.reverser_addon.removed": "已移除此坐垫或仪表台的驾驶席绑定",
+  "key.reverser_addon.desk_details": "切换总控时刻表与逐车状态",
   "key.reverser_addon.hud": "编辑驾驶席 HUD",
   "hud.reverser_addon.title": "驾驶席 HUD",
   "hud.reverser_addon.save": "保存至驾驶席",

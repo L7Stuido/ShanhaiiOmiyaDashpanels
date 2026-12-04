@@ -12,11 +12,13 @@ import java.util.*;
 import java.util.function.Consumer;
 
 public final class CabPackets {
+    public static Consumer<DeskDisplaySync.Update> displayHandler = p -> {};
     public static Consumer<Data> clientHandler = data -> {};
     public static Consumer<ParkingOptions> parkingHandler = data -> {};
     public static Consumer<Delta> deltaHandler = data -> {};
     public static void register(RegisterPayloadHandlersEvent event) {
-        var registrar = event.registrar("cab_9");
+        var registrar = event.registrar("cab_10");
+        registrar.playToClient(DeskDisplaySync.Update.TYPE, DeskDisplaySync.Update.CODEC, (p, ctx) -> ctx.enqueueWork(() -> displayHandler.accept(p)));
         registrar.playToClient(Data.TYPE, Data.CODEC, (p, ctx) -> ctx.enqueueWork(() -> clientHandler.accept(p)));
         registrar.playToClient(Delta.TYPE,Delta.CODEC,(p,ctx)->ctx.enqueueWork(()->deltaHandler.accept(p)));
         registrar.playToClient(ParkingOptions.TYPE,ParkingOptions.CODEC,(p,ctx)->ctx.enqueueWork(()->parkingHandler.accept(p)));
@@ -75,6 +77,8 @@ public final class CabPackets {
             if (p.rows.size() > CabBindings.MAX_WIDGETS) throw new IllegalArgumentException("Too many cab readings");
             buf.writeVarInt(p.rows.size()); for (var r : p.rows) {
                 buf.writeUtf(r.key(), 180); buf.writeUtf(r.name(), 128); ComponentSerialization.STREAM_CODEC.encode(buf,r.state());buf.writeUtf(r.imageUrl(),2048);buf.writeVarInt(r.keyHints().size());r.keyHints().forEach((k,v)->{buf.writeUtf(k,64);buf.writeVarInt(v);});
+                buf.writeBoolean(r.display() != null);
+                if (r.display() != null) DeskDisplay.CODEC.encode(buf, r.display());
                 var a = r.appearance();
                 buf.writeResourceLocation(a.type()); buf.writeBoolean(a.black()); buf.writeFloat(a.angle());
                 buf.writeFloat(a.first()); buf.writeFloat(a.second()); buf.writeBoolean(a.present());
@@ -89,12 +93,13 @@ public final class CabPackets {
             UUID cab = buf.readUUID(); var layout = readLayout(buf);var shared=readLayout(buf);long revision=buf.readLong();boolean canEdit=buf.readBoolean(); int n = count(buf, CabBindings.MAX_WIDGETS);
             List<CabTelemetry.Row> rows = new ArrayList<>(); for (int i = 0; i < n; i++) {
                 String key = buf.readUtf(180), name = buf.readUtf(128); var state=ComponentSerialization.STREAM_CODEC.decode(buf);String image=buf.readUtf(2048);int hints=count(buf,16);var keys=new LinkedHashMap<String,Integer>();for(int k=0;k<hints;k++)keys.put(buf.readUtf(64),buf.readVarInt());
+                var display = buf.readBoolean() ? DeskDisplay.CODEC.decode(buf) : null;
                 var appearance = new CabTelemetry.Appearance(buf.readResourceLocation(), buf.readBoolean(),
                         finite(buf), finite(buf), finite(buf), buf.readBoolean(), buf.readBoolean(), buf.readBoolean(), buf.readVarInt(), finite(buf),
                         finite(buf), finite(buf), finite(buf));
                 List<CabTelemetry.Reading> values = new ArrayList<>(); int m = count(buf, 8);
                 for (int j = 0; j < m; j++) values.add(new CabTelemetry.Reading(buf.readUtf(128),buf.readDouble(),buf.readUtf(32),buf.readDouble(),buf.readDouble(),buf.readBoolean(),buf.readLong()));
-                rows.add(new CabTelemetry.Row(key,name,state,List.copyOf(values),appearance,image,Map.copyOf(keys)));
+                rows.add(new CabTelemetry.Row(key,name,state,List.copyOf(values),appearance,image,Map.copyOf(keys),display));
             }
             return new Data(cab, List.copyOf(rows), layout,shared,revision,canEdit);
         });

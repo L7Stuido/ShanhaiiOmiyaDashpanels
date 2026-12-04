@@ -42,6 +42,11 @@ public class OmiyaServerRuntime {
 
     public void start() {
         SignalRuntimeAccess.install(new SignalRuntimeAccess.Provider() {
+            public String trainLabel(String id) {
+                return snapshots.physicalTrains().stream().filter(t -> id.equals(t.id()))
+                        .map(t -> t.trainNumber().isBlank() ? t.name() : t.trainNumber())
+                        .filter(s -> !s.isBlank()).findFirst().orElse(id);
+            }
             public String bindTrack(ServerLevel level, BlockPos clicked) { return snapshots.signalSections().bindTrack(level, clicked); }
             public String bindTrack(ServerLevel level, BlockPos clicked, net.minecraft.world.phys.Vec3 look) { return snapshots.signalSections().bindTrack(level, clicked, look); }
             public java.util.List<SignalRuntimeAccess.Source> sources(ServerLevel world,BlockPos pos,int radius) { return snapshots.signalSections().sources(world,pos,radius); }

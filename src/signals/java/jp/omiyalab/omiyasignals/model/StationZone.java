@@ -27,6 +27,9 @@ public record StationZone(
         tracks = List.copyOf(tracks);
     }
 
+    public StationZone withTracks(List<StationTrack> updated) {
+        return new StationZone(id,name,color,group,dimension,polygon,minX,minZ,maxX,maxZ,approaches,updated);
+    }
     public StationZone normalized() {
         List<ZonePoint> normalizedPolygon = new ArrayList<>(polygon);
         if (normalizedPolygon.size() < 3) {

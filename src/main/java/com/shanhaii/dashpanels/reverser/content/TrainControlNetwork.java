@@ -340,6 +340,7 @@ public final class TrainControlNetwork {
         }
         DRIVEN.put(level, nextDriven);
         VIEWS.put(level, nextViews);
+        com.shanhaii.omiyadashpanels.cab.DeskDisplaySync.tick(level, nextViews);
         CabOutputAuthority.commit(level, permissions, modeSelectors, activeTransmitters, heldBodies, localDoorOutputs);
         com.shanhaii.omiyadashpanels.operations.AutomaticDriving.tick(level);
         com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.tick(level);
@@ -383,6 +384,7 @@ public final class TrainControlNetwork {
         var physical=enabled?com.shanhaii.omiyadashpanels.operations.AutomaticDriving.atsSample(level,lead):null;
         var signals=jp.omiyalab.omiyasignals.SignalRuntimeAccess.provider();
         var signal=physical==null?null:signals.signalForTrain(physical);
+        if (lead != null) lead.observedSignal = signal;
         boolean located=physical!=null&&physical.edgeId()!=null&&!physical.edgeId().isBlank();
         boolean bypass=false;
         if(enabled){

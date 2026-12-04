@@ -25,6 +25,8 @@ public final class TrainControlModule extends TransformableModule implements IMu
     private com.shanhaii.dashpanels.reverser.traction.TractionSettings traction = com.shanhaii.dashpanels.reverser.traction.TractionSettings.DEFAULT;
     // Live interlock feedback from the physical drive, recomputed on each server tick.
     public boolean directionInterlocked;
+    public com.shanhaii.omiyadashpanels.cab.DeskDisplay display = com.shanhaii.omiyadashpanels.cab.DeskDisplay.WAIT;
+    public jp.omiyalab.omiyasignals.SignalRuntimeAccess.TrainSignal observedSignal;
     private int tractionRevision;
     private List<ControllerInputMapping> inputMappings=ControllerInputMapping.defaults();
     public com.shanhaii.dashpanels.reverser.traction.TractionSettings traction(){return traction;}
@@ -154,6 +156,8 @@ public final class TrainControlModule extends TransformableModule implements IMu
      * edge state starts from the normal waiting state.
      */
     public void resetAfterBlueprintPlacement() {
+        display = com.shanhaii.omiyadashpanels.cab.DeskDisplay.WAIT;
+        observedSignal = null;
         transmitter = false;
         automatic = false;
         isolateInput = false;
@@ -255,6 +259,7 @@ public final class TrainControlModule extends TransformableModule implements IMu
                 stack,buffers,light,com.shanhaii.dashpanels.reverser.content.client.IncandescentLamps.sample(this,1,status==RECEIVING || status==ISOLATED));
         com.shanhaii.dashpanels.reverser.content.client.IncandescentLamps.render(ReverserPreloadedModels.TRAIN_CONTROL_GREEN,ReverserPreloadedModels.TRAIN_CONTROL_GREEN_ON,
                 stack,buffers,light,com.shanhaii.dashpanels.reverser.content.client.IncandescentLamps.sample(this,2,status==TRANSMITTING));
+        com.shanhaii.omiyadashpanels.cab.client.DeskDisplayRenderer.world(stack, buffers, this);
         stack.popPose();
     }
     @Override public VoxelShape getVoxelShape() { return Block.box(0, 0, 0, 6, 1.1, 4); }
