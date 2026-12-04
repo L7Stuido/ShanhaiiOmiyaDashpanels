@@ -174,10 +174,12 @@ public final class AirBrakeNetwork {
 
         for (final List<AirBrakeBlockEntity> component : components.values()) {
             final List<LeadAudioIntent> audioIntents = simulateCommands(component);
-            if (containsAny(component, valveLeakNodes)) applyOpenValveLeak(component);
+            boolean leaking = containsAny(component, valveLeakNodes);
+            if (leaking) applyOpenValveLeak(component);
             equalize(component, groups, links, nodes);
+            boolean charged = !leaking && finishReleaseCharge(component, audioIntents);
             updateCylinders(component);
-            updateLeadPneumaticAudio(audioIntents);
+            updateLeadPneumaticAudio(audioIntents, charged);
             for (final AirBrakeBlockEntity node : component) {
                 node.markOutputChangedIfNeeded();
                 if (gameTime % 4 == 0) node.sync();
@@ -320,9 +322,10 @@ public final class AirBrakeNetwork {
             final boolean multiValveService = !node.isEmergency() && newBp < oldBp - 0.001
                     && (node.isSteppedAutomatic() || command == 13);
             final boolean multiValveEmergency = node.isEmergency() && newBp < oldBp - 0.001;
+            boolean fullRelease = node.isSteppedAutomatic() ? steppedNotch(command) == 0 : command == 2 || command == 5;
             audioIntents.add(new LeadAudioIntent(node, singleValveCommand == 6,
                     singleValveCommand == 3, multiValveRelease, multiValveService,
-                    multiValveEmergency, node.getBcPressure()));
+                    multiValveEmergency, node.getBcPressure(), fullRelease));
         }
 
         for (final AirBrakeBlockEntity node : component) {
@@ -349,7 +352,7 @@ public final class AirBrakeNetwork {
      * Submit one mutually exclusive audible state after BC has actually been updated.
      * SV release sounds therefore follow real local-cylinder exhaust instead of a held detent.
      */
-    private static void updateLeadPneumaticAudio(final List<LeadAudioIntent> intents) {
+    private static void updateLeadPneumaticAudio(final List<LeadAudioIntent> intents, boolean charged) {
         for (final LeadAudioIntent intent : intents) {
             final AirBrakeBlockEntity node = intent.node();
             final boolean bcExhausting = node.getBcPressure() < intent.bcBefore() - 0.001;
@@ -357,7 +360,7 @@ public final class AirBrakeNetwork {
                 AirBrakeAudio.updateEmergency(node, true);
             } else if (intent.mvService()) {
                 AirBrakeAudio.updateMvService(node, true);
-            } else if (intent.mvRelease() || (intent.svRunningRelease() && bcExhausting)) {
+            } else if ((intent.mvRelease() && !charged) || (intent.svRunningRelease() && bcExhausting)) {
                 AirBrakeAudio.updateMvRelease(node, true);
             } else if (intent.svRelease() && bcExhausting) {
                 AirBrakeAudio.updateSingleRelease(node, true);
@@ -369,10 +372,38 @@ public final class AirBrakeNetwork {
 
     private record LeadAudioIntent(AirBrakeBlockEntity node, boolean svRunningRelease,
                                    boolean svRelease, boolean mvRelease, boolean mvService,
-                                   boolean emergency, double bcBefore) { }
+                                   boolean emergency, double bcBefore, boolean fullRelease) { }
 
     private static final double BP_CHARGE_SOURCE_RATIO = 0.1;
     public static final double STEPPED_B7_BP = 70.0;
+
+    // Finish the last half kPa only once the entire connected pipe has caught up.
+    private static boolean finishReleaseCharge(List<AirBrakeBlockEntity> component, List<LeadAudioIntent> leads) {
+        final double normal = AirBrakeBlockEntity.BP_NORMAL;
+        final double tolerance = 0.5;
+        AirBrakeBlockEntity source = null;
+        for (var lead : leads) {
+            if (lead.node().isSingleValveOnly() || isMultiValveCutOut(lead.node())) continue;
+            if (!lead.fullRelease()) return false;
+            if (source == null || lead.node().getMrPressure() > source.getMrPressure()) source = lead.node();
+        }
+        if (source == null) return false;
+        double missingBp = 0;
+        for (var node : component) {
+            double bp = normal - node.getBpPressure();
+            double aux = node.isLocomotive() ? normal - node.getAuxiliaryPressure() : 0;
+            if (node.isEmergency() || bp > tolerance || aux > tolerance) return false;
+            missingBp += bp + aux * BP_CHARGE_SOURCE_RATIO;
+        }
+        if (missingBp == 0) return true;
+        double cost = missingBp * BP_CHARGE_SOURCE_RATIO;
+        if (source.getMrPressure() - 450 < cost) return false;
+        for (var node : component) {
+            node.applyBaseState(node.getMrPressure() - (node == source ? cost : 0), normal, node.getBcPressure(),
+                    node.isLocomotive() ? normal : node.getAuxiliaryPressure());
+        }
+        return true;
+    }
 
     private static double chargeBp(final AirBrakeBlockEntity node, final double bp, final double requested) {
         final double room = Math.max(0, AirBrakeBlockEntity.BP_NORMAL - bp);

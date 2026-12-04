@@ -690,11 +690,14 @@ public final class SignalSectionService {
                 if(!section.bidirectional())return new SignalRuntimeAccess.Indication(power(section.id()),"");
             }
             for(var r:data.activeStationRoutes().values()){
-                if(!r.phase().equals("set")&&!r.phase().equals("approach")) continue;
-                if(block!=null && r.origin()!=null && !block.equals(r.origin().block()))continue;
+                boolean occupied=r.phase().equals("occupied");
+                if(!r.phase().equals("set") && !r.phase().equals("approach") && !(occupied && fields[0].equals("s")))continue;
+                if(block!=null && r.terminal()!=null && block.equals(r.terminal().block()))continue;
+                if(!fields[0].equals("s") && block!=null && r.origin()!=null && !block.equals(r.origin().block()))continue;
                 String edge=r.pathEdgeIds().getFirst();
                 if(fields[0].equals("s")) {
                     if(!r.permits(fields[2],fields[3]))continue;
+                    if(occupied && !traffic.getOrDefault(fields[2],Map.of()).isEmpty())continue;
                     edge=fields[2];
                 } else {
                     String entryEdge = edge;

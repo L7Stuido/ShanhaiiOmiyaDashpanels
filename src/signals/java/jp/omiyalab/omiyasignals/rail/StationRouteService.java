@@ -87,7 +87,14 @@ public class StationRouteService {
         for(var t:TRAFFIC.getOrDefault(data,List.of()))for(String edge:t.occupiedEdges()){
             if(!edge.equals(start) && !(source.equals("coupling") && targets.contains(edge))) unavailable.add(edge);
         }
-        List<String> starts=departure && origin==null && track!=null?track.edgeIds():List.of(start);
+        List<String> starts = List.of(start);
+        if (departure && origin == null && track != null) {
+            starts = track.edgeIds();
+            if (approach != null) {
+                var heads = boundHeads("d;" + station.id() + ";" + track.id() + ";", approach.id().toString());
+                if (!heads.isEmpty()) starts = heads.stream().map(SignalPoint::edge).distinct().toList();
+            }
+        }
         RoutePlan plan=null;
         for(boolean fallback:List.of(false,true)){
             double best=Double.POSITIVE_INFINITY;
@@ -181,14 +188,24 @@ public class StationRouteService {
         String prefix=(dep?"d;":"r;")+station.id()+";"+(dep?track:approach)+";";
         String goal=(dep?approach:track).toString();
         SignalPoint first=null;
-        for(var be:jp.omiyalab.omiyasignals.block.OmiyaSignalBlockEntity.LOADED){
-            String key=be.effectiveSource();
-            if(!key.startsWith(prefix) || !(key.endsWith(";*") || java.util.Arrays.asList(key.substring(prefix.length()).split(",")).contains(goal)))continue;
-            var point=jp.omiyalab.omiyasignals.SignalRuntimeAccess.provider().locate(be);
-            if(point==null || !point.edge().equals(plan.pathEdgeIds().getFirst()))continue;
+        for(var point:boundHeads(prefix,goal)){
+            if(!point.edge().equals(plan.pathEdgeIds().getFirst()))continue;
             if(first==null || !first.passed(point.fraction(),plan.headings().getFirst()))first=point;
         }
         return first;
+    }
+
+    private List<SignalPoint> boundHeads(String prefix,String goal){
+        List<SignalPoint> points=new ArrayList<>();
+        for(var be:jp.omiyalab.omiyasignals.block.OmiyaSignalBlockEntity.LOADED){
+            String key=be.effectiveSource();
+            if(!key.startsWith(prefix))continue;
+            String exits=key.substring(prefix.length());
+            if(!exits.equals("*") && !java.util.Arrays.asList(exits.split(",")).contains(goal))continue;
+            var point=jp.omiyalab.omiyasignals.SignalRuntimeAccess.provider().locate(be);
+            if(point!=null)points.add(point);
+        }
+        return points;
     }
 
     private ActiveStationRoute reserve(DispatchSavedData data, UUID stationId, UUID approachId, UUID trackId,
@@ -196,21 +213,32 @@ public class StationRouteService {
         if(origin==null)origin=boundOrigin(data.getStation(stationId),approachId,trackId,plan,source);
 
         for (var existing : data.routesForStation(stationId)) {
-            if (existing.source().equals(source) && existing.pathEdgeIds().equals(plan.pathEdgeIds())
+            if (existing.source().equals(source) && existing.approachId().equals(approachId) && existing.trackId().equals(trackId) && existing.pathEdgeIds().equals(plan.pathEdgeIds())
                     && existing.headings().equals(plan.headings()) && java.util.Objects.equals(existing.origin(),origin)
                     && java.util.Objects.equals(existing.terminal(),terminal) && existing.switches().equals(plan.switches())) return existing;
         }
         var traffic = TRAFFIC.getOrDefault(data, List.of());
         String entryEdge = plan.pathEdgeIds().getFirst();
+        var station = data.getStation(stationId);
+        var destination = station.tracks().stream().filter(t -> t.id().equals(trackId)).findFirst();
+        List<String> departureBerth=source.equals("departure")?destination.map(StationTrack::edgeIds).orElse(List.of()):List.of();
         String waitingTrain = null;
         if (allowedTrain == null) {
-            var waiting = traffic.stream().filter(train -> entryEdge.equals(train.edgeId())
-                    && plan.headings().getFirst().equals(train.headingNodeId())).toList();
+            List<TrainPosition> waiting;
+            if (departureBerth.isEmpty()) {
+                waiting = traffic.stream().filter(train -> entryEdge.equals(train.edgeId())
+                        && plan.headings().getFirst().equals(train.headingNodeId())).toList();
+            } else {
+                waiting = traffic.stream().filter(train -> train.occupiedEdges().stream()
+                        .anyMatch(departureBerth::contains)).toList();
+                if (waiting.size() > 1)
+                    throw new RouteBlocked("发车股道上有多列候发车，无法确定本次出站列车", entryEdge, "", stationId, "");
+                if (waiting.size() == 1 && !departureBerth.containsAll(waiting.getFirst().occupiedEdges()))
+                    throw new RouteBlocked("候发列车尚未完全进入发车股道", entryEdge, "", stationId, waiting.getFirst().id());
+            }
             if (waiting.size() == 1) waitingTrain = waiting.getFirst().id();
         }
         String targetTrain = "";
-        var station = data.getStation(stationId);
-        var destination = station.tracks().stream().filter(t -> t.id().equals(trackId)).findFirst();
         var berth = source.equals("departure") ? List.<String>of() : destination.map(StationTrack::edgeIds).orElse(List.of());
         for (var train : traffic) {
             if (train.id().equals(allowedTrain) || train.id().equals(waitingTrain)) continue;
@@ -224,7 +252,7 @@ public class StationRouteService {
             if (train.id().equals(allowedTrain)) continue;
             for (var edge : train.occupiedEdges()) {
                 if (plan.crossingEdges().contains(edge) || plan.pathEdgeIds().contains(edge)
-                        && !(train.id().equals(waitingTrain) && edge.equals(entryEdge))
+                        && !(train.id().equals(waitingTrain) && (edge.equals(entryEdge) || departureBerth.contains(edge)))
                         && !(train.id().equals(targetTrain) && berth.contains(edge)))
                     throw new RouteBlocked("申请的进路或交叉轨段已有车辆占用",edge,"",stationId,train.id());
             }
@@ -381,6 +409,12 @@ public class StationRouteService {
                 String heading=route.headings().getFirst();
                 double front=entry.endsWith("~"+heading)?occupant.front().high():occupant.front().low();
                 if(route.origin().passed(front,heading))onApproach=false;
+            }
+            if (!previouslyEntered && !onApproach && occupant != null && station != null
+                    && route.source().equals("departure") && occupant.headEdgeId() != null
+                    && !route.pathEdgeIds().contains(occupant.headEdgeId())) {
+                onApproach = station.tracks().stream().anyMatch(t -> t.id().equals(route.trackId())
+                        && t.edgeIds().contains(occupant.headEdgeId()) && t.edgeIds().containsAll(occupant.occupiedEdges()));
             }
             boolean onPath = occupant != null && (!onApproach || route.origin()==null && route.pathEdgeIds().size()==1)
                     && occupies(occupant, occupancy.getOrDefault(occupant.id(), Set.of()), route);
@@ -834,7 +868,7 @@ public class StationRouteService {
             .filter(item -> item.id().equals(route.approachId())).findFirst().map(StationApproach::name).orElse("入口");
         String track = station.tracks().stream()
             .filter(item -> item.id().equals(route.trackId())).findFirst().map(StationTrack::name).orElse("股道");
-        return station.name() + " " + approach + " → " + track;
+        return station.name()+" "+(route.source().equals("departure")?track+" → "+approach:approach+" → "+track);
     }
 
     private static String phaseLabel(String phase) {

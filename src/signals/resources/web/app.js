@@ -992,15 +992,16 @@ schematicCanvas.addEventListener("pointerup",e=>{
 });
 schematicCanvas.addEventListener("pointercancel",()=>yardDrag=null);
 async function previewYardRoute(station,trackId,approachId=state.stationRouteApproach,departure=false,terminal=null){
-  const seq=++yardRequest;yardConflict=null;
+  if(stationSchematic.hidden){stationSchematic.hidden=false;drawStationSchematic();}
+  const seq=++yardRequest;yardConflict=null;yardPreview=null;drawStationSchematic();
   const request={stationId:station.id,approachId,trackId,originHead:yardOrigin?.point.block,terminalHead:terminal?.point.block,departure,coupling:!departure && !!document.getElementById("couplingRoute")?.checked};
   try{
     const route=await api("/api/v1/station-routes/preview",{method:"POST",body:JSON.stringify(request)});
     if(seq!==yardRequest || yardStation!==station.id)return;
     if(route.conflict){yardConflict=route.conflict;throw new Error(route.message);}
-    yardPreview={...request,path:route.pathEdgeIds};drawStationSchematic();
+    yardPreview={...request,path:route.pathEdgeIds,headings:route.headings};drawStationSchematic();
     const button=document.getElementById("yardOpen");button.hidden=false;
-    button.onclick=async()=>{if(!yardPreview)return;const body={...yardPreview};yardPreview=null;yardTrack=null;yardOrigin=null;state.stationRouteApproach=null;button.hidden=true;
+    button.onclick=async()=>{if(!yardPreview)return;const body={...request,path:yardPreview.path};yardPreview=null;yardTrack=null;yardOrigin=null;state.stationRouteApproach=null;button.hidden=true;
       await mutate("/api/v1/station-routes/open",body,"进路已开放",()=>refreshStationEditor(station.id));drawStationSchematic();};
     notify("已高亮预计经由，点击「开放」办理");
   }catch(error){if(seq!==yardRequest)return;yardPreview=null;document.getElementById("yardOpen").hidden=true;notify(error.message,true);drawStationSchematic();}
@@ -1050,6 +1051,8 @@ function drawStationSchematic() {
   document.getElementById("yardEdit").textContent=yardDraft?"撤销编辑":"编辑";
   document.getElementById("yardSave").hidden=!yardDraft;
   document.getElementById("yardOpen").hidden=!yardPreview;
+  document.querySelectorAll("[data-approach-route]").forEach(b=>b.classList.toggle("selected",b.dataset.approachRoute===(yardPreview?.approachId||state.stationRouteApproach)));
+  document.querySelectorAll("[data-track-route]").forEach(b=>b.classList.toggle("selected",b.dataset.trackRoute===(yardPreview?.trackId||yardTrack)));
   yardHeads=[];
   if (!segments.length) {
     cachedStationLayout=null;
@@ -1133,7 +1136,8 @@ function drawStationSchematic() {
   if(yardDraft)for(const [id,n] of layout.handles){
     schematicCtx.fillStyle=yardStraight?.id===id?"#ffcc6d":"#c3ddff";schematicCtx.fillRect(n.x-3,n.y-3,6,6);
   }
-  for(const route of routes)for(let i=0;i<route.pathEdgeIds.length;i++){
+  const directedRoutes=yardPreview?[...routes,{pathEdgeIds:yardPreview.path,headings:yardPreview.headings}]:routes;
+  for(const route of directedRoutes)for(let i=0;i<route.pathEdgeIds.length;i++){
     const edge=route.pathEdgeIds[i],seg=segments.find(s=>s.edgeId===edge),path=seg&&layout.get(seg);
     if(!path?.length||!route.headings?.[i])continue;
     const a=path[0],b=path.at(-1),heading=route.headings[i]===seg.toNodeId?1:-1,angle=Math.atan2((b.y-a.y)*heading,(b.x-a.x)*heading);
@@ -1897,8 +1901,6 @@ function showStationEditor(station, draft = false) {
   const approaches = station.approaches || [];
   const tracks = station.tracks || [];
   const routes = stationRoutes(station.id);
-  const activeApproach = approaches.find(item => item.id === routes[0]?.approachId);
-  const activeTrack = tracks.find(item => item.id === routes[0]?.trackId);
   inspector.innerHTML = `
     <form class="inspector-content" id="stationForm">
       <p class="inspector-kicker">${draft ? "NEW STATION" : "STATION ZONE"}</p>
@@ -1922,7 +1924,10 @@ function showStationEditor(station, draft = false) {
           ${routes.map(route => {
             const approach = approaches.find(item => item.id === route.approachId);
             const track = tracks.find(item => item.id === route.trackId);
-            return `<div class="station-config-row"><span>${escapeHtml(approach?.name || "入口")} → ${escapeHtml(track?.name || "股道")} · ${routePhaseName(route.phase)}</span><button data-release-route="${route.id}">解锁</button>${route.phase && route.phase !== "set" ? `<button class="danger-text" data-force-release="${route.id}">强制</button>` : ""}</div>`;
+            const endpoints = route.source === "departure"
+              ? [track?.name || "股道", approach?.name || "出口"]
+              : [approach?.name || "入口", track?.name || "股道"];
+            return `<div class="station-config-row"><span>${endpoints.map(escapeHtml).join(" → ")} · ${routePhaseName(route.phase)}</span><button data-release-route="${route.id}">解锁</button>${route.phase && route.phase !== "set" ? `<button class="danger-text" data-force-release="${route.id}">强制</button>` : ""}</div>`;
           }).join("") || `<div class="list-empty">尚未办理进路</div>`}
         </div>
         <div class="station-route-options" id="stationApproachRoutes">
@@ -1995,7 +2000,9 @@ function showStationEditor(station, draft = false) {
 }
 
 function bindStationRouting(station) {
+  const showDiagram=()=>{stationSchematic.hidden=false;drawStationSchematic();};
   document.querySelectorAll("[data-approach-route]").forEach(button => button.addEventListener("click", () => {
+    showDiagram();
     if(yardTrack){previewYardRoute(station,yardTrack,button.dataset.approachRoute,true);return;}
     yardPreview=null;yardConflict=null;yardRequest++;
     yardOrigin=null;state.stationRouteApproach = button.dataset.approachRoute;
@@ -2003,13 +2010,13 @@ function bindStationRouting(station) {
     document.querySelectorAll("[data-approach-route]").forEach(candidate => candidate.classList.toggle("selected", candidate === button));
   }));
   document.querySelectorAll("[data-track-route]").forEach(button => button.addEventListener("click", () => {
+    showDiagram();
     if (!state.stationRouteApproach) {
       yardOrigin=null;yardTrack=button.dataset.trackRoute;yardPreview=null;yardConflict=null;yardRequest++;
       notify("已选择发车股道，请选择出口线路");
       drawStationSchematic();
       return;
     }
-    if(stationSchematic.hidden){stationSchematic.hidden=false;drawStationSchematic();}
     previewYardRoute(station,button.dataset.trackRoute);
   }));
   document.querySelectorAll("[data-release-route]").forEach(button => button.addEventListener("click", () => mutate(

@@ -8,6 +8,13 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
+import cn.wanggong.railbrakes.AirBrakeNetwork;
+import cn.wanggong.railbrakes.blockentity.AirBrakeBlockEntity;
+import cn.wanggong.railbrakes.registry.ModBlocks;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import java.lang.reflect.Method;
 
 import static com.shanhaii.couplingsmoke.CouplingExtensionsSmoke.check;
@@ -15,6 +22,68 @@ import static com.shanhaii.couplingsmoke.CouplingExtensionsSmoke.check;
 @GameTestHolder("drive_validation_smoke")
 @PrefixGameTestTemplate(false)
 public final class DriveValidationSmoke {
+    @GameTest(template = "empty", timeoutTicks = 750)
+    public static void full_consist_charge_finishes_and_stays_quiet(GameTestHelper h) {
+        var level = h.getLevel();
+        var pos = h.absolutePos(new BlockPos(1, 2, 1));
+        var north = BlockStateProperties.HORIZONTAL_FACING;
+        var carBlock = ModBlocks.C_AIR_CI.get().defaultBlockState().setValue(north, Direction.NORTH);
+        level.setBlockAndUpdate(pos, ModBlocks.L_AUTO_MV.get().defaultBlockState().setValue(north, Direction.NORTH));
+        level.setBlockAndUpdate(pos.south(), carBlock);
+        level.setBlockAndUpdate(pos.south(2), carBlock);
+        level.setBlockAndUpdate(pos.west(2), carBlock);
+        level.setBlockAndUpdate(pos.east(2), ModBlocks.L_AIR_SG.get().defaultBlockState());
+        level.setBlockAndUpdate(pos.east(2).above(), Blocks.REDSTONE_BLOCK.defaultBlockState());
+        var head = (AirBrakeBlockEntity) level.getBlockEntity(pos);
+        var middle = (AirBrakeBlockEntity) level.getBlockEntity(pos.south());
+        var tail = (AirBrakeBlockEntity) level.getBlockEntity(pos.south(2));
+        var isolated = (AirBrakeBlockEntity) level.getBlockEntity(pos.west(2));
+        head.applyBaseState(850, 499.9, .2, 500);
+        middle.applyBaseState(0, 499.6, .3, 0);
+        tail.applyBaseState(0, 499, .8, 0);
+        isolated.applyBaseState(0, 420, 64, 0);
+        h.runAfterDelay(4, () -> {
+            check(AirBrakeNetwork.roleSignal(head) >= 8 && AirBrakeNetwork.autoCommand(head) == 0, "active lead requests full release");
+            check(tail.getBpPressure() > 499 && tail.getBpPressure() < 499.5, "tail charges gradually");
+            check(head.getPneumaticAudioState() == AirBrakeBlockEntity.PneumaticAudioState.MV_RELEASE, "audible while still charging");
+        });
+        Runnable charged = () -> {
+            for (var node : java.util.List.of(head, middle, tail)) {
+                check(node.getBpPressure() == 500 && node.getBcPressure() == 0, "fully released BP/BC: " + node.getBpPressure() + "/" + node.getBcPressure());
+            }
+            check(head.getMrPressure() < 850 && head.getAuxiliaryPressure() == 500, "final charge draws on MR");
+            check(head.getPneumaticAudioState() == AirBrakeBlockEntity.PneumaticAudioState.NONE, "full release is silent");
+            check(isolated.getBpPressure() == 420, "isolated BP unchanged");
+        };
+        h.runAfterDelay(165, charged);
+        h.runAfterDelay(195, () -> {
+            charged.run();
+            level.setBlockAndUpdate(pos.above(), Blocks.REDSTONE_BLOCK.defaultBlockState());
+        });
+        h.runAfterDelay(198, () -> {
+            check(head.isEmergency() && head.getBpPressure() < 500 && head.getBcPressure() > 0, "emergency still works after charging");
+            level.removeBlock(pos.above(), false);
+        });
+        h.runAfterDelay(550, charged);
+        h.runAfterDelay(560, () -> {
+            head.applyBaseState(449, 499.9, .2, 500);
+            middle.applyBaseState(0, 499.9, .1, 0);
+            tail.applyBaseState(0, 499.9, .1, 0);
+        });
+        h.runAfterDelay(564, () -> {
+            check(tail.getBpPressure() < 500 && head.getMrPressure() == 449, "no top-off with insufficient MR");
+            head.applyBaseState(830, 499.9, .2, 500);
+            var cock = ModBlocks.BP_CONNECTOR.get().defaultBlockState().setValue(north, Direction.SOUTH)
+                    .setValue(cn.wanggong.railbrakes.block.BpConnectorBlock.OPEN, true);
+            level.setBlockAndUpdate(pos.south(3), cock);
+        });
+        h.runAfterDelay(569, () -> {
+            check(tail.isEmergency() && tail.getBpPressure() < 490, "open tail cock vents the component");
+            System.out.println("RAILBRAKES_RELEASE_VERIFIED head/middle/tail=500/500/500 BC=0 audio=NONE repeatCharge=true isolated=420");
+            h.succeed();
+        });
+    }
+
     @GameTest(template = "empty", timeoutTicks = 100)
     public static void acceleration_and_branched_signals(GameTestHelper helper) throws Exception {
         SignalLogicAssertions.main(new String[0]);

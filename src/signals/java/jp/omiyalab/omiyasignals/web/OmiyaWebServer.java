@@ -643,7 +643,7 @@ public class OmiyaWebServer {
             if(!commit)return GSON.toJsonTree(route).getAsJsonObject();
             StationZone station = data.getStation(stationId);
             DispatchLog.record(data, minecraftServer, DispatchLog.ACTOR_WEBUI, "route.open", route.id().toString(),
-                routeDetail(station, approachId, trackId, "manual"));
+                routeDetail(station, approachId, trackId, departure?"departure":"manual"));
             snapshots.rebuildState(minecraftServer, data);
             return objectWith("route", GSON.toJsonTree(route));
         } catch (StationRouteService.RouteBlocked error) {
@@ -1002,7 +1002,7 @@ public class OmiyaWebServer {
                 .filter(item -> item.id().equals(trackId)).findFirst().map(item -> item.name()).orElse("股道");
         }
         String suffix = extra == null || extra.isBlank() ? "" : " / " + extra;
-        return stationName + " " + approachName + " → " + trackName + suffix;
+        return stationName+" "+("departure".equals(extra)?trackName+" → "+approachName:approachName+" → "+trackName)+suffix;
     }
 
     private JsonObject objectWith(String name, JsonElement value) {

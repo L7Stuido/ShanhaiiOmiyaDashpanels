@@ -23,12 +23,12 @@ async function until(f,label) {for(let i=0;i<140;i++){const value=await f();if(v
     await ready();
     await until(()=>evaluate('state.live.stations?.some(s=>s.name==="browser-yard")'),'fixture station');
     await until(()=>evaluate('state.topology.junctions.some(j=>j.routes.length===2) && state.live.signalSections?.length>=2'),'turnout with signal intervals');
-    await evaluate('(()=>{const j=state.topology.junctions.find(j=>j.routes.length===2);select("junction",j);centerOn(j.x+10,j.z+5,6.8);})()');
+    await evaluate('(()=>{const j=state.topology.junctions.filter(j=>j.routes.length===2).sort((a,b)=>b.x-a.x)[0];select("junction",j);centerOn(j.x+10,j.z+5,6.8);})()');
     // Sample the signal centre, the route rim and its outer glow away from the midpoint arrows.
     const pixels=()=>evaluate(`(() => {
       const dpr=ctx.getTransform().a;
       return state.selected.item.routes.map(route=>{
-        const edge=[route.firstEdgeId,route.secondEdgeId].find(id=>state.live.signalSections.some(s=>s.edgeIds.includes(id)));
+        const edge=[route.firstEdgeId,route.secondEdgeId].find(id=>state.live.signalSections.some(s=>s.name.startsWith("branch-") && s.edgeIds.includes(id)));
         const seg=state.segmentsByEdge.get(edge)[0],a=seg.points[0],b=seg.points.at(-1);
         const p=worldToScreen(.25*a.x+.75*b.x,.25*a.z+.75*b.z);
         const dx=b.x-a.x,dz=b.z-a.z,len=Math.hypot(dx,dz);
@@ -67,7 +67,31 @@ async function until(f,label) {for(let i=0;i<140;i++){const value=await f();if(v
     assert.ok(await evaluate('Object.values(yardDraft.nodes).some(v=>v!==0)'),'turnout dragged');
     await elem('#yardSave');await until(()=>evaluate('yardDraft===null && Object.values(state.live.layouts||{}).some(l=>l.revision===1)'),'persist diagram');
     assert.equal(await evaluate('api("/api/v1/station-layout",{method:"POST",body:JSON.stringify({...emptyYard(),stationId:yardStation})}).then(()=>200,e=>e.status)'),409);
-    await until(()=>evaluate('yardHeads.length===3'),'three visible real masts');
+    await until(()=>evaluate('yardHeads.length===5'),'five visible real masts');
+    const exits=await evaluate('currentSelectedStation().approaches');
+    for(const [index,exit] of exits.entries()){
+      const west=index<2;
+      const openHead=west?'X1':'X2', otherHead=west?'X2':'X1';
+      await elem('[data-track-route]');
+      await elem('[data-approach-route="'+exit.id+'"]');
+      await until(()=>evaluate('yardPreview?.departure && yardPreview.approachId==='+JSON.stringify(exit.id)),'departure preview');
+      assert.ok(await evaluate('yardPreview.headings.length===yardPreview.path.length && stationRoutes(yardStation).length===0'));
+      assert.equal(await evaluate('yardPreview.path.length'),west?3:2);
+      assert.equal(await evaluate('yardPreview.path.at(-1)'),exit.edgeId);
+      assert.ok(await evaluate('!!document.querySelector("[data-track-route].selected") && !!document.querySelector("[data-approach-route].selected")'));
+      await elem('#yardOpen');
+      await until(()=>evaluate('stationRoutes(yardStation).some(r=>r.source==="departure")'),'departure reserved');
+      await until(()=>evaluate('state.live.waysideHeads.find(h=>h.number==='+JSON.stringify(openHead)+')?.power<9'),'selected exit mast clears');
+      const powers=await evaluate('Object.fromEntries(state.live.waysideHeads.map(h=>[h.number,h.power]))');
+      assert.equal(powers[otherHead],9);
+      assert.equal(powers.X4,9);
+      if(west)assert.ok(powers.X3<9,'along-route interval clears toward west');
+      else assert.equal(powers.X3,9);
+      assert.ok(await evaluate('document.querySelector("[data-release-route]").parentElement.textContent.includes('+JSON.stringify('1道 → '+exit.name)+')'));
+      await elem('[data-release-route]');
+      await until(()=>evaluate('!stationRoutes(yardStation).length && state.live.waysideHeads.every(h=>h.power===9)'),'released to stop');
+    }
+    console.log('YARD_BERTH_TWO_ENDS_THREE_EXITS_DIRECTIONAL_LIGHTS_OK');
     const mast=async num=>{
       const p=await evaluate('(()=>{schematicCanvas.scrollIntoView({block:"center"});const h=yardHeads.find(x=>x.head.number==='+JSON.stringify(num)+'),r=schematicCanvas.getBoundingClientRect();return [r.x+yardPan.x+h.x*yardZoom,r.y+yardPan.y+h.y*yardZoom]})()');
       await click(...p);
