@@ -10,7 +10,7 @@
     "TrackEdgeMixin",
     "compat.simurail.SimurailSignalEdgeGroupMixin"
   ],
-  "client": ["ClientSkyTimeMixin", "IntegratedClockPauseMixin"],
+  "client": ["ClientSkyTimeMixin", "IntegratedClockPauseMixin", "SignalInspectionCameraMixin"],
   "injectors": {
     "defaultRequire": 1
   }

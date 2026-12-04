@@ -15,6 +15,51 @@ import net.neoforged.neoforge.network.PacketDistributor;
 
 public final class SignalEditor extends Screen implements ModuleTransformGizmo.RotationEditor {
     private boolean rotate;
+    private boolean rightDrag;
+    private float orbitYaw,orbitPitch;
+    private double orbitRadius;
+    public boolean hasOrbit(){return orbitRadius>0;}
+    public float orbitYaw(){return orbitYaw;}
+    public float orbitPitch(){return orbitPitch;}
+    public double orbitRadius(){return orbitRadius;}
+    public Vec3 orbitCenter(float partial){
+        // Follow the midpoint of the assembly even when its pole is extended or tilted.
+        double middle=(draft.hanging()?0:draft.poleOffset()/32d)+.85;
+        var v=new org.joml.Vector3f(0,(float)(middle-WaysideRenderer.PIVOT_Y),0);
+        new org.joml.Quaternionf().rotateXYZ((float)Math.toRadians(draft.pitch()),(float)Math.toRadians(-draft.yaw()),
+                (float)Math.toRadians(draft.roll())).transform(v);
+        var point=Vec3.atLowerCornerOf(be.getBlockPos()).add(translation()).add(pivot()).add(v.x,v.y,v.z);
+        var body=dev.ryanhcode.sable.companion.SableCompanion.INSTANCE.getContainingClient(be);
+        if(body instanceof dev.ryanhcode.sable.sublevel.ClientSubLevel sub){
+            var world=new org.joml.Vector3d(point.x,point.y,point.z);
+            sub.renderPose(partial).transformPosition(world);
+            return new Vec3(world.x,world.y,world.z);
+        }
+        return point;
+    }
+    @Override public boolean mouseClicked(double x,double y,int button){
+        if(button!=1 || sorr$gizmoOverGui(x,y))return super.mouseClicked(x,y,button);
+        rightDrag=true;
+        setFocused(null);
+        return true;
+    }
+    @Override public boolean mouseDragged(double x,double y,int button,double dx,double dy){
+        if(button!=1 || !rightDrag)return super.mouseDragged(x,y,button,dx,dy);
+        if(!hasOrbit()){
+            var mc=Minecraft.getInstance();
+            Vec3 towards=orbitCenter(mc.getTimer().getGameTimeDeltaPartialTick(false)).subtract(mc.gameRenderer.getMainCamera().getPosition());
+            orbitRadius=Math.max(.65,towards.length());
+            orbitYaw=(float)Math.toDegrees(Math.atan2(-towards.x,towards.z));
+            orbitPitch=(float)Math.toDegrees(Math.atan2(-towards.y,Math.hypot(towards.x,towards.z)));
+        }
+        orbitYaw-=(float)dx*.48f;
+        orbitPitch=Math.clamp(orbitPitch+(float)dy*.48f,-85f,85f);
+        return true;
+    }
+    @Override public boolean mouseReleased(double x,double y,int button){
+        if(button==1 && rightDrag){rightDrag=false;return true;}
+        return super.mouseReleased(x,y,button);
+    }
     private String sampledKey="";
     private int sampledPower=-1, age;
     private net.minecraft.client.gui.components.EditBox number;
@@ -27,7 +72,7 @@ public final class SignalEditor extends Screen implements ModuleTransformGizmo.R
     }
     public boolean sorr$gizmoOverGui(double x,double y){
         int top=(height-229)/2;
-        return (x<=149 && y>=top-2 && y<=top+227) || (x>=width-124 && y>=8 && y<=201);
+        return (x<=149 && y>=top-2 && y<=top+227) || (x>=width-124 && y>=8 && y<=224);
     }
     public void setTranslation(int axis,double value){
         int n=Math.clamp((int)Math.round(value*16),-24,24);
@@ -117,6 +162,8 @@ public final class SignalEditor extends Screen implements ModuleTransformGizmo.R
         button(right,115,115,"锈蚀："+List.of("无锈","轻锈","中锈","重锈").get(draft.rust()),()->
                 draft=draft.appearance(draft.head(),draft.plate(),draft.hanging(),draft.number(),draft.poleOffset(),(draft.rust()+1)%4));
         if(!draft.hanging())stepper(right,146,"杆高 "+draft.poleHeight()+"/16",this::changePole);
+        stepper(right,200,"机号高 "+draft.numberOffset()+"/16",
+                sign->draft=draft.withNumberOffset(draft.numberOffset()+sign*(hasShiftDown()?16:1)));
         stepper(right,177,"半径 "+draft.radius()+"格",this::changeRadius);
         int y=(height-229)/2+16;int idx=draft.head().charAt(0)-'a';
         button(6,y,138,HEADS.get(idx),()->draft=draft.appearance(String.valueOf((char)('a'+(idx+1)%8)),draft.plate(),draft.hanging(),draft.number(),draft.poleOffset(),draft.rust()));
@@ -127,7 +174,10 @@ public final class SignalEditor extends Screen implements ModuleTransformGizmo.R
             button(32,y+22+i*20,85,"XYZ".charAt(i)+"  "+values[i]+(rotate?"°":" /16"),()->{});
             button(118,y+22+i*20,26,"+",()->move(axis,1));
         }
-        button(6,y+103,138,"附属股道号 "+(draft.plate()?"开":"关"),()->draft=draft.appearance(draft.head(),!draft.plate(),draft.hanging(),draft.number(),draft.poleOffset(),draft.rust()));
+        boolean builtin=draft.head().equals("f");
+        if(draft.plate() && !builtin)stepper(17,y+82,"股道高 "+draft.plateOffset()+"/16",
+                sign->draft=draft.withPlateOffset(draft.plateOffset()+sign*(hasShiftDown()?16:1)));
+        button(6,y+103,138,builtin?"内置股道号":"附属股道号 "+(draft.plate()?"开":"关"),()->draft=draft.appearance(draft.head(),!draft.plate(),draft.hanging(),draft.number(),draft.poleOffset(),draft.rust())).active=!builtin;
         button(6,y+126,65,"上个来源",()->cycle(-1));button(73,y+126,71,"下个来源",()->cycle(1));
         if(selected>=0 && specific(sources.get(selected).key()))
             button(6,y+148,138,(routes.contains(sources.get(selected).key())?"移出":"加入")+"进路组合 ("+routes.size()+")",this::toggleRoute);
@@ -181,13 +231,14 @@ public final class SignalEditor extends Screen implements ModuleTransformGizmo.R
     public void renderBackground(GuiGraphics g,int x,int y,float t){}
     public void render(GuiGraphics g,int x,int y,float t){
         ModuleTransformGizmo.render(g,x,y);
-        g.fill(width-124,8,width-1,201,0xda121a22);
+        g.fill(width-124,8,width-1,224,0xda121a22);
         g.drawString(font,"Shift 加减 16 单位",width-118,166,0x9ce9e1,true);
         g.drawString(font,"机号牌",width-118,60,0xffeee9,true);
         g.drawString(font,"候选灯码  "+(sampledPower<0?"…":sampledPower),width-118,99,0x9ce9e1,true);
         int top=(height-229)/2;g.fill(2,top-2,149,top+227,0xda121a22);g.drawString(font,title,7,top+2,0xffeee9,true);
         String label=selected<0?(draft.source().isEmpty()?"原轨道绑定":"保留既有来源"):sources.get(selected).label();
         g.drawWordWrap(font,Component.literal(label),8,top+183,136,0x9ce9e1);
+        g.drawCenteredString(font,"右键拖动环视",width/2,height-13,0xffeeeeee);
         super.render(g,x,y,t);
     }
     public static List<jp.omiyalab.omiyasignals.SignalRuntimeAccess.Vec> highlight(){

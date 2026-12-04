@@ -12,79 +12,107 @@ MODELS = ASSETS / "models/block/wayside"
 TEXTURES = ASSETS / "textures/block/wayside/fittings"
 PREFIX = "omiyasignals:block/wayside/fittings/"
 
-# Enamel, casting, galvanized tube and turned bezel use distinct value ranges.
+# Individual chips are drawn with a few oxide and exposed-metal pixels.
+# Their placement follows the fittings: galvanized shaft foot, casting seams,
+# enamel lips and retaining rings. The black face stays legible at a distance.
 PALETTES = {
-    "hood": ("222a2e", "303c40", "404c4f", "596365"),
-    "iron": ("39454a", "4c595d", "637072", "809092"),
-    "pole": ("707e80", "879494", "9ca8a6", "b6bdb5"),
-    "rim":  ("292f31", "465052", "626a67", "8b9187"),
-    "lens": ("13232c", "20363f", "304951", "51686b"),
+    "hood": ("20282b","293136","323b3f","455051"),
+    "iron": ("41494a","535d5d","64706e","828b84"),
+    "pole": ("697575","828e8d","949f9a","a6ada4"),
+    "rim":  ("282d2e","384143","4a5453","62706f"),
+    "lens": ("111d23","1d3038","2e454d","455b60"),
 }
-RUST = ("503c34", "754c37", "936344", "ae8057")
+# The first two forms are hairline chips; larger forms have a broken rim and a
+# dark core. Each letter is a deliberate cluster, with transparent gaps.
+CHIPS = (
+    ("..ee", ".oi.", "e..."),
+    ("....e.", "..ee..", ".ooi..", "eo...."),
+    ("...eee..", ".eei.i..", "eiooo...", ".doo.e..", "..o....."),
+    ("......ee.", "...eeii..", "..eiooi.e", "eiiodoi..", ".oddoi...", "..oo.....", "..i......"),
+    ("....eee....", "..ee..iie..", ".eiooio..e.", "eiodddoii..", ".iooddooe..", "..ei.ooi...", "......o...."),
+)
+SITES = {
+    "hood": ((63,7),(2,38),(36,63),(58,47),(17,2),(7,55),(31,29),(49,17)),
+    "iron": ((61,62),(3,15),(45,50),(11,58),(23,29),(2,42),(55,22),(32,5)),
+    "pole": ((62,59),(1,53),(58,50),(5,63),(29,60),(3,44),(16,56),(61,39)),
+    "rim":  ((61,63),(3,5),(52,58),(7,40),(31,2),(2,54),(17,54),(59,18)),
+}
+OXIDE = {
+    "hood": ("323331","453b34","605045","70716a"),
+    "iron": ("464543","615046","795e4b","858379"),
+    "pole": ("62645c","766458","8a6d56","a29c88"),
+    "rim":  ("353736","48403a","68574b","747970"),
+}
 
 
 def paint(material, wear):
     dark, mid, light, glint = PALETTES[material]
-    pixels = [[mid for _ in range(32)] for _ in range(32)]
+    pixels = [[mid]*64 for _ in range(64)]
 
-    def band(x, y, w, h, colour):
-        for row in pixels[max(0, y):min(32, y+h)]:
-            row[max(0, x):min(32, x+w)] = [colour] * max(0, min(32, x+w)-max(0, x))
+    def stroke(y, x0, x1, colour):
+        if 0 <= y < 64:
+            for x in range(max(0,x0), min(64,x1)):
+                pixels[y][x] = colour
 
+    def wash(a,b,amount):
+        return "".join(f"{round(int(a[i:i+2],16)*(1-amount)+int(b[i:i+2],16)*amount):02x}" for i in (0,2,4))
+
+    # Broad, closely spaced values stay quiet behind the lamps. Galvanizing
+    # uses short facets; the enamel has a satin edge and a smooth centre.
     if material == "lens":
-        band(0, 19, 32, 13, dark)
-        for y in (7, 13, 23, 28):
-            band(2, y, 28, 1, light if y < 19 else mid)
-        band(5, 4, 13, 2, light)
-        band(5, 6, 5, 2, glint)
-    elif material == "pole":
-        band(1, 0, 7, 32, light)
-        band(6, 2, 2, 19, glint)
-        band(22, 0, 10, 32, dark)
-        band(15, 5, 3, 10, light)
-        band(10, 24, 9, 2, light)
-        band(21, 15, 3, 5, mid)
-    elif material == "rim":
-        band(1, 1, 29, 3, light)
-        band(1, 4, 3, 21, light)
-        band(3, 2, 10, 1, glint)
-        band(26, 7, 5, 23, dark)
-        band(4, 27, 24, 4, dark)
+        for y in range(64):
+            stroke(y,0,64,wash(light,dark,.30+.65*y/63))
+        for y in (11,23,36,51):
+            stroke(y,2,61,wash(light,mid,.5))
+        stroke(7,4,17,glint)
     else:
-        band(0, 0, 32, 2, light)
-        band(0, 2, 2, 22, light)
-        band(2, 1, 11, 1, glint)
-        band(28, 7, 4, 25, dark)
-        band(4, 28, 25, 4, dark)
-        if material == "iron":
-            for x, y in ((3, 4), (24, 23)):
-                band(x, y, 4, 4, dark)
-                band(x, y, 3, 2, light)
+        for y in range(64):
+            for x in range(64):
+                facet = math.sin((x+3*y//5)/7)*math.cos((y-x//4)/11)
+                value = .08*facet + (.12 if material=="pole" and x%31<6 else 0)
+                pixels[y][x] = wash(mid,light if value>0 else dark,abs(value))
+        for y,x,n in ((4,4,13),(17,39,6),(36,8,9),(54,47,12),(60,12,5)):
+            stroke(y,x,x+n,wash(mid,light,.17 if material=="pole" else .12))
+        if material=="pole":
+            for y,x in ((8,19),(22,46),(39,11),(51,37)):
+                for dy,n in enumerate((2,5,7,5,2)):
+                    stroke(y+dy,x-dy//2,x+n,wash(mid,light,.22))
         else:
-            band(3, 18, 5, 2, light)
+            stroke(0,2,17,wash(mid,glint,.40))
+            stroke(63,40,62,wash(mid,dark,.40))
+    if not wear:
+        return pixels
 
-    # Chipped edges expose dark oxide first. Damp seams develop ochre cores
-    # and a few narrow gravity streaks as the patch grows.
-    if wear:
-        sites = [(1, 3), (25, 26), (16, 29), (29, 12), (5, 22)]
-        if material == "pole":
-            sites = [(4, 27), (20, 30), (27, 9), (14, 19), (0, 5)]
-        for i, (x, y) in enumerate(sites[:wear+2]):
-            w, h = 2+wear*2+i%2, 1+wear+i%2
-            band(x-1, y+1, w+1, max(1,h-1), RUST[0])
-            band(x+1, y-1, max(1,w//2), 1, RUST[0])
-            for dy in range(h):
-                inset = (i+dy)//3 % 2
-                width = max(1,w-abs(2*dy-h)//2-inset)
-                band(x+inset, y+dy, width, 1, RUST[1])
-                if dy < h-1:
-                    band(x+inset+1, y+dy, max(1,width-2), 1, RUST[2])
-            if wear >= 2:
-                band(x+2, y+1, w-3, 1, RUST[3])
-                band(x+1, y+h, 1 if wear==2 else 2, 2*wear, RUST[1])
-        if wear == 3:
-            band(0, 30, 13, 2, RUST[0])
-            band(2, 29, 8, 2, RUST[1])
+    shadow, oxide, patina, exposed = OXIDE[material]
+    colours = {"d":shadow,"o":oxide,"i":patina,"e":exposed}
+    if material=="pole":
+        # Water collects at the shoe. A broken tide mark wraps around the tube;
+        # most of the original zinc remains visible even on a heavily worn pole.
+        contour=(0,2,5,4,1,3,4,6,8,7,4,2,1,2,1,0,1,3,5,3,2,1,0,2,3,2,1,2,4,7,6,3)
+        for x in range(64):
+            rise=contour[x//2]
+            depth=max(0,(rise+wear*2)*(wear-1)//2)
+            for y in range(64-depth,64):
+                edge=y-(64-depth)
+                tone=patina if edge<2 and (x//3)%3 else oxide
+                pixels[y][x]=wash(pixels[y][x],tone,.48 if edge<1 else .79)
+            if depth and x%9 in (1,2,3):
+                stroke(63-depth,x,x+1,wash(mid,exposed,.7))
+    for i,(cx,cy) in enumerate(SITES[material][:(2,5,8)[wear-1]]):
+        shape = CHIPS[min(4,wear-1+(i%3))] if wear>1 else CHIPS[i%2]
+        for dy,row in enumerate(shape):
+            for dx,ink in enumerate(row):
+                if ink!=".":
+                    x=cx+dx-len(row)//2
+                    y=cy+dy-len(shape)//2
+                    if 0<=x<64 and 0<=y<64:
+                        pixels[y][x]=colours[ink]
+        if wear>=2 and i in (0,2,4):
+            # A tapered rain stain is subtler than the chipped edge that feeds it.
+            for dy in range(2,2+wear*2):
+                y=cy+dy
+                if 0<=cx<64 and y<64:
+                    pixels[y][cx]=wash(pixels[y][cx],oxide,.31-.023*dy)
     return pixels
 
 
@@ -92,14 +120,14 @@ def save_png(name, pixels):
     def chunk(key, payload):
         return struct.pack(">I", len(payload)) + key + payload + struct.pack(">I", zlib.crc32(key+payload))
     rows = b"".join(bytes([0]) + bytes.fromhex("".join(row)) for row in pixels)
-    header = struct.pack(">2I5B", 32, 32, 8, 2, 0, 0, 0)
+    header = struct.pack(">2I5B", 64, 64, 8, 2, 0, 0, 0)
     (TEXTURES / (name+".png")).write_bytes(bytes.fromhex("89504e470d0a1a0a") + chunk(b"IHDR", header)
         + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b""))
 
 
-# A 32 px finish covers eight model units (half a block) in both directions.
+# A 64 px finish covers 16 model units in both directions.
 # Split at sprite boundaries because Minecraft block-atlas sprites do not wrap.
-TILE = 8
+TILE = 16
 SIDE = {"west": (0, 0), "east": (0, 1), "down": (1, 0),
         "up": (1, 1), "north": (2, 0), "south": (2, 1)}
 CONTIGUOUS = {"luminous lens", "back plate", "rounded end", "round repeater backing", "triangular shunt backing"}
@@ -170,6 +198,26 @@ def export(key, model, elements, variants=True):
         save(key+str(wear), {"parent": PREFIX+key, "textures": skins(wear)})
 
 
+def number_hardware(model):
+    # Blockbench dimensions are in sixteenths. The plaque centre is at Y=9.
+    source = Path(__file__).parent / "blockbench/wayside/number_mount.bbmodel"
+    cubes = json.loads(source.read_text(encoding="utf8"))["elements"]
+    slots = {path.split("/")[-1]: "#"+slot for slot,path in model["textures"].items() if slot!="particle"}
+
+    def fitting(name, low, high, material="iron"):
+        return {"name": name, "from": low, "to": high,
+                "faces": {side: {"texture": slots[material]} for side in SIDE}}
+
+    bracket = [fitting(p["name"],p["from"],p["to"]) for p in cubes]
+    export("number_mount",model,bracket)
+    for width in (4,7,11):
+        export("number_face_"+str(width),model,[
+            fitting("enamel number plate",[8-width/2,7.9,4.18],[8+width/2,10.1,4.52],"hood")])
+    export("indicator_arm",model,[fitting("indicator outrigger",[7.57,14.8,6.5],[8.43,15.8,8.94])])
+    for size in (1,2,4,8,16):
+        export("indicator_rail_"+str(size),model,[fitting("indicator carrier",[7.7,0,7.7],[8.3,size,8.2])])
+
+
 def main():
     TEXTURES.mkdir(exist_ok=True)
     (MODELS / "fittings").mkdir(exist_ok=True)
@@ -187,6 +235,7 @@ def main():
             export("inventory", model, parts, False)
         if letter == "a":
             export("foot", model, [parts[0]])
+            number_hardware(model)
             for key, names in (("shaft", ["steel post"]), ("ladder", ["steel post","ladder rail"]), ("rung", ["ladder rung"])):
                 segment = [deepcopy(next(p for p in parts if p["name"]==name)) for name in names]
                 # The renderer selects an exact baked length for the top of a pole.

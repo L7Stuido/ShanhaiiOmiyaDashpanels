@@ -28,6 +28,7 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 @EventBusSubscriber(modid="coupling_smoke",value=Dist.CLIENT)
 public class WaysideNightTrial {
     static int stage,ticks;
+    static Vec3 originalEye;
     static final String worldName="yard-"+System.currentTimeMillis();
     static final BlockPos target=new BlockPos(0,80,0);
     static long begin=System.nanoTime();
@@ -49,7 +50,7 @@ public class WaysideNightTrial {
                 }
                 checkRadius(world);
                 var old=SignalSettings.DEFAULT.save();
-                for(var key:java.util.List.of("Pitch","Roll","PoleOffset","Radius","Rust"))old.remove(key);
+                for(var key:java.util.List.of("Pitch","Roll","PoleOffset","Radius","Rust","PlateOffset","NumberOffset"))old.remove(key);
                 if(!SignalSettings.DEFAULT.equals(SignalSettings.read(old)))throw new AssertionError("legacy settings");
                 SignalRuntimeAccess.install(new SignalRuntimeAccess.Provider(){
                     public java.util.List<SignalRuntimeAccess.Source> sources(ServerLevel w,BlockPos pos,int radius){return radius<65?java.util.List.of():java.util.List.of(new SignalRuntimeAccess.Source("trial7","候选调车",java.util.List.of()));}
@@ -90,14 +91,32 @@ public class WaysideNightTrial {
                 });
             }
         }else if(stage==42 && ++ticks>24){
-            capture(mc,"wayside-pole-heights.png");stage=41;ticks=0;
+            capture(mc,"wayside-pole-heights.png");stage=43;ticks=0;
+            var server=mc.getSingleplayerServer();
+            var id=mc.player.getUUID();
+            server.execute(()->{
+                var world=server.overworld();
+                for(int i=-4;i<=3;i++)if(i!=0)world.removeBlock(new BlockPos(i,80,0),false);
+                var be=(OmiyaSignalBlockEntity)world.getBlockEntity(target);
+                be.configure(new SignalSettings("a",0,0,0,0,false,"trial7",false,"X1",0,0,8,64,2));
+                server.getPlayerList().getPlayer(id).connection.teleport(2.25,80,-.95,50,13);
+            });
+        }else if(stage==43 && ++ticks>24){
+            capture(mc,"wayside-x1-mount.png");stage=44;ticks=0;
+            var server=mc.getSingleplayerServer();
+            server.execute(()->{
+                var be=(OmiyaSignalBlockEntity)server.overworld().getBlockEntity(target);
+                be.configure(new SignalSettings("e",0,0,0,0,false,"trial4",true,"X5").withNumberOffset(-6));
+            });
+        }else if(stage==44 && ++ticks>20){
+            capture(mc,"wayside-hanging-mount.png");stage=41;ticks=0;
         }else if(stage==41 && ++ticks>6){
             stage=5;
             var server=mc.getSingleplayerServer();var id=mc.player.getUUID();
             server.execute(()->{
                 var player=server.getPlayerList().getPlayer(id);
                 var be=(OmiyaSignalBlockEntity)server.overworld().getBlockEntity(target);
-                be.configure(new SignalSettings("e",0,0,0,0,false,"trial4",false,"X5"));
+                be.configure(new SignalSettings("e",0,0,0,0,false,"trial4",false,"X5",0,0,16,64,0));
                 player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND,net.minecraft.core.registries.BuiltInRegistries.ITEM.get(net.minecraft.resources.ResourceLocation.parse("create:wrench")).getDefaultInstance());
                 player.connection.teleport(-1.5,81,-2.5,-33,9);
             });
@@ -117,12 +136,43 @@ public class WaysideNightTrial {
                 if(ticks==24){capture(mc,"wayside-rotate.png");return;}
                 if(ticks>=25 && ticks<=27){ModuleGizmoPreview.dragRotation(ticks-25,17);return;}
                 if(ticks==28){
+                    var screen=mc.screen;
+                    double x=screen.width/2d,y=screen.height/2d;
+                    originalEye=mc.gameRenderer.getMainCamera().getPosition();
+                    if(!screen.mouseClicked(x,y,1) || !screen.mouseDragged(x+125,y-12,1,125,-12) || !screen.mouseReleased(x+125,y-12,1))
+                        throw new AssertionError("right orbit did not consume its gesture");
+                    return;
+                }
+                if(ticks==34){
+                    if(mc.gameRenderer.getMainCamera().getPosition().distanceTo(originalEye)<1)
+                        throw new AssertionError("camera did not orbit");
+                    capture(mc,"wayside-number-bracket.png");
+                    press(mc,"附属股道号 关");
+                    return;
+                }
+                if(ticks==36){
+                    for(int n=0;n<6;n++)step(mc,200,"−");
+                    return;
+                }
+                if(ticks==38){capture(mc,"wayside-indicator-before.png");return;}
+                if(ticks==40){
+                    int y=(mc.screen.height-229)/2+16+82;
+                    for(int n=0;n<10;n++)step(mc,y,"−");
+                    return;
+                }
+                if(ticks==44){capture(mc,"wayside-indicator-lowered.png");return;}
+                if(ticks==45){
+                    for(int n=0;n<10;n++)step(mc,200,"+");
+                    return;
+                }
+                if(ticks==47){capture(mc,"wayside-number-raised.png");return;}
+                if(ticks==48){
                     press(mc,"锈蚀：无锈");press(mc,"锈蚀：轻锈");
                     for(int n=0;n<16;n++)step(mc,146);
                     step(mc,177);return;
                 }
-                if(ticks==40){press(mc,"下个来源");return;}
-                if(ticks<65)return;
+                if(ticks==65){press(mc,"下个来源");return;}
+                if(ticks<85)return;
                 var field=mc.screen.getClass().getDeclaredField("sampledPower");field.setAccessible(true);
                 if(field.getInt(mc.screen)!=6)throw new AssertionError("candidate code "+field.getInt(mc.screen));
             } catch(Exception e){throw new RuntimeException(e);}
@@ -131,10 +181,13 @@ public class WaysideNightTrial {
             mc.screen.children().stream().filter(w->w instanceof net.minecraft.client.gui.components.EditBox)
                     .map(w->(net.minecraft.client.gui.components.EditBox)w).findFirst().orElseThrow().setValue("X42");
             press(mc,"E 灯列中继");
+            press(mc,"F 进路预告");
             press(mc,"保存");
             stage++;
-        }else if(stage==7 && mc.level.getBlockEntity(target) instanceof OmiyaSignalBlockEntity be && be.settings().head().equals("f")){
+        }else if(stage==7 && mc.level.getBlockEntity(target) instanceof OmiyaSignalBlockEntity be && be.settings().head().equals("g")){
             if(!valid(be))throw new AssertionError("editing appearance lost binding");
+            if(mc.gameRenderer.getMainCamera().getPosition().distanceTo(originalEye)>.25)throw new AssertionError("camera did not restore on close");
+            System.out.println("WAYSIDE_ORBIT_PLATE_OK");
             stage++;
             mc.level.disconnect();mc.disconnect();
             mc.setScreen(new net.minecraft.client.gui.screens.TitleScreen());
@@ -142,7 +195,7 @@ public class WaysideNightTrial {
             stage++;
             mc.createWorldOpenFlows().openWorld(worldName,()->{throw new AssertionError("world reopen cancelled");});
         }else if(stage==9 && mc.level!=null && mc.level.getBlockEntity(target) instanceof OmiyaSignalBlockEntity be){
-            if(!be.settings().head().equals("f") || !valid(be))return;
+            if(!be.settings().head().equals("g") || !valid(be))return;
             System.out.println("WAYSIDE_WRENCH_SAVE_REJOIN_OK");
             stage++;mc.stop();
         }
@@ -182,13 +235,14 @@ public class WaysideNightTrial {
     private static void capture(Minecraft mc,String name){
         Screenshot.grab(mc.gameDirectory,name,mc.getMainRenderTarget(),m->System.out.println("WAYSIDE_CAPTURE "+m.getString()));
     }
-    private static void step(Minecraft mc,int y){
+    private static void step(Minecraft mc,int y){step(mc,y,"+");}
+    private static void step(Minecraft mc,int y,String label){
         mc.screen.children().stream().filter(w->w instanceof net.minecraft.client.gui.components.Button)
-                .map(w->(net.minecraft.client.gui.components.Button)w).filter(b->b.getY()==y && b.getMessage().getString().equals("+")).findFirst().orElseThrow().onPress();
+                .map(w->(net.minecraft.client.gui.components.Button)w).filter(b->b.getY()==y && b.getMessage().getString().equals(label)).findFirst().orElseThrow().onPress();
     }
     private static boolean valid(OmiyaSignalBlockEntity be){
         var s=be.settings();
-        return s.source().equals("trial7") && s.number().equals("X42") && !s.hanging() && s.poleOffset()==16 && s.rust()==2 && s.radius()==65 && s.pitch()!=0 && s.roll()!=0 && s.x()!=0 && s.y()!=0 && s.z()!=0 && s.yaw()!=0;
+        return s.source().equals("trial7") && s.plate() && s.plateOffset()==-10 && s.numberOffset()==4 && s.number().equals("X42") && !s.hanging() && s.poleOffset()==32 && s.rust()==2 && s.radius()==65 && s.pitch()!=0 && s.roll()!=0 && s.x()!=0 && s.y()!=0 && s.z()!=0 && s.yaw()!=0;
     }
     private static void press(Minecraft mc,String label){
         mc.screen.children().stream().filter(w->w instanceof net.minecraft.client.gui.components.Button)

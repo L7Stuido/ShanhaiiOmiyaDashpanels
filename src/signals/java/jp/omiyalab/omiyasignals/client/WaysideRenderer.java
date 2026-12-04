@@ -15,7 +15,7 @@ public final class WaysideRenderer implements BlockEntityRenderer<OmiyaSignalBlo
     private static final Map<String,PreLoadedModel> models=new HashMap<>();
     public static void init(){
         for(String key:List.of("red","yellow","green","white"))load(key,"fittings/"+key);
-        for(String part:"a b c d e f g h a_hanging b_hanging c_hanging d_hanging e_hanging f_hanging g_hanging h_hanging foot rung panel".split(" ")){
+        for(String part:"a b c d e f g h a_hanging b_hanging c_hanging d_hanging e_hanging f_hanging g_hanging h_hanging foot rung panel number_mount number_face_4 number_face_7 number_face_11 indicator_arm indicator_rail_1 indicator_rail_2 indicator_rail_4 indicator_rail_8 indicator_rail_16".split(" ")){
             loadFinishes(part);
         }
         for(String stem:List.of("shaft","ladder")){
@@ -35,7 +35,9 @@ public final class WaysideRenderer implements BlockEntityRenderer<OmiyaSignalBlo
     static final double PIVOT_Y=.85;
     public AABB getRenderBoundingBox(OmiyaSignalBlockEntity be){
         var cfg=SignalEditor.preview(be);
-        return new AABB(be.getBlockPos()).inflate(3+(cfg.hanging()?0:Math.max(0,cfg.poleOffset())/16d));
+        double extraPlate=cfg.plate()?Math.abs(cfg.plateOffset())/16d:0;
+        double extraNumber=cfg.number().isBlank()?0:Math.abs(cfg.numberOffset())/16d;
+        return new AABB(be.getBlockPos()).inflate(3+Math.max(extraPlate,extraNumber)+(cfg.hanging()?0:Math.max(0,cfg.poleOffset())/16d));
     }
     public void render(OmiyaSignalBlockEntity be,float partial,PoseStack pose,MultiBufferSource buffers,int light,int overlay){
         var cfg=SignalEditor.preview(be);
@@ -75,25 +77,50 @@ public final class WaysideRenderer implements BlockEntityRenderer<OmiyaSignalBlo
         if(!cfg.number().isBlank()){
             pose.pushPose();
             var font=net.minecraft.client.Minecraft.getInstance().font;
-            pose.translate(.5,cfg.head().matches("[gh]")?.27:.56,.26);
-            pose.mulPose(Axis.YP.rotationDegrees(180));
+            double stockY=(cfg.head().matches("[gh]")?.27:.56)*16;
+            double numberY=stockY+cfg.numberOffset();
+            // Extend the rear carrier only past the shaft end, or back to the suspended head.
+            double anchor=cfg.hanging()?stockY+5.2:Math.clamp(numberY,1-cfg.poleOffset(),cfg.poleHeight()-cfg.poleOffset());
+            drawCarrier(numberY,anchor,skin,pose,buffers,light);
             float scale=Math.min(.0125f,.58f/Math.max(1,font.width(cfg.number())));
+            double width=font.width(cfg.number())*scale*16;
+            int plateWidth=width<=3.3?4:width<=6.3?7:11;
+            pose.translate(0,(numberY-9)/16d,0);
+            IncandescentLamps.draw(models.get("number_mount"+skin),pose,buffers,light,1,1,false);
+            IncandescentLamps.draw(models.get("number_face_"+plateWidth+skin),pose,buffers,light,1,1,false);
+            pose.translate(.5,9/16d,4.15/16d);
+            pose.mulPose(Axis.YP.rotationDegrees(180));
             pose.scale(scale,-scale,scale);
-            // Draw the face closer to the viewer than its backplate. Some pipelines
-            // batch the font background after glyphs and obscure coplanar lettering.
             float left=-font.width(cfg.number())/2f;
-            font.drawInBatch(cfg.number(),left,-4,0x0123292e,false,pose.last().pose(),buffers,
-                    net.minecraft.client.gui.Font.DisplayMode.NORMAL,0xff23292e,light);
-            pose.translate(0,0,1);
             font.drawInBatch(cfg.number(),left,-4,0xffffffff,false,pose.last().pose(),buffers,
                     net.minecraft.client.gui.Font.DisplayMode.NORMAL,0,LightTexture.FULL_BRIGHT);
             pose.popPose();
         }
-        if(cfg.head().equals("f")||cfg.plate()){
+        if(cfg.head().equals("f") && power!=9)display(pose,buffers,be.destination());
+        if(cfg.plate() && !cfg.head().equals("f")){
+            // The sliding carrier connects the back of the indicator to the signal head.
+            double offset=cfg.plateOffset()-8.32;
+            int anchor=cfg.head().charAt(0)<'g'?15:9;
+            double socket=15+offset;
+            drawCarrier(socket,anchor,skin,pose,buffers,light);
             pose.pushPose();
-            if(!cfg.head().equals("f")){pose.translate(0,-.52,-.06);IncandescentLamps.draw(models.get("panel"+skin),pose,buffers,light,1,1,false);}
-            if(power!=9) display(pose,buffers,be.destination());
+            pose.translate(0,offset/16,-.06);
+            IncandescentLamps.draw(models.get("indicator_arm"+skin),pose,buffers,light,1,1,false);
+            IncandescentLamps.draw(models.get("panel"+skin),pose,buffers,light,1,1,false);
+            if(power!=9)display(pose,buffers,be.destination());
             pose.popPose();
+        }
+        pose.popPose();
+    }
+    private static void drawCarrier(double from,double to,String skin,PoseStack pose,MultiBufferSource buffers,int light){
+        pose.pushPose();
+        pose.translate(0,Math.min(from,to)/16d,0);
+        int remaining=(int)Math.ceil(Math.abs(from-to));
+        while(remaining>0){
+            int size=Math.min(16,Integer.highestOneBit(remaining));
+            IncandescentLamps.draw(models.get("indicator_rail_"+size+skin),pose,buffers,light,1,1,false);
+            pose.translate(0,size/16d,0);
+            remaining-=size;
         }
         pose.popPose();
     }
@@ -105,7 +132,7 @@ public final class WaysideRenderer implements BlockEntityRenderer<OmiyaSignalBlo
             pose.pushPose();
             pose.translate(0,y/16d,0);
             int length=Math.min(16,cfg.poleHeight()-y);
-            var shaft=models.get(segmentName(stem,length)+skin);
+            var shaft=models.get(segmentName(stem,length)+(y==1?skin:""));
             IncandescentLamps.draw(shaft,pose,buffers,light,1,1,false);
             pose.popPose();
         }
