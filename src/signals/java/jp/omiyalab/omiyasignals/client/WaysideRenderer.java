@@ -15,7 +15,7 @@ public final class WaysideRenderer implements BlockEntityRenderer<OmiyaSignalBlo
     private static final Map<String,PreLoadedModel> models=new HashMap<>();
     public static void init(){
         for(String key:List.of("red","yellow","green","white"))load(key,"fittings/"+key);
-        for(String part:"a b c d e f g h a_hanging b_hanging c_hanging d_hanging e_hanging f_hanging g_hanging h_hanging foot rung panel number_mount number_face_4 number_face_7 number_face_11 indicator_arm indicator_rail_1 indicator_rail_2 indicator_rail_4 indicator_rail_8 indicator_rail_16".split(" ")){
+        for(String part:"a b c d e f g h a_hanging b_hanging c_hanging d_hanging e_hanging f_hanging g_hanging h_hanging hanging_mount hanging_rod_1u hanging_rod_2u hanging_rod_4u hanging_rod_8u hanging_rod_16u foot rung panel number_mount number_face_4 number_face_7 number_face_11 indicator_arm indicator_rail_1 indicator_rail_2 indicator_rail_4 indicator_rail_8 indicator_rail_16".split(" ")){
             loadFinishes(part);
         }
         for(String stem:List.of("shaft","ladder")){
@@ -33,11 +33,19 @@ public final class WaysideRenderer implements BlockEntityRenderer<OmiyaSignalBlo
         models.put(key,PreLoadedModel.create(ResourceLocation.fromNamespaceAndPath("omiyasignals","block/wayside/"+path)));
     }
     static final double PIVOT_Y=.85;
+    // LevelRenderer already selects loaded, visible render sections at the effective view distance.
+    // A second sphere around the block would cut off signals at chunk corners and on tall viaducts.
+    @Override public boolean shouldRender(OmiyaSignalBlockEntity be,net.minecraft.world.phys.Vec3 camera){
+        return true;
+    }
+    @Override public int getViewDistance(){
+        return net.minecraft.client.Minecraft.getInstance().options.getEffectiveRenderDistance()*16;
+    }
     public AABB getRenderBoundingBox(OmiyaSignalBlockEntity be){
         var cfg=SignalEditor.preview(be);
         double extraPlate=cfg.plate()?Math.abs(cfg.plateOffset())/16d:0;
         double extraNumber=cfg.number().isBlank()?0:Math.abs(cfg.numberOffset())/16d;
-        return new AABB(be.getBlockPos()).inflate(3+Math.max(extraPlate,extraNumber)+(cfg.hanging()?0:Math.max(0,cfg.poleOffset())/16d));
+        return new AABB(be.getBlockPos()).inflate(3+Math.max(extraPlate,extraNumber)+(cfg.hanging()?cfg.hangingExtension():Math.max(0,cfg.poleOffset()))/16d);
     }
     public void render(OmiyaSignalBlockEntity be,float partial,PoseStack pose,MultiBufferSource buffers,int light,int overlay){
         var cfg=SignalEditor.preview(be);
@@ -50,7 +58,10 @@ public final class WaysideRenderer implements BlockEntityRenderer<OmiyaSignalBlo
         pose.mulPose(Axis.YP.rotationDegrees(180-facing.toYRot()));
         pose.translate(-.5,-PIVOT_Y,-.5);
         String skin=cfg.rust()==0?"":Integer.toString(cfg.rust());
-        if(!cfg.hanging()){
+        if(cfg.hanging()){
+            drawHanger(cfg,skin,pose,buffers,light);
+            pose.translate(0,-cfg.hangingExtension()/16d,0);
+        }else{
             drawPole(cfg,skin,pose,buffers,light);
             pose.translate(0,cfg.poleOffset()/16d,0);
         }
@@ -120,6 +131,21 @@ public final class WaysideRenderer implements BlockEntityRenderer<OmiyaSignalBlo
             int size=Math.min(16,Integer.highestOneBit(remaining));
             IncandescentLamps.draw(models.get("indicator_rail_"+size+skin),pose,buffers,light,1,1,false);
             pose.translate(0,size/16d,0);
+            remaining-=size;
+        }
+        pose.popPose();
+    }
+    // Bottom of the stock hanging bracket in each head model, in sixteenths.
+    private static final double[] HANGER_SOCKET = {18.2,22.2,26.2,20.2,21.5,18.2,11,11.2};
+    private static void drawHanger(SignalSettings cfg,String skin,PoseStack pose,MultiBufferSource buffers,int light){
+        pose.pushPose();
+        pose.translate(0,HANGER_SOCKET[cfg.head().charAt(0)-'a']/16d,0);
+        IncandescentLamps.draw(models.get("hanging_mount"+skin),pose,buffers,light,1,1,false);
+        int remaining=cfg.hangingExtension();
+        while(remaining>0){
+            int size=Math.min(16,Integer.highestOneBit(remaining));
+            pose.translate(0,-size/16d,0);
+            IncandescentLamps.draw(models.get("hanging_rod_"+size+"u"+skin),pose,buffers,light,1,1,false);
             remaining-=size;
         }
         pose.popPose();

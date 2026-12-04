@@ -71,3 +71,25 @@ for (const path of [first, second]) {
 }
 
 console.log("Eight-direction station paths preserve edge mapping without false crossings");
+
+const labelSource=app.slice(app.indexOf("function paintMapLabels("),app.indexOf("function queueMapLabel("));
+const paintLabels=new Function(labelSource+";return paintMapLabels;")();
+const noop=()=>{};
+const context=new Proxy({measureText:text=>({width:[...text].length*11})},{
+  get:(ctx,key)=>ctx[key]??noop,
+});
+for(const width of [328,640]){
+  const labels=Array.from({length:12},(_,i)=>({
+    anchor:{x:width/2+(i%3)*2,y:90+(i%4)*2},text:"日见上行"+(i+1)+"道",
+    font:"11px sans-serif",color:"#bfeff8",hit:{kind:"track",id:i}
+  }));
+  const boxes=paintLabels(context,labels,width,210);
+  assert.equal(boxes.length,labels.length);
+  assert.equal(new Set(boxes.map(b=>b.label.hit.id)).size,labels.length);
+  for(const b of boxes){
+    assert.ok(b.crowded && b.x>=0 && b.y>=0 && b.x+b.w<=width && b.y+b.h<=210);
+    for(const other of boxes)if(b!==other)assert.ok(
+      b.x+b.w<=other.x || other.x+other.w<=b.x || b.y+b.h<=other.y || other.y+other.h<=b.y);
+  }
+}
+console.log("Dense schematic labels keep independent targets and disjoint rectangles at both widths");

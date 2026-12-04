@@ -230,7 +230,19 @@ def main():
         support = {"anchor shoe","steel post","ladder rail","ladder rung"}
         export(letter, model, [p for p in parts if p["name"] not in support])
         mount = json.loads((MODELS / (letter+"_hanging.json")).read_text())
-        export(letter+"_hanging", mount, mount["elements"])
+        fixed = {"hanging bracket", "gantry clamp"}
+        export(letter+"_hanging", mount, [p for p in mount["elements"] if p["name"] not in fixed])
+        if letter == "a":
+            hardware = [deepcopy(p) for p in mount["elements"] if p["name"] in fixed]
+            bracket = next(p for p in hardware if p["name"] == "hanging bracket")
+            origin = bracket["from"][1]
+            for part in hardware:
+                for corner in ("from", "to"):
+                    part[corner][1] = round(part[corner][1]-origin, 6)
+            export("hanging_mount", mount, hardware)
+            for length in (1,2,4,8,16):
+                bracket["to"][1] = length
+                export(f"hanging_rod_{length}u", mount, [bracket])
         if letter == "b":
             export("inventory", model, parts, False)
         if letter == "a":

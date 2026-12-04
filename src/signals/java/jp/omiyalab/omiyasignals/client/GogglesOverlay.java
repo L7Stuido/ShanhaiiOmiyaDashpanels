@@ -21,6 +21,9 @@ import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.lwjgl.glfw.GLFW;
 import java.util.*;
+import org.joml.Matrix4f;
+import org.joml.Vector4f;
+import net.minecraft.util.FormattedCharSequence;
 
 public final class GogglesOverlay {
     private static final KeyMapping XRAY = new KeyMapping("key.omiyasignals.goggles_xray",GLFW.GLFW_KEY_F9,"key.categories.omiyasignals");
@@ -80,7 +83,8 @@ public final class GogglesOverlay {
         }
         static final RenderType NORMAL=overlay("omiya_goggles",false), THROUGH=overlay("omiya_goggles_xray",true);
     }
-    private record Label(Vec3 at,String text,int color){}
+    private record Label(Vec3 tip,Vec3 at,String text,int color){}
+    private record Projected(Matrix4f pixels,double tipX,double tipY,List<FormattedCharSequence> lines,int color){}
     private static void draw(RenderLevelStageEvent event){
         var stage=xray?RenderLevelStageEvent.Stage.AFTER_LEVEL:RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS;
         if(event.getStage()!=stage || scene.isEmpty())return;
@@ -134,25 +138,103 @@ public final class GogglesOverlay {
             boolean aimed=angleScore(anchor,origin,look)<.0018;
             if(!name && options!=GogglesConfig.Labels.ALL && !(aimed && options==GogglesConfig.Labels.FOCUSED))continue;
             double lift=switch(mark.kind()){case BERTH_NAME->0;case ROUTE->1.9;case JUNCTION,TURNOUT->1.4;default->.8;};
-            var label=new Label(anchor.add(0,lift,0),mark.label(),mark.color());
+            var tip=anchor;
+            if(mark.kind()==Kind.SIGNAL){
+                var pos=net.minecraft.core.BlockPos.containing(anchor.x,anchor.y-1,anchor.z);
+                if(level.getBlockEntity(pos) instanceof jp.omiyalab.omiyasignals.block.OmiyaSignalBlockEntity be){
+                    var cfg=SignalEditor.preview(be);
+                    var head=new org.joml.Vector3f(0,(float)(1-WaysideRenderer.PIVOT_Y+
+                            (cfg.hanging()?-cfg.hangingExtension():cfg.poleOffset())/16d),0);
+                    new org.joml.Quaternionf().rotateXYZ((float)Math.toRadians(cfg.pitch()),(float)Math.toRadians(-cfg.yaw()),
+                            (float)Math.toRadians(cfg.roll())).transform(head);
+                    tip=Vec3.atLowerCornerOf(pos).add(.5+cfg.x()/16d,WaysideRenderer.PIVOT_Y+cfg.y()/16d,.5+cfg.z()/16d)
+                            .add(head.x,head.y,head.z);
+                }
+            }
+            var label=new Label(tip,tip.add(0,lift,0),mark.label(),mark.color());
             // Identical looking names can belong to separate platforms.
             String key=name || mark.kind()==Kind.SIGNAL || mark.kind()==Kind.JUNCTION?mark.label()+anchor:mark.label();
             var prev=labels.get(key);
             if(prev==null || angleScore(label.at,origin,look)<angleScore(prev.at,origin,look))labels.put(key,label);
         }
         buffers.endBatch(layer);
-        for(var label:labels.values()){
-            var p=label.at.subtract(origin);
-            stack.pushPose();stack.translate(p.x,p.y,p.z);stack.mulPose(event.getCamera().rotation());
-            float scale=(float)Math.clamp(p.length()*.0055,.045,.60);
-            stack.scale(scale,-scale,scale);
-            mc.font.drawInBatch(label.text,-mc.font.width(label.text)/2f,-mc.font.lineHeight/2f,0xff000000|label.color,
-                    true,stack.last().pose(),buffers,xray?Font.DisplayMode.SEE_THROUGH:Font.DisplayMode.NORMAL,0,LightTexture.FULL_BRIGHT);
-            stack.popPose();
-        }
-        if(!labels.isEmpty())buffers.endBatch();
+        drawLabels(event,mc,labels.values(),buffers,layer);
         stack.popPose();
         if(xray)com.mojang.blaze3d.systems.RenderSystem.enableDepthTest();
+    }
+    private static Vector4f project(Matrix4f clip,Vec3 p){
+        return clip.transform(new Vector4f((float)p.x,(float)p.y,(float)p.z,1));
+    }
+    private static void drawLabels(RenderLevelStageEvent event,Minecraft mc,Collection<Label> labels,
+                                   MultiBufferSource.BufferSource buffers,RenderType layer){
+        if(labels.isEmpty())return;
+        var origin=event.getCamera().getPosition();
+        var clip=new Matrix4f(event.getProjectionMatrix()).mul(event.getModelViewMatrix());
+        var inverse=new Matrix4f(clip).invert();
+        int width=mc.getWindow().getGuiScaledWidth(),height=mc.getWindow().getGuiScaledHeight();
+        var right=inverse.transform(new Vector4f(2f/width,0,0,0));
+        var down=inverse.transform(new Vector4f(0,-2f/height,0,0));
+        var projected=new ArrayList<Projected>();
+        var anchors=new ArrayList<GogglesLabelLayout.Anchor>();
+        for(var label:labels){
+            var source=label.tip.subtract(origin);
+            var tip=project(clip,source);
+            var at=project(clip,label.at.subtract(origin));
+            if(at.w<=0 || tip.w<=0 || Math.abs(tip.z)>tip.w || Math.abs(tip.x)>tip.w || Math.abs(tip.y)>tip.w)continue;
+            double tipX=(1+tip.x/tip.w)*.5*width,tipY=(1-tip.y/tip.w)*.5*height;
+            double x=(1+at.x/at.w)*.5*width,y=(1-at.y/at.w)*.5*height;
+            var lines=mc.font.split(Component.literal(label.text),Math.max(1,width/2-6));
+            int textWidth=lines.stream().mapToInt(mc.font::width).max().orElse(0);
+            anchors.add(new GogglesLabelLayout.Anchor(projected.size(),x,y,textWidth+4,lines.size()*mc.font.lineHeight+3));
+            // Map GUI pixels back onto the plane through this particular facility.
+            // This preserves perspective and the world's depth test for both the letters and their leader.
+            var plane=new Matrix4f().setColumn(0,new Vector4f(right).mul(tip.w))
+                    .setColumn(1,new Vector4f(down).mul(tip.w)).setTranslation((float)source.x,(float)source.y,(float)source.z)
+                    .translate((float)-tipX,(float)-tipY,0);
+            var pixels=new Matrix4f(event.getPoseStack().last().pose()).mul(plane);
+            projected.add(new Projected(pixels,tipX,tipY,lines,label.color));
+        }
+        var placed=GogglesLabelLayout.arrange(anchors,width,height);
+        var mesh=buffers.getBuffer(layer);
+        for(var placement:placed){
+            if(!placement.leader())continue;
+            var p=projected.get(placement.id());
+            var b=placement.box();
+            boolean left=b.left()+b.width()/2<p.tipX;
+            double elbow=left?b.right():b.left(),end=left?b.left():b.right(),y=b.bottom();
+            double dx=elbow-p.tipX,dy=y-p.tipY,len=Math.hypot(dx,dy);
+            if(len<1)continue;
+            double ux=dx/len,uy=dy/len;
+            for(int pass=0;pass<2;pass++){
+                int color=pass==0?0xc0192029:0xff000000|p.color;
+                double stroke=pass==0?2.2:1;
+                stroke(p,mesh,p.tipX,p.tipY,elbow,y,stroke,color);
+                stroke(p,mesh,elbow,y,end,y,stroke,color);
+                for(int side:new int[]{-1,1})
+                    stroke(p,mesh,p.tipX,p.tipY,p.tipX+5*ux+side*2.4*uy,p.tipY+5*uy-side*2.4*ux,stroke,color);
+            }
+        }
+        buffers.endBatch(layer);
+        for(var placement:placed){
+            var p=projected.get(placement.id());
+            var b=placement.box();
+            float y=(float)b.top()+1;
+            for(var line:p.lines){
+                mc.font.drawInBatch(line,(float)b.left()+2,y,0xff000000|p.color,true,p.pixels,buffers,
+                        xray?Font.DisplayMode.SEE_THROUGH:Font.DisplayMode.NORMAL,0,LightTexture.FULL_BRIGHT);
+                y+=mc.font.lineHeight;
+            }
+        }
+        if(!placed.isEmpty())buffers.endBatch();
+    }
+    private static void stroke(Projected p,VertexConsumer mesh,double x,double y,double toX,double toY,double width,int color){
+        double dx=toX-x,dy=toY-y,len=Math.hypot(dx,dy);
+        if(len<.01)return;
+        float nx=(float)(-.5*width*dy/len),ny=(float)(.5*width*dx/len);
+        mesh.addVertex(p.pixels,(float)x+nx,(float)y+ny,0).setColor(color);
+        mesh.addVertex(p.pixels,(float)toX+nx,(float)toY+ny,0).setColor(color);
+        mesh.addVertex(p.pixels,(float)toX-nx,(float)toY-ny,0).setColor(color);
+        mesh.addVertex(p.pixels,(float)x-nx,(float)y-ny,0).setColor(color);
     }
     private static double angleScore(Vec3 p,Vec3 eye,Vec3 look){
         var d=p.subtract(eye);

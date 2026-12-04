@@ -24,7 +24,7 @@ public final class SignalEditor extends Screen implements ModuleTransformGizmo.R
     public double orbitRadius(){return orbitRadius;}
     public Vec3 orbitCenter(float partial){
         // Follow the midpoint of the assembly even when its pole is extended or tilted.
-        double middle=(draft.hanging()?0:draft.poleOffset()/32d)+.85;
+        double middle=((draft.hanging()?-draft.hangingExtension():draft.poleOffset())/32d)+.85;
         var v=new org.joml.Vector3f(0,(float)(middle-WaysideRenderer.PIVOT_Y),0);
         new org.joml.Quaternionf().rotateXYZ((float)Math.toRadians(draft.pitch()),(float)Math.toRadians(-draft.yaw()),
                 (float)Math.toRadians(draft.roll())).transform(v);
@@ -161,7 +161,9 @@ public final class SignalEditor extends Screen implements ModuleTransformGizmo.R
         number.setMaxLength(16);number.setValue(draft.number());number.setResponder(v->accessories(draft.hanging(),v));addRenderableWidget(number);
         button(right,115,115,"锈蚀："+List.of("无锈","轻锈","中锈","重锈").get(draft.rust()),()->
                 draft=draft.appearance(draft.head(),draft.plate(),draft.hanging(),draft.number(),draft.poleOffset(),(draft.rust()+1)%4));
-        if(!draft.hanging())stepper(right,146,"杆高 "+draft.poleHeight()+"/16",this::changePole);
+        if(draft.hanging())stepper(right,146,"下垂 "+draft.hangingExtension()+"/16",
+                sign->draft=draft.withHangingExtension(draft.hangingExtension()+sign*(hasShiftDown()?16:1)));
+        else stepper(right,146,"杆高 "+draft.poleHeight()+"/16",this::changePole);
         stepper(right,200,"机号高 "+draft.numberOffset()+"/16",
                 sign->draft=draft.withNumberOffset(draft.numberOffset()+sign*(hasShiftDown()?16:1)));
         stepper(right,177,"半径 "+draft.radius()+"格",this::changeRadius);

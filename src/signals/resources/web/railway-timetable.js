@@ -309,7 +309,7 @@ window.RailwayTimetable = (() => {
     const title=node?"选取轨道节点":"选取轨段内位置";
     ctx.font="12px sans-serif";ctx.textAlign="left";ctx.textBaseline="middle";
     const box=ctx.measureText(title).width+12,x=Math.max(0,Math.min(width-box,pin.x+12)),y=Math.max(0,pin.y-25);
-    ctx.fillStyle="#142932";ctx.fillRect(x,y,box,20);ctx.fillStyle="#c0f3ff";ctx.fillText(title,x+6,y+10);
+    ctx.fillStyle="#c0f3ff";queueMapLabel(title,pin,x+6-pin.x,y+15-pin.y,{background:"#142932"});
   }
   let indexedSegments,edgeIndex;
   function trackIndex(){
@@ -429,7 +429,7 @@ window.RailwayTimetable = (() => {
       }
       ctx.setLineDash([]);
     }
-    for(const marker of model.snapshot?.parkingMarkers||[]){const point=coordinates(marker);if(!point)continue;const p=worldToScreen(point.x,point.z);ctx.fillStyle="#e0ba63";ctx.fillRect(p.x-3,p.y-7,6,14);ctx.font="11px sans-serif";ctx.fillText(marker.name,p.x+6,p.y-6);}
+    for(const marker of model.snapshot?.parkingMarkers||[]){const point=coordinates(marker);if(!point)continue;const p=worldToScreen(point.x,point.z);ctx.fillStyle="#e0ba63";ctx.fillRect(p.x-3,p.y-7,6,14);ctx.font="11px sans-serif";queueMapLabel(marker.name,p,6,-6);}
     const byEdge=trackIndex();
     const shown=model.tab==="running"&&model.focusRun?model.snapshot?.runs.find(r=>r.id===model.focusRun)?.route.steps??model.draft.steps:model.draft.steps;
     for(const visit of visits(shown,byEdge))drawVisit(visit,byEdge.get(visit.id));
@@ -437,9 +437,11 @@ window.RailwayTimetable = (() => {
     const pins=routePins(shown);
     for(const pin of pins){
       if(pin.x===pin.anchor.x && pin.y===pin.anchor.y)continue;
-      ctx.strokeStyle="#93b4aa";ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(pin.anchor.x,pin.anchor.y);ctx.lineTo(pin.x,pin.y);ctx.stroke();
+      const side=pin.x>=pin.anchor.x?1:-1;
+      drawLabelLeader(ctx,pin.anchor,pin.x-side*15,pin.x,pin.y,"#93b4aa");
     }
     for(const {x,y,i} of pins){
+      mapLabelObstacles.push({x:x-10,y:y-10,w:20,h:20});
       const selected=model.tab==="route"&&i===model.index;
       ctx.lineWidth=2;ctx.strokeStyle=selected?"#ffde85":"#67c89a";
       ctx.beginPath();ctx.arc(x,y,10,0,Math.PI*2);ctx.fillStyle=selected?"#f2c969":"#111a15";ctx.fill();ctx.stroke();

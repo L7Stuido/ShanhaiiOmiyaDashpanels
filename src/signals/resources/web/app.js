@@ -15,6 +15,118 @@ const stationSchematic = document.getElementById("stationSchematic");
 const schematicCanvas = document.getElementById("schematicCanvas");
 const schematicCtx = schematicCanvas.getContext("2d");
 
+// Label geometry stays in CSS pixels at every map zoom and device pixel ratio.
+const mapLabels = [], mapLabelObstacles = [];
+let yardLabelBoxes = [];
+
+function paintMapLabels(context, labels, width, height, reserved = []) {
+  const pad = 3, gap = 4;
+  const clamp = (value,min,max) => Math.max(min,Math.min(max,value));
+  const overlaps = (a,b) => a.x < b.x+b.w+gap && a.x+a.w+gap > b.x &&
+    a.y < b.y+b.h+gap && a.y+a.h+gap > b.y;
+  const boxes = [];
+  context.save();
+  const contentWidth = Math.max(1,width-2*pad-6);
+  for (const label of labels) {
+    const {anchor,text,font} = label;
+    if (!text || anchor.x<0 || anchor.y<0 || anchor.x>width || anchor.y>height) continue;
+    context.font = font;
+    const lines = [];
+    let line = text;
+    if (context.measureText(text).width > contentWidth) {
+      line = "";
+      for (const ch of text) {
+        if (line && context.measureText(line+ch).width > contentWidth) {lines.push(line);line = "";}
+        line += ch;
+      }
+    }
+    lines.push(line);
+    const w = Math.ceil(Math.max(...lines.map(s=>context.measureText(s).width)))+6, h = 15*lines.length;
+    const x = clamp(anchor.x+(label.dx??0)-(label.center?w/2:3),pad,width-pad-w);
+    const y = clamp(anchor.y+(label.dy??0)-h+2,pad,height-pad-h);
+    if (w+2*pad<=width && h+2*pad<=height) boxes.push({label,lines,w,h,x,y});
+  }
+  boxes.sort((a,b)=>a.x-b.x || a.y-b.y || a.label.text.localeCompare(b.label.text));
+  for (let i=0;i<boxes.length;i++) {
+    const a=boxes[i];
+    if (reserved.some(r=>overlaps(a,r))) a.crowded=true;
+    for (let j=i+1;j<boxes.length && boxes[j].x<a.x+a.w+gap;j++) {
+      if (overlaps(a,boxes[j])) a.crowded=boxes[j].crowded=true;
+    }
+  }
+  const placed=boxes.filter(b=>!b.crowded);
+  const crowded=boxes.filter(b=>b.crowded).sort((a,b)=>
+    a.label.anchor.y-b.label.anchor.y || a.label.anchor.x-b.label.anchor.x || a.label.text.localeCompare(b.label.text));
+  const occupied=[...reserved,...placed];
+  // Keep shifted text clear of the symbols to which neighbouring arrows point.
+  for (const {label:{anchor}} of boxes) occupied.push({x:anchor.x-2,y:anchor.y-2,w:4,h:4});
+  for (const box of crowded) {
+    const {anchor} = box.label, targetY=anchor.y-16-box.h;
+    let best=null;
+    function tryColumn(rawX) {
+      const x=clamp(rawX,pad,width-pad-box.w);
+      const blockers=occupied.filter(b=>b.x<x+box.w+gap && b.x+b.w+gap>x).sort((a,b)=>a.y-b.y);
+      let low=pad;
+      const consider=high=>{
+        if (low>high) return;
+        const y=clamp(targetY,low,high);
+        const edge=x+box.w/2<anchor.x?x+box.w:x;
+        const cost=Math.hypot(edge-anchor.x,y+box.h-anchor.y)+Math.abs(y-targetY)*.22;
+        if (!best || cost<best.cost) best={x,y,cost};
+      };
+      for (const other of blockers) {
+        consider(Math.min(height-pad-box.h,other.y-gap-box.h));
+        low=Math.max(low,other.y+other.h+gap);
+      }
+      consider(height-pad-box.h);
+    }
+    tryColumn(anchor.x-19-box.w);
+    tryColumn(anchor.x+19);
+    if (!best) {
+      tryColumn(pad);tryColumn(width-pad-box.w);
+      for (const b of occupied) { tryColumn(b.x+b.w+gap);tryColumn(b.x-gap-box.w); }
+    }
+    if (best) {
+      box.x=best.x;box.y=best.y;
+      occupied.push(box);placed.push(box);
+    }
+  }
+  context.lineJoin="round";context.lineCap="round";context.setLineDash([]);
+  for (const b of placed) {
+    if (!b.crowded) continue;
+    const left=b.x+b.w/2<b.label.anchor.x;
+    drawLabelLeader(context,b.label.anchor,left?b.x+b.w:b.x,left?b.x:b.x+b.w,b.y+b.h,b.label.color);
+  }
+  context.textAlign="left";context.textBaseline="middle";context.lineWidth=1;
+  for (const b of placed) {
+    const l=b.label;
+    if (b.crowded || l.background) {
+      context.fillStyle=l.background||"#0b151c";context.fillRect(b.x,b.y,b.w,b.h);
+    }
+    if (l.border) {context.strokeStyle=l.border;context.strokeRect(b.x,b.y,b.w,b.h);}
+    context.fillStyle=l.color;context.font=l.font;
+    b.lines.forEach((line,i)=>context.fillText(line,b.x+3,b.y+7.5+i*15));
+  }
+  context.restore();
+  return placed;
+}
+
+function drawLabelLeader(context,anchor,elbowX,endX,y,color) {
+  const dx=elbowX-anchor.x,dy=y-anchor.y,len=Math.hypot(dx,dy);
+  if (!len) return;
+  const ux=dx/len,uy=dy/len;
+  context.beginPath();
+  context.moveTo(endX,y);context.lineTo(elbowX,y);context.lineTo(anchor.x,anchor.y);
+  context.moveTo(anchor.x+5*ux+2.5*uy,anchor.y+5*uy-2.5*ux);context.lineTo(anchor.x,anchor.y);
+  context.lineTo(anchor.x+5*ux-2.5*uy,anchor.y+5*uy+2.5*ux);
+  context.strokeStyle="#081118";context.lineWidth=3.2;context.stroke();
+  context.strokeStyle=color;context.lineWidth=1.25;context.stroke();
+}
+
+function queueMapLabel(text,anchor,dx,dy,extra={}) {
+  mapLabels.push({text,anchor,dx,dy,color:ctx.fillStyle,font:ctx.font,...extra});
+}
+
 const state = {
   token: "",
   session: { name: "", role: "visitor", admin: false, readOnly: true },
@@ -279,6 +391,8 @@ function draw() {
   ctx.restore();
   if (!state.topology) return;
 
+  mapLabels.length=0;
+  mapLabelObstacles.length=0;
   drawGrid(rect.width, rect.height);
   drawStations();
   drawTracks();
@@ -291,6 +405,7 @@ function draw() {
   drawEmergencyStops();
   drawSelection();
   window.RailwayTimetable?.draw();
+  paintMapLabels(ctx,mapLabels,rect.width,rect.height,mapLabelObstacles);
   drawStationSchematic();
   updateScale();
 }
@@ -313,7 +428,7 @@ function drawEmergencyStops() {
     ctx.fillStyle = "#ff5265";
     ctx.fillRect(p.x - 4, p.y - 4, 8, 8);
     ctx.font = "600 11px Segoe UI";
-    ctx.fillText(`紧急停止 · ${stop.radius || 100} m`, p.x + 10, p.y - 10);
+    queueMapLabel(`紧急停止 · ${stop.radius || 100} m`,p,10,-10);
     ctx.restore();
   }
 }
@@ -487,7 +602,7 @@ function drawStations() {
       ctx.fillStyle = station.color;
       ctx.font = "600 11px Segoe UI";
       const label = worldToScreen(station.minX, station.minZ);
-      ctx.fillText(station.name, label.x + 5, label.y + 14);
+      queueMapLabel(station.name,label,5,14);
     }
     ctx.restore();
   }
@@ -633,7 +748,7 @@ function drawSignalNodes() {
     const w=signalBoundaryPosition(id); if (!w) continue;
     const p=worldToScreen(w.x,w.z);
     ctx.save();ctx.fillStyle=i ? "#ffc45e" : "#78f5bd";ctx.beginPath();ctx.arc(p.x,p.y,5,0,2*Math.PI);ctx.fill();
-    ctx.fillText(i ? "终点" : "起点",p.x+8,p.y-6);ctx.restore();
+    queueMapLabel(i ? "终点" : "起点",p,8,-6);ctx.restore();
   }
   const lineMode = state.mode === "line";
   if (!lineMode && state.mode !== "signal") return;
@@ -652,7 +767,7 @@ function drawSignalNodes() {
     if (start) {
       ctx.fillStyle = "#ffffff";
       ctx.font = "600 11px Segoe UI";
-      ctx.fillText("端点", p.x + 10, p.y - 8);
+      queueMapLabel("端点",p,10,-8);
     }
     ctx.restore();
   }
@@ -665,7 +780,7 @@ function drawSignalNodes() {
     ctx.fillStyle=index===0 ? "#55c878" : "#f0b84b"; ctx.fill();
     ctx.strokeStyle="#fff"; ctx.stroke();
     ctx.fillStyle="#fff"; ctx.font="600 11px Segoe UI";
-    ctx.fillText(index===0 ? "起点" : "端点 "+(index+1),p.x+9,p.y-7);
+    queueMapLabel(index===0 ? "起点" : "端点 "+(index+1),p,9,-7);
     ctx.restore();
   });
 }
@@ -732,11 +847,8 @@ function drawTrains() {
       ctx.strokeStyle = color;
       ctx.lineWidth = 1;
       ctx.font = "700 11px Consolas, Segoe UI";
-      const textWidth = ctx.measureText(label).width;
-      ctx.fillRect(x - 3, y - 11, textWidth + 6, 14);
-      ctx.strokeRect(x - 3, y - 11, textWidth + 6, 14);
       ctx.fillStyle = color;
-      ctx.fillText(label, x, y);
+      queueMapLabel(label,front,x-front.x,y-front.y,{background:"#080a0c",border:color});
     }
     ctx.restore();
   }
@@ -762,7 +874,7 @@ function drawPlayers() {
     ctx.stroke();
     ctx.fillStyle = "#dff8e6";
     ctx.font = "600 10px Segoe UI";
-    ctx.fillText(`${player.name} · ${shortId(player.id)} · ${Math.round(player.x)}, ${Math.round(player.y)}, ${Math.round(player.z)}`, 8, 3);
+    queueMapLabel(`${player.name} · ${shortId(player.id)} · ${Math.round(player.x)}, ${Math.round(player.y)}, ${Math.round(player.z)}`,point,8,3);
     ctx.restore();
   }
 }
@@ -971,6 +1083,9 @@ function yardHit(e){
   if(!yardDraft){
     const head=yardHeads.find(h=>Math.hypot(x-h.x,y-h.y)<=8/yardZoom);
     if(head)return {seg:head.seg,head};
+    const px=e.clientX-rect.left, py=e.clientY-rect.top;
+    const box=yardLabelBoxes.find(b=>b.label.hit && px>=b.x && px<=b.x+b.w && py>=b.y && py<=b.y+b.h);
+    if(box)return box.label.hit;
   }
   let nearest=null,best=12/yardZoom;
   for(const [id,n] of layout.handles)if(Math.hypot(x-n.x,y-n.y)<8/yardZoom)return {node:id,handle:n};
@@ -1031,7 +1146,9 @@ schematicCanvas.addEventListener("pointerup",e=>{
   const d=yardDrag;yardDrag=null;
   if(!d||yardDraft||state.session?.readOnly||Math.hypot(e.clientX-d.x,e.clientY-d.y)>4)return;
   const station=currentSelectedStation(),edge=d.hit.seg?.edgeId;
-  if(!station||!edge)return;
+  if(!station)return;
+  if(d.hit.kind){selectYardChip(station,d.hit.kind,d.hit.id);return;}
+  if(!edge)return;
   const track=station.tracks.find(t=>trackEdgeIds(t).includes(edge));
   const entry=station.approaches.find(a=>a.edgeId===edge);
   if(d.hit.head && !d.hit.head.head.repeater){
@@ -1114,7 +1231,7 @@ function drawStationSchematic() {
   document.getElementById("yardOpen").hidden=!yardPreview;
   document.querySelectorAll("[data-approach-route]").forEach(b=>b.classList.toggle("selected",b.dataset.approachRoute===(yardEnd?.approachId||state.stationRouteApproach)));
   document.querySelectorAll("[data-track-route]").forEach(b=>b.classList.toggle("selected",b.dataset.trackRoute===(yardEnd?.trackId||yardTrack)));
-  yardHeads=[];
+  yardHeads=[];yardLabelBoxes=[];
   if (!segments.length) {
     cachedStationLayout=null;
     schematicCtx.fillStyle = "#687681";
@@ -1131,6 +1248,11 @@ function drawStationSchematic() {
   }
   const layout=cachedStationLayout.layout;
   schematicCtx.translate(yardPan.x,yardPan.y);schematicCtx.scale(yardZoom,yardZoom);
+  const labels=[];
+  function addLabel(text,point,dx,dy,color,font,extra={}) {
+    labels.push({text,anchor:{x:point.x*yardZoom+yardPan.x,y:point.y*yardZoom+yardPan.y},
+      dx,dy,color,font,...extra});
+  }
   const approachEdges = new Set((station.approaches || []).map(item => item.edgeId));
   const trackEdges = new Set((station.tracks || []).flatMap(trackEdgeIds));
   const routes = stationRoutes(station.id);
@@ -1177,7 +1299,7 @@ function drawStationSchematic() {
   }
 
   for(const [i,pair] of layout.continuations.entries())for(const p of pair){
-    schematicCtx.fillStyle="#cadbea";schematicCtx.fillText("↔"+(i+1),p.x,p.y-5);
+    addLabel("↔"+(i+1),p,0,-5,"#cadbea","11px Segoe UI");
   }
   for(const section of state.live.signalSections||[]){
     const edges=new Set(section.edgeIds);
@@ -1236,8 +1358,9 @@ function drawStationSchematic() {
     schematicCtx.beginPath();schematicCtx.moveTo(6,0);schematicCtx.lineTo(-4,-4);schematicCtx.lineTo(-4,4);schematicCtx.closePath();schematicCtx.fill();
     if(yardOrigin?.point.block===head.point.block || yardEnd?.terminalHead===head.point.block){schematicCtx.strokeStyle="white";schematicCtx.stroke();}
     schematicCtx.restore();
-    yardHeads.push({x,y,seg,head});
-    schematicCtx.fillStyle="#d6e7ef";schematicCtx.fillText((head.number||entry?.name||track?.name||head.head.toUpperCase())+" "+(head.destination||""),x+7,y-3);
+    const hit={x,y,seg,head};yardHeads.push(hit);
+    addLabel([head.number||entry?.name||track?.name||head.head.toUpperCase(),head.destination].filter(Boolean).join(" "),
+      hit,7,-3,"#d6e7ef","11px Segoe UI",{hit:{seg,head:hit}});
   }
   for(const signal of state.topology.signals||[]){
     const segment=segments.find(s=>s.edgeId===signal.edgeId && (() => {
@@ -1256,23 +1379,19 @@ function drawStationSchematic() {
     const points = segments.filter(segment => trackEdgeIds(track).includes(segment.edgeId)).flatMap(seg=>layout.get(seg)||[]);
     if (!points.length) continue;
     const center = points[Math.floor(points.length/2)];
-    schematicCtx.font = "600 10px Segoe UI";
-    schematicCtx.fillStyle = "#071014";
-    schematicCtx.fillRect(center.x - 4, center.y - 10, schematicCtx.measureText(track.name).width + 10, 15);
-    schematicCtx.fillStyle = "#bfeff8";
-    schematicCtx.textAlign = "left";
-    schematicCtx.fillText(track.name, center.x, center.y + 1);
+    addLabel(track.name,center,0,1,"#bfeff8","600 11px Segoe UI",
+      {background:"#071014",hit:{kind:"track",id:track.id}});
   }
 
   for (const approach of station.approaches || []) {
     const points = segments.filter(segment => segment.edgeId === approach.edgeId).flatMap(seg=>layout.get(seg)||[]);
     if (!points.length) continue;
     const point = points[Math.floor(points.length / 2)];
-    schematicCtx.fillStyle = "#aebff5";
-    schematicCtx.font = "700 10px Segoe UI";
-    schematicCtx.textAlign = "center";
-    schematicCtx.fillText(`${approach.direction === "up" ? "▲" : "▼"} ${approach.name}`, point.x, point.y - 8);
+    addLabel(`${approach.direction === "up" ? "▲" : "▼"} ${approach.name}`,point,0,-8,"#aebff5","700 11px Segoe UI",
+      {center:true,hit:{kind:"approach",id:approach.id}});
   }
+  schematicCtx.setTransform(ratio,0,0,ratio,0,0);
+  yardLabelBoxes=paintMapLabels(schematicCtx,labels,rect.width,rect.height);
 }
 
 function yardPosition(layout,seg,fraction){
