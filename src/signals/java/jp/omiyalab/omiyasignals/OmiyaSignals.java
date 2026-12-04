@@ -15,6 +15,10 @@ public class OmiyaSignals {
     public static final Logger LOGGER = LogUtils.getLogger();
 
     public OmiyaSignals(IEventBus modBus, ModContainer container) {
+        container.registerConfig(net.neoforged.fml.config.ModConfig.Type.CLIENT,
+                jp.omiyalab.omiyasignals.config.GogglesConfig.SPEC);
+        if (net.neoforged.fml.loading.FMLEnvironment.dist == net.neoforged.api.distmarker.Dist.CLIENT)
+            jp.omiyalab.omiyasignals.client.GogglesOverlay.register(modBus, container);
         modBus.addListener(PhysicalTrainChunkLoader::register);
         modBus.addListener(OmiyaNetwork::register);
         OmiyaBlocks.register(modBus);

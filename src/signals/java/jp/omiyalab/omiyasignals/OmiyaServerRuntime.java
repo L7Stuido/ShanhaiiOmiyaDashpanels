@@ -119,6 +119,12 @@ public class OmiyaServerRuntime {
         }
     }
 
+    private final jp.omiyalab.omiyasignals.network.GogglesPackets.Stream goggles = new jp.omiyalab.omiyasignals.network.GogglesPackets.Stream();
+
+    public void goggles(ServerPlayer player, jp.omiyalab.omiyasignals.network.GogglesPackets.Request request) {
+        goggles.request(player, request, snapshots);
+    }
+
     public void webRequest(ServerPlayer player, WebUiPackets.Request packet) {
         if (player.getServer() == server && player.connection.hasChannel(WebUiPackets.Reply.TYPE))
             PacketDistributor.sendToPlayer(player, gameWeb.receive(player, packet));
@@ -129,6 +135,7 @@ public class OmiyaServerRuntime {
     }
 
     public void closeWebUi(ServerPlayer player) {
+        goggles.forget(player);
         gameWeb.logout(player);
         webServer.closeFor(player);
     }

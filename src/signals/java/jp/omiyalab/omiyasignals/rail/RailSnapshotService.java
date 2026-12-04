@@ -49,6 +49,16 @@ public class RailSnapshotService {
     private final Map<String, Set<String>> validRoutes = new HashMap<>();
     private final SignalSectionService signalSections = new SignalSectionService();
 
+    private List<TrackSegmentView> overlaySegments = List.of();
+    private List<JunctionView> overlayJunctions = List.of();
+    private StateSnapshot latestState;
+    private GogglesScene gogglesScene;
+
+    public GogglesScene gogglesScene() {
+        if (gogglesScene == null) gogglesScene = new GogglesScene(overlaySegments, overlayJunctions, latestState);
+        return gogglesScene;
+    }
+
     public SignalSectionService signalSections() { return signalSections; }
 
     public void updateSignals(MinecraftServer server, DispatchSavedData data) {
@@ -87,6 +97,11 @@ public class RailSnapshotService {
             buildGraph(graph, segments, junctions, signals, bounds, nextValidRoutes);
         }
 
+        overlaySegments = List.copyOf(segments);
+        overlayJunctions = List.copyOf(junctions);
+        gogglesScene = null;
+        segments.removeIf(segment -> !OVERWORLD.equals(segment.dimension()));
+        junctions.removeIf(junction -> !OVERWORLD.equals(junction.dimension()));
         validRoutes.clear();
         validRoutes.putAll(nextValidRoutes);
         BoundsView boundsView = bounds.toView();
@@ -122,7 +137,7 @@ public class RailSnapshotService {
         Map<String, Set<String>> nextValidRoutes
     ) {
         for (var location : graph.getNodes()) {
-            if (location.getDimension() == null || !OVERWORLD.equals(location.getDimension().location().toString())) {
+            if (location.getDimension() == null) {
                 continue;
             }
             TrackNode node = graph.locateNode(location);
@@ -138,7 +153,7 @@ public class RailSnapshotService {
                     continue;
                 }
                 TrackEdge edge = connection.getValue();
-                if (edge.isInterDimensional() || !OVERWORLD.equals(other.getLocation().getDimension().location().toString())) {
+                if (edge.isInterDimensional()) {
                     continue;
                 }
                 buildSegments(graph, edge, segments, bounds);
@@ -195,9 +210,10 @@ public class RailSnapshotService {
             }
             UUID group = edge.getEdgeData().getGroupAtPosition(graph, (from + to) / 2);
             List<PointView> points = sampleEdge(graph, edge, from, to);
-            points.forEach(point -> bounds.include(point.x(), point.z()));
+            String dimension = edge.node1.getLocation().getDimension().location().toString();
+            if (OVERWORLD.equals(dimension)) points.forEach(point -> bounds.include(point.x(), point.z()));
             output.add(new TrackSegmentView(
-                edgeId + "#" + index, edgeId, graph.id.toString(), OVERWORLD,
+                edgeId + "#" + index, edgeId, graph.id.toString(), dimension,
                 group == null ? null : group.toString(), edge.getTrackMaterial().id.toString(), points,
                 RailIds.node(edge.node1), RailIds.node(edge.node2), from / length, to / length
             ));
@@ -258,8 +274,8 @@ public class RailSnapshotService {
         }
         String nodeId = RailIds.node(node);
         Vec3 position = node.getLocation().getLocation();
-        output.add(new JunctionView(nodeId, OVERWORLD, position.x, position.y, position.z, routes));
-        nextValidRoutes.put(nodeId, routeIds);
+        output.add(new JunctionView(nodeId, node.getLocation().getDimension().location().toString(), position.x, position.y, position.z, routes));
+        if (OVERWORLD.equals(node.getLocation().getDimension().location().toString())) nextValidRoutes.put(nodeId, routeIds);
     }
 
     private boolean geometricallyCompatible(TrackEdge incoming, TrackEdge outgoing) {
@@ -333,14 +349,16 @@ public class RailSnapshotService {
 
         Collection<StationZone> stations = data.stations();
         Collection<RailLine> lines = data.lines();
-        stateJson = GSON.toJson(new StateSnapshot(
+        latestState = new StateSnapshot(
             topologyRevision, server.getTickCount(), System.currentTimeMillis(),
             sections, trains, players, stations, lines, data.switchRoutes(),
             List.copyOf(data.activeStationRoutes().values()),
             new CountView(topologyCount(), sections.size(), trains.size(), players.size(), stations.size(), lines.size()),
             signalSections.views(), data.emergencyStops(), data.timetable(), data.logs(),data.layouts(),
             jp.omiyalab.omiyasignals.block.OmiyaSignalBlockEntity.LOADED.stream().filter(be->be.getLevel()!=null && be.getLevel().getServer()==server).map(be->new HeadView(be.getLevel().dimension().location().toString(),be.getBlockPos().getX(),be.getBlockPos().getY(),be.getBlockPos().getZ(),be.diagramSource(),be.settings().head(),be.power(),be.destination(),be.settings().number(),be.getBlockState().getValue(jp.omiyalab.omiyasignals.block.OmiyaSignalBlock.FACING).toYRot()+be.settings().yaw(),signalSections.locate(be),be.effectiveSource().startsWith("m;"))).toList()
-        ));
+        );
+        stateJson = GSON.toJson(latestState);
+        gogglesScene = null;
     }
 
 

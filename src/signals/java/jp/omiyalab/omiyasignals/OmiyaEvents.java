@@ -20,6 +20,10 @@ public final class OmiyaEvents {
         if (runtime != null) runtime.webRequest(player, packet);
     }
 
+    public static void goggles(ServerPlayer player, jp.omiyalab.omiyasignals.network.GogglesPackets.Request request) {
+        if (runtime != null) runtime.goggles(player, request);
+    }
+
     private OmiyaEvents() {
     }
 

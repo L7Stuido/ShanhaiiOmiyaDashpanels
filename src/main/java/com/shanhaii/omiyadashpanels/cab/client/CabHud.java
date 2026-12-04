@@ -74,7 +74,7 @@ public final class CabHud {
         return Double.isFinite(value) ? String.format(java.util.Locale.ROOT,"%.1f",value) : "—";
     }
     public static void clear() { detailPage=0; if(data!=null)TrainDynamicsClient.clear(data.cab()); data = null; parking=null; dataLevel = null; CabHudRenderer.clear(); }
-    static boolean current() {
+    public static boolean current() {
         var mc = Minecraft.getInstance();
         return data != null && mc.level != null && mc.level == dataLevel && mc.player != null
                 && mc.player.isPassenger() && System.nanoTime() - received < 3_000_000_000L;

@@ -145,6 +145,14 @@ public class YardSignalsTrial {
             for(int i=1;i<=2;i++)h.assertTrue(api.signalForTrain(samples.get(i)).power()==0,"receiver "+i+" retained authority");
             var foreign=new PhysicalSignalSample(samples.get(3).trainId(),own.dimension(),own.edgeId(),own.headingNodeId(),own.speed(),own.fraction());
             h.assertTrue(api.signalForTrain(foreign).power()==9,"other consist denied on occupied track");
+            var snapshots=new RailSnapshotService();
+            snapshots.rebuildTopology();
+            snapshots.rebuildState(h.getLevel().getServer(),data);
+            var eye=cars[0].train.logicalPose().position();
+            var marks=snapshots.gogglesScene().nearby(own.dimension(),new net.minecraft.world.phys.Vec3(eye.x(),eye.y(),eye.z()),128);
+            h.assertTrue(marks.stream().anyMatch(m->m.kind()==GogglesScene.Kind.OCCUPIED && m.label().contains("Y01")),
+                    "occupied overlay stripe identifies the physical three-car consist by train number");
+            System.out.println("GOGGLES_PHYSICAL_OCCUPANCY_OK");
             System.out.println("TRAILING_CARS_CONFIRMED mid="+mid+" tail="+tail+" head="+cars[0].train.logicalPose().position().z()+" signal="+api.signalForTrain(own));
             System.out.println("TWO_PHYSICAL_TRAINS_THREE_CAR_IDENTITY_HUD_ATS_MAST_PASS");
             CouplingNetworkSavedData.disconnect(h.getLevel(),CouplingEndpointReference.of(ends[3]));
