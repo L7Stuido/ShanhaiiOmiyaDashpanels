@@ -60,6 +60,17 @@ public class WaysideInterlockSmoke {
             blocked(()->routes.openRoute(data,id,e1,b1,"manual"),"normal arrival into occupied berth");
             var parallel=routes.openRoute(data,id,e1,b1,"coupling");
             check(parallel.couplingTarget().equals("parked") && service.indication("r;"+id+";"+e1+";*").power()==6,"disjoint routes in same section and occupied coupling berth");
+            var incoming=car("incoming",edges[1][0],n[1][1],Set.of(edges[1][0]));
+            routes.tick(server,data,List.of(approach,parked,incoming));
+            service.refresh(data,List.of(approach,parked,incoming));
+            var atEntry=new PhysicalSignalSample("incoming",DIM,edges[1][0],RailIds.node(n[1][1]),0,.25);
+            check(service.signalForTrain(atEntry).couplingTarget().equals("parked"),"authority carries the designated target identity");
+            var replacement=car("different",edges[1][2],n[1][3],Set.of(edges[1][2]));
+            service.refresh(data,List.of(approach,replacement,incoming));
+            check(service.signalForTrain(atEntry).power()==9,"another train cannot replace the coupling target");
+            service.refresh(data,List.of(approach,incoming));
+            check(service.signalForTrain(atEntry).power()==9,"a missing target withdraws the cab authority");
+            service.refresh(data,traffic);
             blocked(()->routes.openRoute(data,id,e0,b1,"departure"),"opposing crossover conflict");
             data.releaseStationRoute(parallel.id());
             data.putSignalSection(new SignalSection(ahead.id(),ahead.name(),ahead.direction(),ahead.startNodeId(),ahead.endNodeId(),ahead.edgeIds(),false,ahead.endpointIds()));

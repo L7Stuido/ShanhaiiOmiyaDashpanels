@@ -27,6 +27,8 @@ public final class SignalRuntimeAccess {
                 return new SignalProblem("车辆信号采样未取得轨段。请检查 Simurail 与 Sable 的信号接入，以及本车转向架是否在轨。","","",true);
             return new SignalProblem("当前轨段未取得行车许可，请检查信号区间及其方向。",sample.edgeId(),"",false);
         }
+        default boolean withinOneSection(java.util.List<com.simibubi.create.content.trains.graph.TrackEdge> path,
+                                         double fromFraction, double toFraction) { return false; }
         default TrainSignal signalForTrain(PhysicalSignalSample sample) { return null; }
         default boolean toggleEmergency(ServerLevel level, BlockPos pos) { return false; }
         /**
@@ -47,7 +49,12 @@ public final class SignalRuntimeAccess {
     public record Source(String key,String label,java.util.List<Vec> line) {}
     public record Vec(double x,double y,double z) {}
     public record Indication(int power,String destination) {}
-    public record TrainSignal(String sectionId, int power) {}
+    public record TrainSignal(String sectionId, int power, String couplingTarget) {
+        public static final double COUPLING_KMH = 5;
+        public TrainSignal(String sectionId, int power) { this(sectionId, power, ""); }
+        public boolean coupling() { return power == 6 && !couplingTarget.isEmpty(); }
+        public boolean permitsMovement() { return power == 0 || power == 3 || power == 6; }
+    }
 
     private static final Provider DEFAULT_PROVIDER = new Provider() {
         @Override public String bindTrack(ServerLevel level, BlockPos clicked) { return null; }

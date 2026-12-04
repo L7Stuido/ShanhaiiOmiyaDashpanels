@@ -210,10 +210,10 @@ public final class TrainControlNetwork {
                     || CabOutputAuthority.arm(level, sourceController, sourceModules));
             var allCars=component.stream().map(vehicles::get).filter(Objects::nonNull).toList();
             var connected=allCars.stream().filter(v->v.isolated.isEmpty()).toList();
-            updateAts(level,armed?sourceController:null,connected,allCars,component.size()==allCars.size());
+            updateAts(level,armed?sourceController:null,sourceModules,connected,allCars,component.size()==allCars.size());
             for(String vehicleId:component){
                 var vehicle=vehicles.get(vehicleId);
-                if(vehicle!=null&&!vehicle.isolated.isEmpty())updateAts(level,null,List.of(vehicle),List.of(vehicle),true);
+                if(vehicle!=null&&!vehicle.isolated.isEmpty())updateAts(level,null,List.of(),List.of(vehicle),List.of(vehicle),true);
             }
             if (sourceController != null) activeTransmitters.add(ModuleInstanceKey.of(sourceController));
             /*
@@ -345,7 +345,24 @@ public final class TrainControlNetwork {
         com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.tick(level);
         com.shanhaii.omiyadashpanels.operations.TimetableRecorder.tick(level);
     }
-    private static void updateAts(ServerLevel level,TrainControlModule lead,List<Vehicle> cars,List<Vehicle> consist,boolean complete){
+    private static boolean observeBrakeHandles(TrainControlModule desk, List<Module> modules) {
+        var previous = desk.atsBrakePositions;
+        previous.keySet().retainAll(modules);
+        boolean applied = false;
+        for (var m : modules) {
+            int position;
+            if (m instanceof MNotchControllerModule notch && !notch.isThrottle()) position = notch.getAnalog();
+            else if (m instanceof MultiValveModule valve) position = valve.getAnalog();
+            else if (m instanceof SingleValveModule valve) position = valve.getAnalog();
+            else continue;
+            Integer old = previous.put(m, position);
+            if (old == null || position == old) continue;
+            if (m instanceof MNotchControllerModule) applied |= position > old;
+            else applied |= position == (m instanceof MultiValveModule ? 13 : 11);
+        }
+        return applied;
+    }
+    private static void updateAts(ServerLevel level,TrainControlModule lead,List<Module> handles,List<Vehicle> cars,List<Vehicle> consist,boolean complete){
         var desks=cars.stream().flatMap(v->v.controllers.stream()).toList();
         if(desks.isEmpty())return;
         boolean confirm=false,reset=false;
@@ -382,9 +399,16 @@ public final class TrainControlNetwork {
             stopped &= body!=null&&dev.ryanhcode.sable.Sable.HELPER.getVelocity(level,body,m.getParentPos().getCenter()).length()<.05;
         }
         var leadBody=lead==null?null:CouplingPanels.body(lead);
-        boolean moving=leadBody!=null&&dev.ryanhcode.sable.Sable.HELPER.getVelocity(level,leadBody,lead.getParentPos().getCenter()).length()>=.05;
-        if(protection.tick(enabled,signal,moving,bypass,located,confirm,reset,stopped,consist.stream().flatMap(v->v.controllers.stream()).anyMatch(TrainControlModule::emergencyInput)))
+        double speed=leadBody==null?0:dev.ryanhcode.sable.Sable.HELPER.getVelocity(level,leadBody,lead.getParentPos().getCenter()).length();
+        boolean moving=speed>=.05;
+        boolean applied=enabled && observeBrakeHandles(lead, handles);
+        if(protection.tick(enabled,signal,moving,bypass,located,confirm,reset,stopped,consist.stream().flatMap(v->v.controllers.stream()).anyMatch(TrainControlModule::emergencyInput),applied,speed*3.6))
             desk.parentBlockEntity.setChanged();
+        if (enabled && protection.takeChime()) {
+            var point = CouplingPanels.worldPoint(lead);
+            level.playSound(null,point.x,point.y,point.z,cn.wanggong.railbrakes.registry.ModSounds.ATSWARN_START.get(),
+                    net.minecraft.sounds.SoundSource.BLOCKS,1,1);
+        }
         for(var c:desks)if(c!=desk&&c.protection.copyFrom(protection))c.parentBlockEntity.setChanged();
     }
     private static void releaseReceiver(Module target) {

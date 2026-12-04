@@ -56,13 +56,13 @@ public class DrivingExecutionSmoke {
             control.traction(new com.shanhaii.dashpanels.reverser.traction.TractionSettings(true,6400000,300000,180,240,2.5,.24,3));
             automaticField.setBoolean(control,true);
             check(!control.atsEnabled(),"unwired ATS defaults off");
-            for(int aspectCode : List.of(-1,6)) {
+            for(int aspectCode : List.of(-1,9)) {
                 aspect[0]=aspectCode;
                 execute.invoke(null,level,ops,run,control,modules,new RailPosition(body.getUniqueId(),graph,feeder,75,0),throttle,brake,reverse);
                 var frame=AutomaticDriving.directCommand(control);
                 check(frame!=null&&frame.request()>0&&frame.brakeDemand()==0,"ATS off permits direct traction on missing or red signal");
             }
-            aspect[0]=4;
+            aspect[0]=6;
             var approach=new RailPosition(body.getUniqueId(),graph,feeder,0,8);
             execute.invoke(null,level,ops,run,control,modules,approach,throttle,brake,reverse);
             check(AutomaticDriving.directCommand(control).request()>0,"ATS off permits acceleration above the caution limit");
@@ -70,7 +70,9 @@ public class DrivingExecutionSmoke {
             check(control.atsEnabled(),"ATS enable accepts a sustained nonzero input");
             execute.invoke(null,level,ops,run,control,modules,approach,throttle,brake,reverse);
             check(AutomaticDriving.directCommand(control).brakeDemand()>0,"switching on applies the caution speed limit");
-            aspect[0]=6;
+            execute.invoke(null,level,ops,run,control,modules,new RailPosition(body.getUniqueId(),graph,feeder,75,0),throttle,brake,reverse);
+            check(!run.state.equals("BLOCKED") && AutomaticDriving.directCommand(control).request()>0,"energized ATS permits traction below the ordinary yellow limit");
+            aspect[0]=9;
             execute.invoke(null,level,ops,run,control,modules,new RailPosition(body.getUniqueId(),graph,feeder,75,0),throttle,brake,reverse);
             check(run.state.equals("BLOCKED")&&AutomaticDriving.directCommand(control).brakeDemand()>0,"energized ATS stops direct automation at red");
             control.setValues((name,sink)->{if(name.equals(TrainControlModule.ATS_ENABLE))sink.setAnalog(0);});
@@ -89,11 +91,11 @@ public class DrivingExecutionSmoke {
             check(run.step==1&&reverse.getAnalog()==15,"charged origin selects forward and advances actual action: "+run.state+" / "+run.reason+" / "+com.shanhaii.omiyadashpanels.cab.CabTelemetry.sample("air",gauge).readings()+" / reverse="+reverse.getAnalog());
             execute.invoke(null,level,ops,run,control,modules,new RailPosition(body.getUniqueId(),graph,edge,22,0),throttle,brake,reverse);
             check(throttle.getPosition()>0&&brake.getPosition()==8,"clear signal and released brakes permit traction");
-            aspect[0]=6;execute.invoke(null,level,ops,run,control,modules,new RailPosition(body.getUniqueId(),graph,edge,25,2),throttle,brake,reverse);
+            aspect[0]=9;execute.invoke(null,level,ops,run,control,modules,new RailPosition(body.getUniqueId(),graph,edge,25,2),throttle,brake,reverse);
             check(throttle.getPosition()==0&&brake.getPosition()<8&&run.state.equals("BLOCKED"),"restrictive signal removes traction and commands braking");aspect[0]=0;
             execute.invoke(null,level,ops,run,control,modules,new RailPosition(body.getUniqueId(),graph,edge,50,0),throttle,brake,reverse);
             check(run.step==1&&run.state.equals("DWELL"),"early stop waits for schedule and minimum dwell");ops.tickWorld(23);
-            aspect[0]=6;execute.invoke(null,level,ops,run,control,modules,new RailPosition(body.getUniqueId(),graph,edge,50,0),throttle,brake,reverse);
+            aspect[0]=9;execute.invoke(null,level,ops,run,control,modules,new RailPosition(body.getUniqueId(),graph,edge,50,0),throttle,brake,reverse);
             check(run.step==1&&run.actual.size()==1&&run.state.equals("BLOCKED"),"red departure signal cannot record a departure");aspect[0]=0;
             execute.invoke(null,level,ops,run,control,modules,new RailPosition(body.getUniqueId(),graph,edge,50,0),throttle,brake,reverse);
             check(run.step==2&&run.actual.size()==2,"verified stop records arrival and departure once");ops.tickWorld(34);

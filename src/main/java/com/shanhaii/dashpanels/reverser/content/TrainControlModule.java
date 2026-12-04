@@ -51,11 +51,17 @@ public final class TrainControlModule extends TransformableModule implements IMu
     public final CabAtsProtection protection=new CabAtsProtection();
     public static final String ATS_CONFIRM="ats_confirm", ATS_RESET="ats_reset", ATS_ENABLE="ats_enable";
     private boolean atsEnabled;
+    final java.util.Map<moth.boxxed.panels.api.module.Module,Integer> atsBrakePositions = new java.util.IdentityHashMap<>();
     public boolean atsEnabled(){return atsEnabled;}
     private void atsEnable(boolean powered){
         if (atsEnabled == powered) return;
         atsEnabled = powered;
-        if (!powered) ats.load(new CompoundTag());
+        if (powered) protection.powerOn();
+        else {
+            ats.load(new CompoundTag());
+            atsBrakePositions.clear();
+            protection.switchOff();
+        }
     }
     private boolean confirmHigh, resetHigh, confirmPressed, resetPressed;
     public boolean internalAts(){return internalAts;}

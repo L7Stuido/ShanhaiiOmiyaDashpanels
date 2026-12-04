@@ -157,10 +157,19 @@ public class StationRouteService {
                 path.add(new DirectedEdge(graph,e.node1,e.node2,e));
             var ids=path.stream().map(d->RailIds.edge(d.edge())).toList();
             String owner="run:"+run.id;
-            var reserved=data.routesForStation(station.id()).stream().filter(r->r.source().equals(owner)
-                    && java.util.Collections.indexOfSubList(r.pathEdgeIds(),ids)>=0).findFirst();
+            var operation=run.nextOperation();
+            var reserved=data.routesForStation(station.id()).stream().filter(r -> {
+                boolean manualCoupling = r.source().equals("coupling") && station.id().equals(operation.stationId())
+                        && operation.action()==com.shanhaii.omiyadashpanels.operations.RailwayOperations.Action.ATTACH
+                        && (operation.trackId()==null || operation.trackId().equals(r.trackId()))
+                        && !r.couplingTarget().isEmpty() && r.couplingTarget().equals(couplingTrain)
+                        && !r.occupyingTrainId().isEmpty() && r.occupyingTrainId().equals(trainId);
+                if (!r.source().equals(owner) && !manualCoupling || r.phase().equals("delay")) return false;
+                return java.util.Collections.indexOfSubList(r.pathEdgeIds(),ids)>=0
+                        && path.stream().allMatch(d -> r.permits(RailIds.edge(d.edge()),RailIds.node(d.to())));
+            }).findFirst();
             if(reserved.isPresent()){
-                REQUESTED.computeIfAbsent(data,key->new HashMap<>()).put(reserved.get().id(),tick);
+                if (reserved.get().source().equals(owner)) REQUESTED.computeIfAbsent(data,key->new HashMap<>()).put(reserved.get().id(),tick);
                 continue;
             }
             var step=run.route.steps().get(run.step);
@@ -170,13 +179,13 @@ public class StationRouteService {
                     approach!=null && !step.approachId().equals(approach))
                 throw new RouteBlocked("实际进路入口与始发点指定入口不一致",ids.getFirst(),"",station.id(),"");
             var tracks=station.tracks().stream().filter(t->t.edgeIds().stream().anyMatch(ids::contains)).toList();
-            UUID track=station.id().equals(step.stationId())?step.trackId():null;
+            UUID track=station.id().equals(operation.stationId())?operation.trackId():null;
             if(track==null && tracks.size()==1) track=tracks.getFirst().id();
             // A through/departure route can run entirely between boundary edges.
             UUID entry=approach!=null?approach:UUID.nameUUIDFromBytes(ids.getFirst().getBytes(java.nio.charset.StandardCharsets.UTF_8));
             UUID goal=track!=null?track:UUID.nameUUIDFromBytes(ids.getLast().getBytes(java.nio.charset.StandardCharsets.UTF_8));
             reserve(data,station.id(),entry,goal,owner,tick,planFor(path),trainId,true,
-                    station.id().equals(step.stationId()) && step.action()==com.shanhaii.omiyadashpanels.operations.RailwayOperations.Action.ATTACH,couplingTrain,null,null);
+                    station.id().equals(operation.stationId()) && operation.action()==com.shanhaii.omiyadashpanels.operations.RailwayOperations.Action.ATTACH,couplingTrain,null,null);
         }
     }
 

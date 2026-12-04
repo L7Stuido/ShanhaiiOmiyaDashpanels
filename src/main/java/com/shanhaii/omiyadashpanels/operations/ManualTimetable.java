@@ -37,7 +37,9 @@ public final class ManualTimetable {
         double speed=Math.abs(p.speed());
         boolean reverseDeparture=run.arrived>=0 && step.action()==RailwayOperations.Action.REVERSE;
         // On departure from a reversing stop, measure the axle in its original arrival orientation.
-        Double distance=distance(p,data,step);
+        var ahead=TrackPath.forward(p,100000,data);
+        if(c.atsEnabled() && c.internalAts()) warnApproachingStop(c,run,p,ahead,ops);
+        Double distance=distance(p,data,step,ahead);
         if(reverseDeparture && distance==null){
             var inbound=TrackPath.reversed(p);
             if(inbound!=null)distance=distance(inbound,data,step);
@@ -82,6 +84,32 @@ public final class ManualTimetable {
         AutomaticDriving.state(ops,run,"MANUAL",reason);
         if(ready){ops.completeAction(run.id,run.actionId(),run.step);forget(run);}
     }
+    private static void warnApproachingStop(TrainControlModule cab, RailwayOperations.Run run, RailPosition p,
+                                            TrackPath.Scan ahead, RailwayOperations ops) {
+        int index = run.step;
+        while (index < run.route.steps().size() && run.route.steps().get(index).action()==RailwayOperations.Action.PASS) index++;
+        if (index==run.route.steps().size() || index==run.step && run.arrived>=0) return;
+        var stop = run.route.steps().get(index);
+        if (stop.action()==RailwayOperations.Action.ORIGIN || stop.action()==RailwayOperations.Action.LOOP
+                || stop.stationId()==null && stop.station().isBlank()) return;
+        var action = run.actionId(index);
+        if (action.equals(run.warnedStop)) return;
+        var path = new ArrayList<TrackEdge>();
+        for (var segment : ahead.segments()) {
+            path.add(segment.edge());
+            if (!segment.id().equals(stop.edgeId()) || !segment.from().equals(stop.fromNodeId())) continue;
+            if (segment.distance(stop.position(),stop.fromNodeId())<=0) return;
+            if (jp.omiyalab.omiyasignals.SignalRuntimeAccess.provider().withinOneSection(path,
+                    p.position()/p.edge().getLength(),stop.position())) {
+                var station = stop.stationId()==null ? null : DispatchSavedData.get(cab.parentBlockEntity.getLevel().getServer()).getStation(stop.stationId());
+                cab.protection.approachingStop(station==null ? stop.station() : station.name());
+                cab.parentBlockEntity.setChanged();
+                run.warnedStop=action;
+                ops.setDirty();
+            }
+            return;
+        }
+    }
     private static boolean crossed(double before,double after,double speed){
         return before>=0 && after<=0 && before>after && speed>=.05 && before-after<=Math.max(2,speed*.1+1);
     }
@@ -91,7 +119,9 @@ public final class ManualTimetable {
         return station!=null&&station.tracks().stream().anyMatch(t->t.id().equals(step.trackId())&&t.edgeIds().contains(RailIds.edge(current)));
     }
     private static Double distance(RailPosition p,DispatchSavedData signals,RailwayOperations.Step step){
-        var ahead=TrackPath.forward(p,100000,signals);
+        return distance(p,signals,step,TrackPath.forward(p,100000,signals));
+    }
+    private static Double distance(RailPosition p,DispatchSavedData signals,RailwayOperations.Step step,TrackPath.Scan ahead){
         Double d=TrackPath.distance(ahead,step.edgeId(),step.fromNodeId(),step.position(),true);
         if(d!=null)return d;
         var reverse=TrackPath.reversed(p);

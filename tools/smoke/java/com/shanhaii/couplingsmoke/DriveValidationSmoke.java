@@ -148,6 +148,66 @@ public final class DriveValidationSmoke {
     }
 
     @GameTest(template="empty",timeoutTicks=100)
+    public static void startup_valve_service_detents(GameTestHelper h) throws Throwable {
+        var body=CouplingSmoke.body(h,2);
+        try {
+            var panel=CouplingExtensionsSmoke.panel(body,0);
+            var desk=CouplingSmoke.module(panel,ReverserModules.TRAIN_CONTROL.get(),"master",0);
+            var multi=CouplingSmoke.module(panel,ReverserModules.MULTIVALVE.get(),"auto valve",3);
+            var single=CouplingSmoke.module(panel,ReverserModules.SINGLEVALVE.get(),"independent valve",6);
+            multi.setItem(0,com.shanhaii.dashpanels.reverser.index.ReverserItems.MULTIVALVE_CONTROLLER.get().getDefaultInstance());
+            single.setItem(0,com.shanhaii.dashpanels.reverser.index.ReverserItems.SINGLEVALVE_CONTROLLER.get().getDefaultInstance());
+            var observe=com.shanhaii.dashpanels.reverser.content.TrainControlNetwork.class.getDeclaredMethod("observeBrakeHandles",
+                    com.shanhaii.dashpanels.reverser.content.TrainControlModule.class,java.util.List.class);
+            observe.setAccessible(true);
+            for (Module handle:java.util.List.of(multi,single)) {
+                var lookup=java.lang.invoke.MethodHandles.privateLookupIn(handle.getClass(),java.lang.invoke.MethodHandles.lookup());
+                var set=lookup.findVirtual(handle.getClass(),"applyClientInteractionState",
+                        java.lang.invoke.MethodType.methodType(void.class,int.class,boolean.class,boolean.class));
+                var one=java.util.List.of(handle);
+                set.invoke(handle,1,true,false);
+                check(!(boolean)observe.invoke(null,desk,one),"an already-held service detent needs a fresh application");
+                set.invoke(handle,2,true,false);
+                check(!(boolean)observe.invoke(null,desk,one),"lap does not complete startup");
+                set.invoke(handle,0,true,false);
+                check(!(boolean)observe.invoke(null,desk,one),"valve emergency detent is distinct from service");
+                set.invoke(handle,1,true,false);
+                check((boolean)observe.invoke(null,desk,one),"entering the service detent counts");
+                check(!(boolean)observe.invoke(null,desk,one),"a held valve counts once");
+            }
+        } finally {
+            dev.ryanhcode.sable.api.sublevel.SubLevelContainer.getContainer(h.getLevel()).removeSubLevel(body,
+                    dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason.REMOVED);
+        }
+        h.succeed();
+    }
+    @GameTest(template="empty",timeoutTicks=100)
+    public static void advisory_yellow_startup_and_target_speed(GameTestHelper h) {
+        var ats=new com.shanhaii.dashpanels.reverser.content.CabAtsProtection();
+        var caution=new jp.omiyalab.omiyasignals.SignalRuntimeAccess.TrainSignal("Y",6);
+        var shunt=new jp.omiyalab.omiyasignals.SignalRuntimeAccess.TrainSignal("Y",6,"parked");
+        ats.tick(true,caution,true,false,true,true,false,false,false,true,20);
+        check(ats.needsStartupBrake() && ats.description().contains("黄灯警告") && !ats.cutTraction(),"first sample cannot acknowledge startup or yellow");
+        for(int tick=0;tick<200;tick++)ats.tick(true,caution,true,false,true,false,false,false,false);
+        check(!ats.cutTraction() && !ats.tripped(),"unconfirmed ordinary yellow remains advisory");
+        ats.tick(true,caution,true,false,true,true,false,false,false);
+        check(ats.needsStartupBrake() && !ats.description().contains("黄灯警告"),"confirmation alone only clears yellow");
+        ats.tick(true,caution,true,false,true,true,false,false,false,true,20);
+        check(ats.description().contains("启动检查"),"simultaneous brake and confirm cannot complete startup");
+        ats.tick(true,caution,true,false,true,true,false,false,false);
+        check(!ats.description().contains("启动检查") && !ats.description().contains("黄灯警告"),"subsequent confirm completes startup without retrigger");
+        ats.tick(true,shunt,true,false,true,false,false,false,false,false,5.1);
+        check(ats.cutTraction() && !ats.tripped(),"target-specific shunt withholds traction above five km/h");
+        ats.tick(true,shunt,true,false,true,false,false,false,false,false,4);
+        check(!ats.cutTraction() && !ats.description().contains("黄灯警告"),"shunting resumes below limit");
+        ats.tick(true,caution,true,false,true,false,false,false,false);
+        check(ats.description().contains("黄灯警告"),"ordinary yellow on same rail retriggers when shunt authority ends");
+        ats.switchOff();
+        ats.tick(true,caution,false,false,true,false,false,true,false);
+        check(ats.needsStartupBrake(),"each new startup requires a fresh application");
+        h.succeed();
+    }
+    @GameTest(template="empty",timeoutTicks=100)
     public static void cab_ats_timer_and_vehicle_migration(GameTestHelper h){
         var ats=new com.shanhaii.dashpanels.reverser.content.CabAtsProtection();
         var red=new jp.omiyalab.omiyasignals.SignalRuntimeAccess.TrainSignal("A",9);

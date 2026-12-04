@@ -55,6 +55,9 @@ public class OmiyaServerRuntime {
             public SignalRuntimeAccess.SignalProblem diagnose(PhysicalSignalSample sample) {
                 return sample==null||sample.edgeId()==null ? SignalRuntimeAccess.Provider.super.diagnose(sample) : snapshots.signalSections().diagnose(sample);
             }
+            public boolean withinOneSection(java.util.List<com.simibubi.create.content.trains.graph.TrackEdge> path, double from, double to) {
+                return snapshots.signalSections().withinOneSection(path, from, to);
+            }
             public SignalRuntimeAccess.TrainSignal signalForTrain(PhysicalSignalSample sample) { return snapshots.signalSections().signalForTrain(sample); }
             public boolean toggleEmergency(ServerLevel level, BlockPos pos) {
                 java.util.UUID id = emergencyId(level, pos);

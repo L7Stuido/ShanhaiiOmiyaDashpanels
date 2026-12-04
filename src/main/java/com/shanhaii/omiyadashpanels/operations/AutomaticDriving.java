@@ -212,7 +212,8 @@ public final class AutomaticDriving {
         try {
             planned=plannedEdges(ops,run,position,modules,throttle,brake,reverser,controller,level.getGameTime());
             var sample=jp.omiyalab.omiyasignals.compat.PhysicalSignalBridge.sample(level,controller.getParentPos());
-            var couplingEnd=step.action()==RailwayOperations.Action.ATTACH?VehicleEnds.resolve(level,step.targetEndId()):null;
+            var operation=run.nextOperation();
+            var couplingEnd=operation.action()==RailwayOperations.Action.ATTACH?VehicleEnds.resolve(level,operation.targetEndId()):null;
             var targetSample=couplingEnd==null?null:jp.omiyalab.omiyasignals.compat.PhysicalSignalBridge.sample(level,couplingEnd.port().module().getParentPos());
             ROUTES.lineAutomatic(signals,position.graph(),planned,run,level.getGameTime(),sample==null?"":sample.trainId(),
                     Math.max(120,position.speed()*position.speed()/(2*controller.serviceDeceleration.get())+45),position.position(),
@@ -237,9 +238,17 @@ public final class AutomaticDriving {
             if(Set.of("CHARGE","DONE").contains(run.operationStage)&&!departurePermitted(level,ops,run,controller,throttle,brake,authority)){AutomaticCoupling.hold(level,ops,run);return;}
             var result=AutomaticCoupling.tick(level,ops,run,step);
             if(result.approach()) {
+                var shuntSignal = controller.atsEnabled() ? observedSignal(level,controller,authority) : null;
+                if (shuntSignal != null && shuntSignal.coupling()) {
+                    var target = VehicleEnds.resolve(level,step.targetEndId());
+                    var sample = target == null ? null : jp.omiyalab.omiyasignals.compat.PhysicalSignalBridge.sample(level,target.port().module().getParentPos());
+                    if (sample == null || !shuntSignal.couplingTarget().equals(sample.trainId())) {
+                        halt(controller,throttle,brake);state(ops,run,"BLOCKED","连挂许可指定的车辆与时刻表目标不符");return;
+                    }
+                }
                 if(!signalPermits(level,ops,run,controller,authority)){signalStop(level,ops,run,controller,throttle,brake,authority);return;}
                 if(distance<-.75||!AutomaticCoupling.approachAligned(level,step,position)){halt(controller,throttle,brake);state(ops,run,"BLOCKED","调车接近方向未对准，或已越过连挂点");return;}
-                if(directMode)direct(controller,0,speed>.3?.3:0,run.reversalTarget==null?travelDirection(reverser):run.reversalTarget);
+                if(directMode)direct(controller,speed<.15?.3/(controller.traction().maxKmh()/3.6):0,speed>.3?.3:0,run.reversalTarget==null?travelDirection(reverser):run.reversalTarget);
                 else if(speed>.3)commandBrake(brake,.3,false);else {commandBrake(brake,0,false);if(charged(modules)&&speed<.15)CouplingControls.command(throttle,1);}
             }else if(!run.operationStage.equals("CHARGE")&&!run.operationStage.equals("DONE")) {
                 if(directMode)direct(controller,0,1,run.reversalTarget==null?travelDirection(reverser):run.reversalTarget);else commandBrake(brake,1,false);
@@ -312,7 +321,8 @@ public final class AutomaticDriving {
         if(!directMode&&pressure[0]<300){CouplingControls.command(throttle,0);commandBrake(brake,1,true);state(ops,run,"FAULT","制动管压力异常降低，请检查断管与紧急制动");return;}
         double limit=step.speedLimit()/3.6;
         int signalPower=signal==null?0:signal.power();
-        if(signalPower>=4)limit=Math.min(limit,25/3.6);else if(signalPower>=3)limit=Math.min(limit,45/3.6);
+        if(signal!=null && signal.coupling())limit=Math.min(limit,SignalRuntimeAccess.TrainSignal.COUPLING_KMH/3.6);
+        else if(signalPower>=4)limit=Math.min(limit,25/3.6);else if(signalPower>=3)limit=Math.min(limit,45/3.6);
         double maxBrake=controller.serviceDeceleration.get();
         double plannedBrake=directMode?.85*maxBrake:maxBrake;
         boolean passPoint=step.action()==RailwayOperations.Action.PASS;
@@ -476,7 +486,7 @@ public final class AutomaticDriving {
         if(!controller.atsEnabled())return true;
         var signal=observedSignal(level,controller,sample);
         boolean bypass=ops.permitsMissing(run,sample,signal);
-        return signal!=null?signal.power()<6:bypass;
+        return signal!=null?signal.permitsMovement():bypass;
     }
     private static void signalStop(ServerLevel level,RailwayOperations ops,RailwayOperations.Run run,TrainControlModule controller,Module throttle,Module brake,jp.omiyalab.omiyasignals.compat.PhysicalSignalSample sample){
         halt(controller,throttle,brake);

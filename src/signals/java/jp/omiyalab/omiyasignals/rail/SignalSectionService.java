@@ -29,6 +29,9 @@ public final class SignalSectionService {
     private final Map<UUID, SignalSection> sections = new LinkedHashMap<>();
     private DispatchSavedData data;
     private Map<String, Map<String, TrainOccupancy.Extent>> traffic = Map.of();
+    private record DirectedSpan(UUID section, double start, double end) {}
+    private record DirectionKey(String edge, String heading) {}
+    private final Map<DirectionKey,List<DirectedSpan>> spansByDirection = new HashMap<>();
     private boolean topologyChanged;
     private List<StationZone> stationZones = List.of();
     private List<StationZone> smallestZonesFirst = List.of();
@@ -264,12 +267,14 @@ public final class SignalSectionService {
             smallestZonesFirst = zones.stream().sorted(Comparator.comparingDouble(StationZone::area)
                     .thenComparing(StationZone::id)).toList();
         }
+        boolean spansChanged = topologyChanged;
         Set<UUID> live = new HashSet<>();
         for (SignalSection section : saved.signalSections()) {
             live.add(section.id());
             SignalSection previous = sections.put(section.id(), section);
             boolean routeChanged = topologyChanged || !section.equals(previous);
             if (routeChanged) {
+                spansChanged = true;
                 paths.remove(section.id());
                 try { paths.put(section.id(), directedPath(section)); }
                 catch (IllegalArgumentException ignored) { /* Missing topology is restrictive. */ }
@@ -289,7 +294,8 @@ public final class SignalSectionService {
         }
         topologyChanged = false;
         sections.keySet().retainAll(live);
-        paths.keySet().retainAll(live);
+        spansChanged |= paths.keySet().retainAll(live);
+        if (spansChanged) rebuildDirectedSpans();
         stationOwners.keySet().retainAll(live);
         Map<String, Map<String, TrainOccupancy.Extent>> byEdge = new HashMap<>();
         for (var train : Create.RAILWAYS.trains.values()) {
@@ -494,21 +500,77 @@ public final class SignalSectionService {
         return selected == null ? null : selected.id().toString();
     }
 
+    private void rebuildDirectedSpans() {
+        spansByDirection.clear();
+        paths.forEach((id, steps) -> {
+            for (var step : steps) {
+                addSpan(id, step);
+                if (sections.get(id).bidirectional()) addSpan(id, new Step(step.edge, step.to, step.from));
+            }
+        });
+        spansByDirection.values().forEach(list -> list.sort(Comparator.comparingDouble(DirectedSpan::start)));
+    }
+
+    private void addSpan(UUID id, Step step) {
+        var key = new DirectionKey(step.edge.id, step.heading());
+        double lo = step.increasing() ? step.low() : 1-step.high();
+        double hi = step.increasing() ? step.high() : 1-step.low();
+        spansByDirection.computeIfAbsent(key, unused -> new ArrayList<>()).add(new DirectedSpan(id, lo, hi));
+    }
+
+    /** The stop is in this block or the immediately following block along the selected turnout path. */
+    public boolean withinOneSection(List<TrackEdge> path, double fromFraction, double toFraction) {
+        UUID previous = null;
+        int count = 0;
+        for (int i=0; i<path.size(); i++) {
+            var edge = path.get(i);
+            var key = new DirectionKey(RailIds.edge(edge), RailIds.node(edge.node2));
+            double start = i==0 ? fromFraction : 0;
+            double end = i==path.size()-1 ? toFraction : 1;
+            if (start > end) return false;
+            double covered = start;
+            for (var span : spansByDirection.getOrDefault(key,List.of())) {
+                double a = Math.max(start, span.start), b = Math.min(end, span.end);
+                if (b <= a) continue;
+                if (Math.abs(a-covered)>1e-8) return false;
+                if (!span.section.equals(previous) && ++count>2) return false;
+                previous = span.section;
+                covered = b;
+            }
+            if (covered < end-1e-8) return false;
+        }
+        return count>0;
+    }
+
     public SignalRuntimeAccess.TrainSignal signalForTrain(PhysicalSignalSample sample) {
         if (sample == null || sample.edgeId() == null) return null;
         var matching=matchingSections(sample);
         if (matching.size() != 1) return null;
         SignalSection section = matching.getFirst();
-        return new SignalRuntimeAccess.TrainSignal(section.id().toString(), trainPower(section,sample));
+        return trainSignal(section, sample);
     }
 
-    private int trainPower(SignalSection section, PhysicalSignalSample sample) {
+    private SignalRuntimeAccess.TrainSignal trainSignal(SignalSection section, PhysicalSignalSample sample) {
+        String id = section.id().toString();
         var route=data.activeStationRoutes().values().stream().filter(r -> r.permits(sample.edgeId(),sample.headingNodeId()))
                 .filter(r -> r.terminal()==null || !r.terminal().edge().equals(sample.edgeId())
                         || Double.isFinite(sample.fraction()) && !r.terminal().passed(sample.fraction(),sample.headingNodeId()))
                 .filter(r -> !r.phase().equals("delay") && (r.occupyingTrainId().isEmpty() || r.occupyingTrainId().equals(sample.trainId())))
                 .findFirst();
-        if(route.isPresent()) return routePower(route.get(),sample.edgeId(),sample.trainId());
+        if (route.isPresent()) {
+            var active = route.get();
+            int power = routePower(active, sample.edgeId(), sample.trainId());
+            if (power == 6 && !active.couplingTarget().isEmpty()) {
+                var station = data.getStation(active.stationId());
+                boolean present = station != null && station.tracks().stream()
+                        .filter(track -> track.id().equals(active.trackId())).flatMap(track -> track.edgeIds().stream())
+                        .anyMatch(edge -> traffic.getOrDefault(edge, Map.of()).containsKey(active.couplingTarget()));
+                if (!present || !sample.trainId().equals(active.occupyingTrainId()) || sample.trainId().equals(active.couplingTarget()))
+                    return new SignalRuntimeAccess.TrainSignal(id, 9);
+                return new SignalRuntimeAccess.TrainSignal(id, 6, active.couplingTarget());
+            }
+            return new SignalRuntimeAccess.TrainSignal(id, power);
+        }
         boolean controlled = section.bidirectional() || data.activeStationRoutes().values().stream()
                 .anyMatch(r -> r.pathEdgeIds().contains(sample.edgeId()));
         if (!controlled) {
@@ -527,7 +589,7 @@ public final class SignalSectionService {
                 }
             }
         }
-        return controlled ? 9 : power(section.id(),sample.trainId());
+        return new SignalRuntimeAccess.TrainSignal(id, controlled ? 9 : power(section.id(),sample.trainId()));
     }
 
     private int routePower(jp.omiyalab.omiyasignals.model.ActiveStationRoute route,String start,String train) {

@@ -61,9 +61,17 @@ public final class RailwayOperations extends SavedData {
         public long lastObserved=-1;
         public boolean paused;
         public boolean ignoreMissingSignal;public UUID manualArrivalAction;
+        public UUID warnedStop;
         public String bypassEdge="";
         public List<ActionResult> actual=new ArrayList<>();
-        public UUID actionId(){return UUID.nameUUIDFromBytes((id+":"+cycle+":"+step).getBytes(java.nio.charset.StandardCharsets.UTF_8));}
+        public UUID actionId(){return actionId(step);}
+        public UUID actionId(int index){return UUID.nameUUIDFromBytes((id+":"+cycle+":"+index).getBytes(java.nio.charset.StandardCharsets.UTF_8));}
+        /** PASS points describe the track leading to the next scheduled operation. */
+        public Step nextOperation() {
+            int index = step;
+            while (index+1 < route.steps().size() && route.steps().get(index).action()==Action.PASS) index++;
+            return route.steps().get(index);
+        }
         public boolean departureDue(long now){
             return arrived>=0 && (pathOnly || now>=Math.max(plannedDeparture(),arrived+route.steps.get(step).minimumDwell()));
         }
