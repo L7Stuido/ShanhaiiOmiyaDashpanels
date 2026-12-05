@@ -7,17 +7,17 @@ sourceSets {
                     '**/DrivingExecutionSmoke.java', '**/SignalIntervalSmoke.java', '**/GameWebTransportSmoke.java', '**/ModuleGizmoPreview.java', '**/WaysideNightTrial.java', '**/WaysideInterlockSmoke.java'
         }
         if (providers.gradleProperty('deskDisplayTrial').isPresent()) java.include '**/DeskDisplayTrial.java'
-        if (providers.gradleProperty('threeStationTrial').isPresent()) java.include '**/ThreeStationTrial.java'
-        if (providers.gradleProperty('atsCouplingTrial').isPresent()) java.include '**/AtsCouplingTrial.java','**/ThreeStationTrial.java'
+        if (providers.gradleProperty('threeStationTrial').isPresent()) java.include '**/ThreeStationTrial.java', '**/PlatformDoorTrial.java'
+        if (providers.gradleProperty('atsCouplingTrial').isPresent()) java.include '**/AtsCouplingTrial.java','**/ThreeStationTrial.java','**/PlatformDoorTrial.java'
         if (providers.gradleProperty('yardBrowserTrial').isPresent()) java.include '**/YardBrowserTrial.java'
-        if (providers.gradleProperty('yardSignalsTrial').isPresent()) java.include '**/YardCabTrial.java', '**/ThreeStationTrial.java','**/YardSignalsTrial.java'
+        if (providers.gradleProperty('yardSignalsTrial').isPresent()) java.include '**/YardCabTrial.java', '**/ThreeStationTrial.java','**/PlatformDoorTrial.java','**/YardSignalsTrial.java'
         // The graphical panel/BP preview does not depend on the cab-scope fixture.
         // Keep its stale region-file fixture out of this focused client compile.
         if (providers.gradleProperty('panelPickingPreview').isPresent() || providers.gradleProperty('bpInteractionPreview').isPresent()) java.exclude '**/CabScopeSmoke.java'
         if (providers.gradleProperty('panelPickingPreview').isPresent()) java.include '**/PanelPickingPreview.java', '**/Interaction196Preview.java', '**/Hose197Preview.java', '**/Electronic197Preview.java', '**/BpEditorPreview.java', '**/ModuleGizmoPreview.java', '**/CouplingSmoke.java'
         if (providers.gradleProperty('bpInteractionPreview').isPresent()) java.exclude '**/*Smoke.java'
         if (providers.gradleProperty('bpInteractionPreview').isPresent()) java.include '**/BpInteractionPreview.java'
-        if (!providers.gradleProperty('threeStationTrial').isPresent() && !providers.gradleProperty('yardSignalsTrial').isPresent() && !providers.gradleProperty('atsCouplingTrial').isPresent()) java.exclude '**/ThreeStationTrial.java', '**/ThreeStationClient.java', '**/YardTrial.java'
+        if (!providers.gradleProperty('threeStationTrial').isPresent() && !providers.gradleProperty('yardSignalsTrial').isPresent() && !providers.gradleProperty('atsCouplingTrial').isPresent()) java.exclude '**/PlatformDoorTrial.java', '**/ThreeStationTrial.java', '**/ThreeStationClient.java', '**/YardTrial.java'
         if (!providers.gradleProperty('electricCouplerJar').isPresent()) java.exclude '**/ElectricCouplerSmoke.java'
         if (!providers.gradleProperty('photomancySmoke').isPresent()) java.exclude '**/PhotomancySmoke.java', '**/VehiclePackPreview.java'
         if (!providers.gradleProperty('railwaySmoke').isPresent()) java.exclude '**/RailwayEquipmentSmoke.java', '**/RailwayTractionSmoke.java'
@@ -33,6 +33,10 @@ sourceSets {
 }
 def createRuntime = file('C:/Users/Administrator/.gradle/caches/modules-2/files-2.1/com.simibubi.create/create-1.21.1/6.0.10-280/62c085fd48fc84b62f88d7bc98b7c4206492c080/create-1.21.1-6.0.10-280.jar')
 dependencies {
+    if (providers.gradleProperty('platformDoorTrial').isPresent()) {
+        def mods = file('C:/Minecraft/.minecraft/versions/1.21.1SS43/mods')
+        couplingSmokeRuntimeOnly files(fileTree(mods) { include 'RailxOmiyaPlus*.jar','railx-*.jar','kotlinforforge-*.jar' })
+    }
     if (providers.gradleProperty('ittPreview').isPresent()) {
         def shaderMods = file('C:/Minecraft/.minecraft/versions/1.21.1SS43/mods')
         couplingSmokeRuntimeOnly files(new File(shaderMods,'R_iris-neoforge-1.8.14-beta.1+mc1.21.1.jar'))
@@ -64,6 +68,8 @@ neoForge {
             gameDirectory = project.file(providers.gradleProperty('smokeRunDirectory').getOrElse('build/coupling-smoke-run'))
             systemProperty 'neoforge.enabledGameTestNamespaces', providers.gradleProperty('atsCouplingTrial').isPresent() ? 'ats_coupling_trial' : providers.gradleProperty('yardBrowserTrial').isPresent() ? 'yard_browser_trial' : providers.gradleProperty('yardSignalsTrial').isPresent() ? 'yard_signals_trial' : providers.gradleProperty('driveValidationSmoke').isPresent() ? 'drive_validation_smoke' : providers.gradleProperty('nov8Smoke').isPresent() ? 'railbrakes_nov8_smoke' : providers.gradleProperty('threeStationTrial').isPresent() ? (providers.gradleProperty('yardTrial').isPresent()?'yard_trial':'three_station_trial') : providers.gradleProperty('pantographSmoke').isPresent() ? 'pantograph_smoke' : providers.gradleProperty('bpOffsetAudit').isPresent() ? 'bp_offset_audit' : providers.gradleProperty('cabScopeSmoke').isPresent() ? 'cab_scope_smoke' : providers.gradleProperty('receiverTractionSmoke').isPresent() ? 'traction_receiver_smoke' : providers.gradleProperty('dbsSampleOnly').isPresent() ? 'dbs_samples' : 'coupling_smoke'
             if (providers.gradleProperty('nov8Smoke').isPresent()) systemProperty 'railbrakes.nov8Fixtures', providers.gradleProperty('nov8Fixtures').get()
+            if (providers.gradleProperty('platformDoorTrial').isPresent()) systemProperty 'platformDoorTrial','true'
+            if (providers.gradleProperty('overrunTrial').isPresent()) systemProperty 'overrunTrial','true'
             if (providers.gradleProperty('stationDoorTrial').isPresent()) systemProperty 'stationDoorTrial','true'
             if (providers.gradleProperty('splitDoorTrial').isPresent()) systemProperty 'splitDoorTrial','true'
             if (providers.gradleProperty('stationAuthorityTrial').isPresent()) systemProperty 'stationAuthorityTrial','true'

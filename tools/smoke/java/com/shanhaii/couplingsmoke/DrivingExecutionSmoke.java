@@ -59,6 +59,26 @@ public class DrivingExecutionSmoke {
             control.traction(new com.shanhaii.dashpanels.reverser.traction.TractionSettings(true,6400000,300000,180,240,2.5,.24,3));
             automaticField.setBoolean(control,true);
             check(!control.atsEnabled(),"unwired ATS defaults off");
+            var c=new TrackNode(new TrackNodeLocation(200,64,0).in(level),TrackGraph.nextNodeId(),new Vec3(0,1,0));
+            graph.addNode(c);
+            var exit=new TrackEdge(b,c,null,TrackMaterial.ANDESITE);
+            graph.putConnection(b,c,exit);graph.putConnection(c,b,new TrackEdge(c,b,null,TrackMaterial.ANDESITE));
+            var sequence=List.of(marker(edge,.1,RailwayOperations.Action.ORIGIN),marker(feeder,.92,RailwayOperations.Action.PASS),
+                    marker(feeder,.96,RailwayOperations.Action.PASS),marker(edge,.08,RailwayOperations.Action.STOP),
+                    marker(exit,.5,RailwayOperations.Action.TERMINATE));
+            var probe=new RailwayOperations.Run(UUID.randomUUID(),run.service,"TEST",
+                    new RailwayOperations.Route(UUID.randomUUID(),"curve",1,sequence,true),0);
+            probe.step=1;
+            execute.invoke(null,level,ops,probe,control,modules,new RailPosition(body.getUniqueId(),graph,feeder,0,8),throttle,brake,reverse);
+            check(AutomaticDriving.directCommand(control).request()>0,"high-speed PASS markers permit acceleration far from stop");
+            execute.invoke(null,level,ops,probe,control,modules,new RailPosition(body.getUniqueId(),graph,feeder,90,8),throttle,brake,reverse);
+            check(AutomaticDriving.directCommand(control).brakeDemand()>0 && probe.step==1,"already braking for station across two high-speed PASS markers");
+            probe.step=3;
+            execute.invoke(null,level,ops,probe,control,modules,new RailPosition(body.getUniqueId(),graph,exit,14,1),throttle,brake,reverse);
+            check(probe.returnDirection==1 && AutomaticDriving.directCommand(control).brakeDemand()==1,"cross-edge overrun brakes before forward planning");
+            execute.invoke(null,level,ops,probe,control,modules,new RailPosition(body.getUniqueId(),graph,exit,15,0),throttle,brake,reverse);
+            check(probe.returnMoving && AutomaticDriving.directCommand(control).direction()==-1 && Math.abs(probe.remaining+107)<.001,
+                    "reverse leg follows the stop's published departure route back across the node");
             for(int aspectCode : List.of(-1,9)) {
                 aspect[0]=aspectCode;
                 execute.invoke(null,level,ops,run,control,modules,new RailPosition(body.getUniqueId(),graph,feeder,75,0),throttle,brake,reverse);
@@ -94,6 +114,21 @@ public class DrivingExecutionSmoke {
             check(run.step==1&&reverse.getAnalog()==15,"charged origin selects forward and advances actual action: "+run.state+" / "+run.reason+" / "+com.shanhaii.omiyadashpanels.cab.CabTelemetry.sample("air",gauge).readings()+" / reverse="+reverse.getAnalog());
             execute.invoke(null,level,ops,run,control,modules,new RailPosition(body.getUniqueId(),graph,edge,22,0),throttle,brake,reverse);
             check(throttle.getPosition()>0&&brake.getPosition()==8,"clear signal and released brakes permit traction");
+            control.traction(new com.shanhaii.dashpanels.reverser.traction.TractionSettings(true,6400000,300000,180,240,2.5,.24,3));
+            automaticField.setBoolean(control,true);
+            var overshot=new RailPosition(body.getUniqueId(),graph,edge,62,2);
+            execute.invoke(null,level,ops,run,control,modules,overshot,throttle,brake,reverse);
+            check(run.step==1 && run.arrived<0 && !run.returnMoving && AutomaticDriving.directCommand(control).brakeDemand()==1,"moving overrun brakes before reversing");
+            overshot=new RailPosition(body.getUniqueId(),graph,edge,65,0);
+            aspect[0]=9;
+            execute.invoke(null,level,ops,run,control,modules,overshot,throttle,brake,reverse);
+            check(run.state.equals("BLOCKED") && AutomaticDriving.directCommand(control).request()==0,"return waits at red");
+            aspect[0]=0;
+            execute.invoke(null,level,ops,run,control,modules,overshot,throttle,brake,reverse);
+            check(run.returnMoving && AutomaticDriving.directCommand(control).direction()==-1 && AutomaticDriving.directCommand(control).request()>0,"return after signal clears");
+            execute.invoke(null,level,ops,run,control,modules,new RailPosition(body.getUniqueId(),graph,edge,50.4,0),throttle,brake,reverse);
+            check(run.returnDirection==0 && run.automaticDirection==1 && run.arrived>=0 && run.step==1,"recovered berth records arrival under original direction");
+            automaticField.setBoolean(control,false);control.traction(com.shanhaii.dashpanels.reverser.traction.TractionSettings.DEFAULT);
             aspect[0]=9;execute.invoke(null,level,ops,run,control,modules,new RailPosition(body.getUniqueId(),graph,edge,25,2),throttle,brake,reverse);
             check(throttle.getPosition()==0&&brake.getPosition()<8&&run.state.equals("BLOCKED"),"restrictive signal removes traction and commands braking");aspect[0]=0;
             execute.invoke(null,level,ops,run,control,modules,new RailPosition(body.getUniqueId(),graph,edge,50,0),throttle,brake,reverse);
@@ -181,6 +216,9 @@ public class DrivingExecutionSmoke {
             for(var id:serviceIds)ops.removeService(id);
             dev.ryanhcode.sable.api.sublevel.SubLevelContainer.getContainer(level).removeSubLevel(body,dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason.REMOVED);
         }
+    }
+    private static RailwayOperations.Step marker(TrackEdge edge,double position,RailwayOperations.Action action){
+        return new RailwayOperations.Step(action,"",0,0,RailIds.edge(edge),RailIds.node(edge.node1),null,null,null,position,0,0,120,null,null);
     }
     private static void pressure(moth.boxxed.panels.api.module.Module gauge,double bp,double bc){for(var e:Map.of("BP",bp,"BC",bc).entrySet()){((FloatReadingStore)(Object)gauge).readings$values().put(e.getKey(),new FloatReadingStore.Reading(e.getValue(),"kPa",500,e.getKey()));ReadingFreshness.touch(gauge,e.getKey());}}
 }

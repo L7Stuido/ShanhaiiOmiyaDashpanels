@@ -50,15 +50,20 @@ public class ThreeStationTrial {
     BlackSwitchModule leftDoor,rightDoor,leftClose,rightClose;
     int missingDoorTicks;
     final Set<Integer> opened=new HashSet<>(),closed=new HashSet<>(),wired=new HashSet<>();
+    PlatformDoorTrial platformDoors;
+    final boolean overrunTrial=Boolean.getBoolean("overrunTrial");
+    boolean reversedToStop,verifiedReturn;
     final boolean doorTrial=Boolean.getBoolean("stationDoorTrial");
     final boolean splitDoors=Boolean.getBoolean("splitDoorTrial");
     @GameTest(template="empty",timeoutTicks=9500)
     public static void two_reversals(GameTestHelper h){
         var trial=new ThreeStationTrial();
         trial.level=h.getLevel();
+        if(trial.overrunTrial)trial.spawnZ=70;
         trial.build();
         h.runAfterDelay(30,()->{
             trial.publish();
+            if(Boolean.getBoolean("platformDoorTrial"))trial.platformDoors=new PlatformDoorTrial(trial);
             trial.assemble();
             h.runAfterDelay(40,()->{
                 if(Boolean.getBoolean("stationAuthorityTrial"))trial.startProtected(h);
@@ -190,7 +195,12 @@ public class ThreeStationTrial {
         route=ops.publish(route.id(),route.revision());
         var service=new JsonObject();service.addProperty("route",route.id().toString());service.addProperty("trainNumber",number);service.addProperty("maxCycles",cycles);
         service.addProperty("departureSecond",((long)ops.seconds()+650)%86400);
-        ops.putService(service);
+        var scheduled=ops.putService(service);
+        if(overrunTrial){
+            run=ops.departNow(scheduled.id());
+            while(run.route.steps().get(run.step).action()!=RailwayOperations.Action.STOP)run.step++;
+            run.pathOnly=false;ops.setDirty();
+        }
         System.out.println("TRIAL_LINE published "+steps);
     }
     void assemble(){
@@ -311,7 +321,9 @@ public class ThreeStationTrial {
             }else h.assertTrue(lc==wantL && rc==wantR,"close selected sides");
         }
         if(run.doorsClosingAt!=null){
-            h.assertTrue(!left && !right && (!splitDoors || lc || rc),"open deasserted during closing");
+            boolean pulse=level.getGameTime()-run.doorsClosingAt<6;
+            h.assertTrue(!left && !right && (!splitDoors || (lc || rc)==pulse),
+                    "open released and close pulse timed independently of platform door travel");
             closed.add(run.step);
         }
     }
@@ -345,13 +357,26 @@ public class ThreeStationTrial {
                 if(observedReservation)System.out.println("AUTOMATIC_AUTHORITY train="+number+" movement="+route.get().movement()+" rails="+route.get().pathEdgeIds().size()+" ATS="+aspect.power());
             }
         }
+        if(overrunTrial && !verifiedReturn && p!=null){
+            if(run.returnMoving && p.speed()<-.12)reversedToStop=true;
+            if(run.arrived>=0){
+                var mark=run.route.steps().get(run.step);
+                double error=Math.abs(mark.position()*p.edge().getLength()-p.position());
+                h.assertTrue(reversedToStop && RailIds.edge(p.edge()).equals(mark.edgeId()) && error<=.75 && Math.abs(p.speed())<.05,
+                        "real bogey reversed to missed stop, error="+error);
+                verifiedReturn=true;System.out.printf(Locale.ROOT,"OVERRUN_RETURN error=%.3f m%n",error);
+            }
+        }
         if(doorTrial)checkDoors(h);
+        if(platformDoors!=null)platformDoors.observe(h,run,now);
         if(previousStep!=run.step){previousStep=run.step;lastChange=now;}
         if(run.state.equals("COMPLETE")|| now-lastChange>650 || now-firstTick>8900){
             System.out.println("TRIAL_FINISH "+state+" records="+new Gson().toJson(run.actual));
             level.getServer().saveEverything(true,true,true);
             if(run.state.equals("COMPLETE")){
                 if(Boolean.getBoolean("stationAuthorityTrial"))h.assertTrue(observedReservation,"green cab authority on this automatic reservation");
+                if(platformDoors!=null)h.assertTrue(platformDoors.finished,"station screen door obstruction, pause, clearance and departure");
+                if(overrunTrial)h.assertTrue(verifiedReturn,"returned to missed stop before completing service");
                 if(doorTrial){
                     h.assertTrue(opened.size()==4 && closed.equals(opened) && wired.equals(opened),"four scheduled door cycles including return trips: "+opened+" / "+closed);
                     System.out.println("DOOR_TRIAL confirmed "+opened.size()+" stops, split="+splitDoors);

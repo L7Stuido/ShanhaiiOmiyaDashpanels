@@ -64,8 +64,13 @@ public final class RailwayOperations extends SavedData {
         public Set<Long> loadingChunks=new HashSet<>();
         public Integer reversalTarget;
         public int automaticDirection;
+        /** Original cab polarity while reversing to the current STOP. Zero means normal travel. */
+        public int returnDirection;
+        public boolean returnMoving;
         public Long doorsOpenedAt, doorsClosingAt;
         public boolean leftCloseButton, rightCloseButton;
+        public Map<UUID,Integer> platformDoorControls;
+        public boolean platformObstruction;
         public String operationStage="";
         public boolean endsSecured;
         public double lastSpeed,remaining;
@@ -324,6 +329,7 @@ public final class RailwayOperations extends SavedData {
     }
     public boolean completeAction(UUID runId,UUID actionId,int expectedStep) {
         Run run=runs.get(runId);
+        if(run!=null && run.platformDoorControls!=null && !run.platformDoorControls.isEmpty())return false;
         if(run==null||run.step!=expectedStep||!run.actionId().equals(actionId)||run.paused||Set.of("COMPLETE","CANCELLED","WAITING_TIME","FAULT","EMERGENCY").contains(run.state))return false;
         var step=run.route.steps.get(run.step);long now=(long)seconds;
         run.actual.add(new ActionResult(actionId,run.cycle,run.step,run.arrived<0?now:run.arrived,now));
@@ -335,7 +341,7 @@ public final class RailwayOperations extends SavedData {
             else {run.cycleOffset=Math.max(run.cycleOffset+period,now-run.departure-run.route.steps.get(step.loopTo).offsetSeconds);run.cycle++;run.step=step.loopTo;run.state="WAITING_TIME";}
         } else if(++run.step>=run.route.steps.size()) {run.step=run.route.steps.size()-1;run.state="COMPLETE";}
         else run.state="WAITING_ADAPTER";
-        run.manualArrivalAction=null;run.issue=null;run.manualPairSeen=run.manualWorkDone=run.distanceKnown=false;run.arrived=-1;run.reason="";run.reversalTarget=null;run.operationStage="";run.endsSecured=false;
+        run.returnDirection=0;run.returnMoving=false;run.manualArrivalAction=null;run.issue=null;run.manualPairSeen=run.manualWorkDone=run.distanceKnown=false;run.arrived=-1;run.reason="";run.reversalTarget=null;run.operationStage="";run.endsSecured=false;
         if("COMPLETE".equals(run.state))run.ignoreMissingSignal=false;
         setDirty();return true;
     }

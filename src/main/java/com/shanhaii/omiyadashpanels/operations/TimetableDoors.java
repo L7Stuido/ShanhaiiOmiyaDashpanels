@@ -3,6 +3,8 @@ package com.shanhaii.omiyadashpanels.operations;
 import java.util.EnumMap;
 import java.util.ArrayList;
 import java.util.List;
+import net.minecraft.server.level.ServerLevel;
+import net.neoforged.fml.ModList;
 import com.shanhaii.dashpanels.reverser.content.CouplingControls;
 import com.shanhaii.dashpanels.reverser.content.DoorControls;
 import com.shanhaii.dashpanels.reverser.content.DoorControls.DoorHandle;
@@ -14,10 +16,18 @@ final class TimetableDoors {
     private static final int PULSE_TICKS=6;
     private static final int MINIMUM_OPEN_TICKS=20;
 
+    private static final boolean PLATFORM_DOORS=platformDoorsAvailable();
+    private static boolean platformDoorsAvailable(){
+        if(!ModList.get().isLoaded("railxomiyaplus"))return false;
+        try{
+            Class.forName("com.omiyaplus.railx.platform.door.DoorData",false,TimetableDoors.class.getClassLoader());
+            return true;
+        }catch(ClassNotFoundException missing){return false;}
+    }
     private TimetableDoors() {}
 
     /** A completed closing pulse permits the timetable to advance. */
-    static boolean update(RailwayOperations ops,RailwayOperations.Run run,List<Module> cab,
+    static boolean update(ServerLevel level,RailwayOperations ops,RailwayOperations.Run run,List<Module> cab,
                           long tick,boolean interrupt,boolean reverse){
         DoorSide side=run.route.steps().get(run.step).doorSide();
         if(side==DoorSide.NONE)return true;
@@ -38,8 +48,37 @@ final class TimetableDoors {
             AutomaticDriving.state(ops,run,"BLOCKED","本次停站使用的关门开关已失去连接");
             return false;
         }
-        boolean closing=interrupt || run.doorsClosingAt!=null || run.doorsOpenedAt!=null
-                && tick-run.doorsOpenedAt>=MINIMUM_OPEN_TICKS && run.departureDue((long)ops.seconds());
+        for(var controls:handles.values())for(var module:controls){
+            if(!CouplingControls.ready(module) || reverse && !DoorControls.hasReverseOutput(module,cab)){
+                AutomaticDriving.state(ops,run,"BLOCKED","车门开关未就绪或缺少反向配对："+module.getName());
+                return false;
+            }
+        }
+        boolean platformDoors=PLATFORM_DOORS;
+        if(!platformDoors && run.platformDoorControls!=null && !run.platformDoorControls.isEmpty()){
+            AutomaticDriving.state(ops,run,"BLOCKED","本次停站的屏蔽门反馈不可用");return false;
+        }
+        boolean fullyOpen=true;
+        if(platformDoors){
+            try{
+                if(run.platformDoorControls==null && !interrupt)RailxPlatformDoors.bind(level,ops,run);
+                fullyOpen=RailxPlatformDoors.fullyOpen(level,run);
+                if(RailxPlatformDoors.obstructed(level,run) && !run.platformObstruction && !"CANCELLED".equals(run.state)){
+                    run.platformObstruction=true;run.paused=true;
+                    run.doorsClosingAt=null;run.doorsOpenedAt=tick;
+                    AutomaticDriving.state(ops,run,"PAUSED","屏蔽门防夹，已重新开门。清除障碍后在 WebUI 恢复本班次");
+                    ops.setDirty();
+                }
+            }catch(IllegalStateException problem){
+                AutomaticDriving.state(ops,run,"BLOCKED",problem.getMessage());return false;
+            }
+        }
+        boolean holdOpen=run.platformObstruction && !"CANCELLED".equals(run.state);
+        if(holdOpen && !run.paused){
+            run.platformObstruction=false;run.doorsOpenedAt=tick;run.doorsClosingAt=null;ops.setDirty();
+        }
+        boolean closing=!holdOpen && (interrupt || run.doorsClosingAt!=null || run.doorsOpenedAt!=null
+                && fullyOpen && tick-run.doorsOpenedAt>=MINIMUM_OPEN_TICKS && run.departureDue((long)ops.seconds()));
         boolean finished=closing && run.doorsClosingAt!=null && tick-run.doorsClosingAt>=PULSE_TICKS;
         boolean openPulse=run.doorsOpenedAt==null || tick-run.doorsOpenedAt<PULSE_TICKS;
         List<Module> on=new ArrayList<>(),off=new ArrayList<>();
@@ -49,13 +88,7 @@ final class TimetableDoors {
                 case RIGHT_OPEN -> !closing && (openPulse || !handles.containsKey(DoorHandle.RIGHT_CLOSE));
                 case LEFT_CLOSE,RIGHT_CLOSE -> closing && !finished;
             };
-            for(var module:entry.getValue()){
-                if(!CouplingControls.ready(module) || reverse && !DoorControls.hasReverseOutput(module,cab)){
-                    AutomaticDriving.state(ops,run,"BLOCKED","车门开关未就绪或缺少反向配对："+module.getName());
-                    return false;
-                }
-                (active?on:off).add(module);
-            }
+            (active?on:off).addAll(entry.getValue());
         }
         // Release the previous command before applying its opposite.
         for(var module:off)if(!set(ops,run,module,false))return false;
@@ -66,13 +99,25 @@ final class TimetableDoors {
             ops.setDirty();
         }
         for(var module:on)if(!set(ops,run,module,true))return false;
+        if(platformDoors){
+            try{
+                boolean sealed=RailxPlatformDoors.command(level,run,!closing);
+                if(finished && !sealed){
+                    AutomaticDriving.state(ops,run,"DWELL","等待站台屏蔽门全部关严");return false;
+                }
+                if(finished)RailxPlatformDoors.release(level,run);
+            }catch(IllegalStateException problem){
+                AutomaticDriving.state(ops,run,"BLOCKED",problem.getMessage());return false;
+            }
+        }
         if(finished){
+            run.platformDoorControls=null;run.platformObstruction=false;
             run.doorsOpenedAt=null;run.doorsClosingAt=null;
             run.leftCloseButton=false;run.rightCloseButton=false;ops.setDirty();
             return true;
         }
         if(closing && run.doorsClosingAt==null){run.doorsClosingAt=tick;ops.setDirty();}
-        if(!interrupt)AutomaticDriving.state(ops,run,"DWELL",closing?"正在关门，等待开关复位":"已停车开门，等待发车条件");
+        if(!interrupt && !holdOpen)AutomaticDriving.state(ops,run,"DWELL",closing?"正在关门，等待开关复位":"已停车开门，等待发车条件");
         return false;
     }
 
