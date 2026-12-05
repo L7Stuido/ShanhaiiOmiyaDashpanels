@@ -103,6 +103,7 @@ public class AtsCouplingTrial {
             });
         });
     }
+    void joined(VehicleEnds.End front,VehicleEnds.End rear) { h.succeed(); }
     void drive(int tick){
         var level=h.getLevel();var f=VehicleEnds.resolve(level,b.endId);var r=VehicleEnds.resolve(level,a.endId);
         var mech=MechanicalCoupling.get();double gap=mech.distance(f,r);
@@ -129,7 +130,7 @@ public class AtsCouplingTrial {
         if(mech.secured(f,r)){
             h.assertTrue(passedEntrance && (automatic?b.cab.automatic():stationConfirmed) && b.cab.atsEnabled() && !b.cab.protection.tripped(),"B moved on yellow authority and closed its physical coupler with A");
             System.out.println("ATS_COUPLING_JOINT_VERIFIED startGap="+startGap+" endGap="+gap+" automatic="+automatic+" target="+target);
-            h.succeed();return;
+            joined(f,r);return;
         }
         h.assertTrue(signal!=null && signal.coupling() && target.equals(signal.couplingTarget()),"B retains A-specific authority t="+tick+" gap="+gap+" signal="+signal);
         if(tick==0){

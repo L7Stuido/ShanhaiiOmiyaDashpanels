@@ -43,8 +43,8 @@ public final class RailBrakesCouplerLinkSmoke {
         first.connector().setSimurailCouplingEnabled(true);
         second.connector().setSimurailCouplingEnabled(true);
         first.coupler().setCouplerPartner(second.coupler().getBlockPos());
-        check(first.coupler().getPartner().equals(second.coupler().getBlockPos())
-                        && second.coupler().getPartner().equals(first.coupler().getBlockPos()),
+        check(first.coupler().getCouplerPartner().equals(second.coupler().getBlockPos())
+                        && second.coupler().getCouplerPartner().equals(first.coupler().getBlockPos()),
                 "SimuRail stores reciprocal partner coordinates across physical bodies");
 
         helper.startSequence()

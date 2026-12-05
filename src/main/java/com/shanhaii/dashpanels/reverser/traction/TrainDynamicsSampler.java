@@ -12,12 +12,12 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.ModList;
 import org.joml.Vector3d;
 import java.lang.reflect.Field;
-import java.lang.reflect.Method;
+import com.crystaelix.simurail.content.automatic_coupler.AutomaticCouplerBlockEntity;
+import com.shanhaii.omiyadashpanels.operations.SimurailMechanicalCoupling;
 import java.util.*;
 
 /** Samples the loaded SimuRail consist without forcing chunks or sublevels to load. */
 public final class TrainDynamicsSampler {
-    private static final String COUPLER_CLASS = "com.crystaelix.simurail.content.automatic_coupler.AutomaticCouplerBlockEntity";
     private static final String BOGEY_CLASS = "com.crystaelix.simurail.content.bogey.PhysicsBogeyBlockEntity";
     private static final int MAX_DISCOVERED_CARS = 128;
     private static final long TOPOLOGY_REFRESH_TICKS = 20;
@@ -146,20 +146,20 @@ public final class TrainDynamicsSampler {
     }
 
     private static List<ServerSubLevel> neighbors(ServerSubLevelContainer container, ServerSubLevel body) {
-        if (body.getPlot() == null) return List.of();
+        if (!ModList.get().isLoaded("simurail") || body.getPlot() == null) return List.of();
         List<ServerSubLevel> result = new ArrayList<>();
         for (Object actor : body.getPlot().getBlockEntityActors()) {
             if (isBogey(actor)) {
                 addBogeyNeighbor(container, body, actor, "connectionFront", "connectionFrontSubLevelID", result);
                 addBogeyNeighbor(container, body, actor, "connectionBack", "connectionBackSubLevelID", result);
             }
-            if (!isCoupler(actor)) continue;
-            BlockPos partnerPos = invoke(actor, "getPartner", BlockPos.class);
-            UUID partnerId = field(actor, "partnerSubLevelID", UUID.class);
+            if (!(actor instanceof AutomaticCouplerBlockEntity coupler)) continue;
+            BlockPos partnerPos = coupler.getCouplerPartner();
+            UUID partnerId = coupler.getCouplerPartnerSubLevelID();
             if (partnerPos == null || partnerId == null) continue;
             if (!(container.getSubLevel(partnerId) instanceof ServerSubLevel partner)
                     || partner.isRemoved() || partner.getPlot() == null) continue;
-            if (!reciprocal(actor, body, partner, partnerPos)) continue;
+            if (!reciprocal(coupler, partner, partnerPos)) continue;
             if (result.stream().noneMatch(found -> found.getUniqueId().equals(partnerId))) result.add(partner);
         }
         return result;
@@ -184,52 +184,16 @@ public final class TrainDynamicsSampler {
             neighbors.add(target);
     }
 
-    private static boolean reciprocal(Object source, ServerSubLevel sourceBody,
-                                      ServerSubLevel targetBody, BlockPos targetPos) {
-        BlockEntity sourceEntity = source instanceof BlockEntity entity ? entity : null;
-        if (sourceEntity == null || targetBody.getPlot() == null) return false;
-        boolean paired = false;
-        boolean sourceJoint = Boolean.TRUE.equals(invoke(source, "hasCouplerJoint", Boolean.class));
+    private static boolean reciprocal(AutomaticCouplerBlockEntity source, ServerSubLevel targetBody, BlockPos targetPos) {
         for (Object actor : targetBody.getPlot().getBlockEntityActors()) {
-            if (!isCoupler(actor) || !(actor instanceof BlockEntity targetEntity)
-                    || !targetEntity.getBlockPos().equals(targetPos)) continue;
-            BlockPos back = invoke(actor, "getPartner", BlockPos.class);
-            UUID backId = field(actor, "partnerSubLevelID", UUID.class);
-            if (sourceEntity.getBlockPos().equals(back) && sourceBody.getUniqueId().equals(backId)) {
-                boolean targetJoint = Boolean.TRUE.equals(invoke(actor, "hasCouplerJoint", Boolean.class));
-                paired = sourceJoint || targetJoint || !hasJointMethod(source);
-                break;
-            }
+            if (actor instanceof AutomaticCouplerBlockEntity target && targetPos.equals(target.getBlockPos()))
+                return SimurailMechanicalCoupling.physicallyConnected(source, target);
         }
-        return paired;
-    }
-
-    private static boolean hasJointMethod(Object owner) {
-        try {
-            owner.getClass().getMethod("hasCouplerJoint");
-            return true;
-        } catch (NoSuchMethodException ignored) {
-            return false;
-        }
-    }
-
-    private static boolean isCoupler(Object value) {
-        return value != null && value.getClass().getName().startsWith(COUPLER_CLASS);
+        return false;
     }
 
     private static boolean isBogey(Object value) {
         return value != null && value.getClass().getName().startsWith(BOGEY_CLASS);
-    }
-
-    private static <T> T invoke(Object owner, String name, Class<T> type) {
-        if (owner == null) return null;
-        try {
-            Method method = owner.getClass().getMethod(name);
-            Object value = method.invoke(owner);
-            return type.isInstance(value) ? type.cast(value) : null;
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
-            return null;
-        }
     }
 
     private static <T> T field(Object owner, String name, Class<T> type) {
