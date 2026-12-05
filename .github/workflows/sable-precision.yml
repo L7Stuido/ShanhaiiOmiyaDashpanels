@@ -23,6 +23,7 @@ jobs:
           git -C rapier fetch --depth=1 https://github.com/ryanhcode/rapier.git 38e92f117590862481a53df6fc69a5d893e29186
           git -C rapier checkout --detach FETCH_HEAD
           python3 sable-precision/prepare-native.py sable rapier
+          sed -i 's/-Wl,-Brepro/-Wl,--no-insert-timestamp/' sable/sable_rapier/src/main/rust/.cargo/config.toml
       - name: Install native toolchain
         run: |
           rustup toolchain install nightly-2026-01-29 --profile minimal --target ${{ matrix.target }}
