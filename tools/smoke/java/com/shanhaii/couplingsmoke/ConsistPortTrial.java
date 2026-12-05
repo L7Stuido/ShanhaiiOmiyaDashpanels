@@ -122,6 +122,7 @@ public class ConsistPortTrial extends AtsCouplingTrial {
                     TrainControlNetwork.tick(h.getLevel());
                     checkNumber(r,"B",false);
                     verifyTrainNumbers();
+                    verifyDoorLine();
                     pressureTest(false);
                 });
     }
@@ -164,6 +165,61 @@ public class ConsistPortTrial extends AtsCouplingTrial {
         editNumber(rear,"B",false);
         h.assertTrue(lead.vehicleParameters().equals(params),"only train number propagated");
         System.out.println("MU_NUMBER_RECEIVER_EDIT_CLEAR_AUTO_OK");
+    }
+    void verifyDoorLine(){
+        var type=com.shanhaii.dashpanels.reverser.index.ReverserModules.BLACKSWITCH.get();
+        var lead=controller(front);
+        var left=CouplingSmoke.module(lead.parentBlockEntity,type,"本车左侧车门",15);
+        var right=CouplingSmoke.module(lead.parentBlockEntity,type,"本车右侧车门",16);
+        var panel=controller(rear).parentBlockEntity;
+        var open=CouplingSmoke.module(panel,type,"后车左侧开门",15);
+        var close=CouplingSmoke.module(panel,type,"后车左侧关门",16);
+        var other=CouplingSmoke.module(panel,type,"后车右侧车门",17);
+        var level=h.getLevel();var ops=RailwayOperations.get(level.getServer());
+        var step=new RailwayOperations.Step(RailwayOperations.Action.STOP,"MU",0,0,"","",null,null,null,
+                .5,2000,2000,80,null,null,RailwayOperations.DoorSide.LEFT);
+        var route=new RailwayOperations.Route(UUID.randomUUID(),"MU",1,List.of(step),true,true);
+        var cables=edn.lakeopossmc.drivebysable.cable.CableNetworkManager.get(level);
+        var probe=CouplingSmoke.module(panel,com.shanhaii.dashpanels.reverser.index.ReverserModules.MR_INDICATOR.get(),"door probe",18);
+        h.assertTrue(edn.lakeopossmc.drivebysable.cable.CableNetworkManager.createConnection(level,open.getParentPos(),
+                probe.getParentPos(),Direction.UP,open.getName()+" - signal",probe.getName()).name().equals("OK"),"wire rear door output");
+        for(boolean reverse:List.of(false,true)){
+            var run=new RailwayOperations.Run(UUID.randomUUID(),UUID.randomUUID(),"MU",route,(long)ops.seconds());
+            run.arrived=(long)ops.seconds();
+            for(int phase=0;phase<4;phase++){
+                boolean closing=phase>=2;
+                long tick=level.getGameTime();
+                if(phase==1)run.doorsOpenedAt=tick-10;
+                if(phase==2){run.doorsOpenedAt=tick-25;run.arrived-=2000;}
+                if(phase==3)run.doorsClosingAt=tick-7;
+                try{
+                    var update=Class.forName("com.shanhaii.omiyadashpanels.operations.TimetableDoors").getDeclaredMethod("update",
+                            net.minecraft.server.level.ServerLevel.class,RailwayOperations.class,RailwayOperations.Run.class,
+                            TrainControlModule.class,List.class,long.class,boolean.class,boolean.class);
+                    update.setAccessible(true);
+                    update.invoke(null,level,ops,run,lead,PhysicalTraction.cabModules(lead),tick,false,reverse);
+                }catch(ReflectiveOperationException failure){throw new IllegalStateException(failure);}
+                h.assertTrue(left.getAnalog()==(closing?0:15),"timetable controls lead door");
+
+                TrainControlNetwork.tick(h.getLevel());
+                h.assertTrue(controller(rear).status()==TrainControlModule.RECEIVING,"MU receiving desk");
+                checkWire(open,!reverse && phase==0);
+                h.assertTrue(cables.getModuleSinkSignal(probe.getParentPos(),probe.getName())==(!reverse && phase==0?15:0),
+                        "rear door actuator receives wired signal");
+                checkWire(close,!reverse && phase==2);
+                checkWire(other,reverse && !closing);
+                var leadOutput=reverse?right:left;
+                h.assertTrue((CabOutputAuthority.publishedSignal(leadOutput,leadOutput.getName()+" - signal",leadOutput.getAnalog())>0)==!closing,
+                        "leading car door wire follows direction");
+            }
+        }
+        lead.automaticDoors=null;
+        System.out.println("MU_DOORS_BOTH_DIRECTIONS_SPLIT_LATCH_WIRES_OK");
+    }
+    void checkWire(BlackSwitchModule module,boolean high){
+        int actual=CabOutputAuthority.publishedSignal(module,module.getName()+" - signal",module.getAnalog());
+        h.assertTrue(CabOutputAuthority.access(module)==CabOutputAuthority.Access.REMOTE && (actual>0)==high
+                && (module.getAnalog()>0)==high,"remote door "+module.getName()+" expected="+high+" output="+actual);
     }
     void pressureTest(boolean reloaded) {
         var first=cylinder(front);var second=cylinder(rear);

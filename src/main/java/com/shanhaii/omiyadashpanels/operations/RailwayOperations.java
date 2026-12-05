@@ -79,6 +79,8 @@ public final class RailwayOperations extends SavedData {
         public int returnDirection;
         public boolean returnMoving;
         public Long doorsOpenedAt, doorsClosingAt;
+        // A reloaded closing cycle gets a fresh real-time clearance interval.
+        transient Long closeStartedMillis;
         public boolean leftCloseButton, rightCloseButton;
         public Map<UUID,Integer> platformDoorControls;
         public boolean platformObstruction;

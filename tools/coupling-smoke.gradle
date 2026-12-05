@@ -79,6 +79,7 @@ neoForge {
             if (providers.gradleProperty('fastApproachTrial').isPresent()) systemProperty 'fastApproachTrial','true'
             if (providers.gradleProperty('overrunTrial').isPresent()) systemProperty 'overrunTrial',providers.gradleProperty('overrunTrial').get().trim() ?: 'STOP'
             if (providers.gradleProperty('stationDoorTrial').isPresent()) systemProperty 'stationDoorTrial','true'
+            if (providers.gradleProperty('reverseDoorTrial').isPresent()) systemProperty 'reverseDoorTrial','true'
             if (providers.gradleProperty('splitDoorTrial').isPresent()) systemProperty 'splitDoorTrial','true'
             if (providers.gradleProperty('stationAuthorityTrial').isPresent()) systemProperty 'stationAuthorityTrial','true'
             if (providers.gradleProperty('atsAutomaticTrial').isPresent()) systemProperty 'atsAutomaticTrial','true'

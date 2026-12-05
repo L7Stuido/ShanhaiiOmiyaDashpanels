@@ -1,5 +1,6 @@
 package com.shanhaii.omiyadashpanels.operations;
 
+import com.shanhaii.dashpanels.reverser.content.TrainControlModule;
 import java.util.EnumMap;
 import java.util.ArrayList;
 import java.util.List;
@@ -14,6 +15,7 @@ import moth.boxxed.panels.api.module.Module;
 /** Commands the transmitting desk. Trainline door mapping handles reversed vehicles. */
 final class TimetableDoors {
     private static final int PULSE_TICKS=6;
+    private static final int CLOSE_LEAD_SECONDS=5;
     private static final int MINIMUM_OPEN_TICKS=20;
 
     private static final boolean PLATFORM_DOORS=platformDoorsAvailable();
@@ -26,8 +28,8 @@ final class TimetableDoors {
     }
     private TimetableDoors() {}
 
-    /** A completed closing pulse permits the timetable to advance. */
-    static boolean update(ServerLevel level,RailwayOperations ops,RailwayOperations.Run run,List<Module> cab,
+    /** Hold at the berth until departure is due and door clearance has completed. */
+    static boolean update(ServerLevel level,RailwayOperations ops,RailwayOperations.Run run,TrainControlModule controller,List<Module> cab,
                           long tick,boolean interrupt,boolean reverse){
         DoorSide side=run.route.steps().get(run.step).doorSide();
         if(side==DoorSide.NONE)return true;
@@ -77,16 +79,19 @@ final class TimetableDoors {
         if(holdOpen && !run.paused){
             run.platformObstruction=false;run.doorsOpenedAt=tick;run.doorsClosingAt=null;ops.setDirty();
         }
+        long millis=net.minecraft.Util.getMillis();
+        boolean due=run.departureDue((long)ops.seconds());
+        boolean closingWindow=due || run.arrived>=0 && run.earliestDeparture()-ops.seconds()<=CLOSE_LEAD_SECONDS*ops.clockRate();
         boolean closing=!holdOpen && (interrupt || run.doorsClosingAt!=null || run.doorsOpenedAt!=null
-                && fullyOpen && tick-run.doorsOpenedAt>=MINIMUM_OPEN_TICKS && run.departureDue((long)ops.seconds()));
-        boolean finished=closing && run.doorsClosingAt!=null && tick-run.doorsClosingAt>=PULSE_TICKS;
+                && fullyOpen && tick-run.doorsOpenedAt>=MINIMUM_OPEN_TICKS && closingWindow);
+        boolean pulseComplete=closing && run.doorsClosingAt!=null && tick-run.doorsClosingAt>=PULSE_TICKS;
         boolean openPulse=run.doorsOpenedAt==null || tick-run.doorsOpenedAt<PULSE_TICKS;
         List<Module> on=new ArrayList<>(),off=new ArrayList<>();
         for(var entry:handles.entrySet()){
             boolean active=switch(entry.getKey()){
                 case LEFT_OPEN -> !closing && (openPulse || !handles.containsKey(DoorHandle.LEFT_CLOSE));
                 case RIGHT_OPEN -> !closing && (openPulse || !handles.containsKey(DoorHandle.RIGHT_CLOSE));
-                case LEFT_CLOSE,RIGHT_CLOSE -> closing && !finished;
+                case LEFT_CLOSE,RIGHT_CLOSE -> closing && !pulseComplete;
             };
             (active?on:off).addAll(entry.getValue());
         }
@@ -99,10 +104,16 @@ final class TimetableDoors {
             ops.setDirty();
         }
         for(var module:on)if(!set(ops,run,module,true))return false;
+        controller.automaticDoors=new DoorControls.AutomaticCommand(tick,reverse,side==DoorSide.LEFT || side==DoorSide.BOTH,
+                side==DoorSide.RIGHT || side==DoorSide.BOTH,closing,openPulse,!pulseComplete);
+        if(closing && (run.doorsClosingAt==null || run.closeStartedMillis==null)){
+            run.doorsClosingAt=tick;run.closeStartedMillis=millis;ops.setDirty();
+        }
+        boolean finished=pulseComplete && (interrupt || due && millis-run.closeStartedMillis>=1000L*CLOSE_LEAD_SECONDS);
         if(platformDoors){
             try{
                 boolean sealed=RailxPlatformDoors.command(level,run,!closing);
-                if(finished && !sealed){
+                if(pulseComplete && !sealed){
                     AutomaticDriving.state(ops,run,"DWELL","等待站台屏蔽门全部关严");return false;
                 }
                 if(finished)RailxPlatformDoors.release(level,run);
@@ -112,12 +123,11 @@ final class TimetableDoors {
         }
         if(finished){
             run.platformDoorControls=null;run.platformObstruction=false;
-            run.doorsOpenedAt=null;run.doorsClosingAt=null;
+            run.doorsOpenedAt=null;run.doorsClosingAt=null;run.closeStartedMillis=null;
             run.leftCloseButton=false;run.rightCloseButton=false;ops.setDirty();
             return true;
         }
-        if(closing && run.doorsClosingAt==null){run.doorsClosingAt=tick;ops.setDirty();}
-        if(!interrupt && !holdOpen)AutomaticDriving.state(ops,run,"DWELL",closing?"正在关门，等待开关复位":"已停车开门，等待发车条件");
+        if(!interrupt && !holdOpen)AutomaticDriving.state(ops,run,"DWELL",closing?"已发出关门指令，等待发车时刻和关门间隔":"已停车开门，等待发车条件");
         return false;
     }
 

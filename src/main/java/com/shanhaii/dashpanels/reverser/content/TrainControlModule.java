@@ -43,6 +43,7 @@ public final class TrainControlModule extends TransformableModule implements IMu
         traction=value;tractionRevision=Math.max(0,revision);vehicleParameters(parameters);CouplingPanels.sync(this);
     }
     public static final String SWITCH = "switch", AUTO_MODE="auto_mode", EMERGENCY="emergency", ACKNOWLEDGE="acknowledge", RECORD="record", ISOLATE="isolate";
+    public DoorControls.AutomaticCommand automaticDoors;
     private boolean recordingRequested;
     private String recordingStatus="";
     public boolean recordingRequested(){return recordingRequested;}

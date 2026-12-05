@@ -149,7 +149,7 @@ window.RailwayTimetable = (() => {
       <div id="opSteps" class="op-step-list">${d.steps.length ? `<div class="op-step-heading"><span>作业 / 站点</span><span>${d.untimed?"停站":"到达"}</span><span>${d.untimed?"":"出发"}</span></div>${displayed.map(i=>{
         const s=d.steps[i],ordinal=numbers.get(i);
         const checkbox=ordinal && writable()?`<input type="checkbox" data-limit-step="${i}" aria-label="选择路径点 ${ordinal}" ${selectedForSpeed.has(s)?"checked":""}>`:"";
-        return `<div class="op-step-row">${checkbox}<button type="button" class="op-step" aria-pressed="${i===model.index}" data-step="${i}"><span>${ordinal?ordinal+". "+esc(labels[s.action]):"中间轨段"} · ${esc(s.station||"轨道点")} <small data-step-speed="${i}">${Number(s.speedLimit??80)} km/h</small></span><time>${d.untimed?(s.minimumDwell||0)+" 秒":elapsed(s.offsetSeconds)}</time><time>${d.untimed?"":elapsed(s.departureOffsetSeconds??s.offsetSeconds)}</time></button></div>`;
+        return `<div class="op-step-row">${checkbox}<button type="button" class="op-step" aria-pressed="${i===model.index}" data-step="${i}"><span>${ordinal?ordinal+". "+esc(labels[s.action]):"中间轨段"} · ${esc(s.station||"轨道点")} <small data-step-speed="${i}">${Number(s.speedLimit??80)} km/h</small></span><time>${d.untimed?(s.minimumDwell||0)+" 运营秒":elapsed(s.offsetSeconds)}</time><time>${d.untimed?"":elapsed(s.departureOffsetSeconds??s.offsetSeconds)}</time></button></div>`;
       }).join("")}` : '<p class="list-empty">点选地图上的第一段轨道开始编排。</p>'}</div>
       ${d.steps.length && !d.untimed?'<small>到发时间从本班始发起算（时:分:秒）</small>':''}
       <div class="action-row"><button class="action" id="opSave">保存草稿</button><button class="secondary" id="opValidate">校验</button><button class="action" id="opPublish">发布</button></div>
@@ -269,6 +269,17 @@ window.RailwayTimetable = (() => {
       draw();
     }
   }
+  function convertDwell(force=false) {
+    const real=el("opRealDwell"),operating=el("opDwell"),day=model.snapshot?.realSecondsPerDay;
+    if(!real || !operating || !(day>0) || !force && real.dataset.day===String(day))return;
+    real.dataset.day=String(day);
+    real.max=String(day);
+    if(real.dataset.inputUnit==="real"){
+      operating.value=real.value===""?"":Math.ceil(real.valueAsNumber*86400/day);
+    }else{
+      real.value=operating.value===""?"":Number((operating.valueAsNumber*day/86400).toPrecision(12));
+    }
+  }
   function stationOptions(){return [["","未绑定"],...(state.live.stations||[]).map(s=>[s.id,s.name])];}
   function pointEditor() {
     inspector.querySelectorAll("[data-step]").forEach(b=>b.setAttribute("aria-pressed",String(Number(b.dataset.step)===model.index)));
@@ -283,12 +294,19 @@ window.RailwayTimetable = (() => {
       ${select("opTrack","股道",[["","未绑定"],...(station?.tracks||[]).map(t=>[t.id,t.name])],s.trackId||"")}
       ${select("opApproach","进路入口",[["","未绑定"],...(station?.approaches||[]).map(t=>[t.id,t.name])],s.approachId||"")}
       ${field("opArrival","到达（距始发 时:分:秒）",elapsed(s.offsetSeconds))}${field("opLeave","出发（距始发 时:分:秒）",elapsed(s.departureOffsetSeconds??s.offsetSeconds))}
-      ${field("opDwell","最小停站秒",s.minimumDwell||0,"number")}${field("opLimit","限速 km/h",s.speedLimit??80,"number")}
+      ${field("opDwell","最短停站（运营秒）",s.minimumDwell||0,"number")}${field("opRealDwell","折合现实秒",0,"number")}${field("opLimit","限速 km/h",s.speedLimit??80,"number")}
       ${field("opPosition","轨道内位置 0–1",s.position??.5,"number")}${field("opLoop","循环返回第几项",controls.indexOf(s.loopTo||0)+1,"number")}
       ${select("opVehicleEnd","本务端部",[["","未绑定"],...(model.snapshot?.vehicleEnds||[]).map(e=>[e.id,e.name+" · "+shortId(e.id)])],s.vehicleEndId||"")}
       ${select("opTargetEnd","目标端部",[["","未绑定"],...(model.snapshot?.vehicleEnds||[]).map(e=>[e.id,e.name+" · "+shortId(e.id)])],s.targetEndId||"")}
       <p class="list-empty">在插座扳手配置中开启端部自动作业，填写车钩、BP 接口、空气模块、物料箱相对方块坐标及防溜制动元件名。这里只列出已加载端部。</p>
       <div class="action-row"><button class="action">确认属性</button>${canInsert?`<button class="secondary" type="button" id="opInsert">${insertAfter===s?"取消插入":"在此点后插入"}</button>`:""}<button class="secondary" type="button" id="opReverse">反转方向</button><button class="danger" type="button" id="opRemove">移除</button></div></form>`;
+    const dwell=el("opDwell"),realDwell=el("opRealDwell");
+    dwell.min=realDwell.min="0";dwell.max="86400";dwell.required=realDwell.required=true;
+    realDwell.step="any";
+    realDwell.dataset.inputUnit="operating";
+    dwell.oninput=()=>{realDwell.dataset.inputUnit="operating";convertDwell(true);};
+    realDwell.oninput=()=>{realDwell.dataset.inputUnit="real";convertDwell(true);};
+    convertDwell(true);
     for(const id of ["opArrival","opLeave"]){
       el(id).closest(".field").hidden=!!model.draft.untimed;
       el(id).required=true;el(id).pattern="[0-9]+:[0-5][0-9]:[0-5][0-9]";el(id).title="例如 01:05:30，小时可超过 24";
@@ -730,6 +748,7 @@ window.RailwayTimetable = (() => {
       if(before!==serviceSelect.value)serviceSelect.onchange?.();
     }
     el("operationClock").innerHTML=`<div class="data-row"><span>主世界时间 · 第 ${Math.floor(snap.seconds/86400)+1} 天</span><b>${clock(snap.seconds)}</b></div>`;
+    convertDwell();
     el("opDayLength").placeholder=`当前 ${Number(snap.realSecondsPerDay.toFixed(3))} 现实秒`;
     el("opMarkers").innerHTML=(snap.parkingMarkers||[]).map(m=>`<div class="station-config-row"><button data-marker="${m.id}" class="secondary">${esc(m.name)}</button><span>${esc(m.dimension)} · ${Number(m.position).toFixed(3)}</span></div>`).join("")||'<div class="list-empty">用停车标物品在 Create 轨道上右键放置</div>';
     el("opMarkers").querySelectorAll("[data-marker]").forEach(b=>b.onclick=()=>markerEditor(b.dataset.marker));

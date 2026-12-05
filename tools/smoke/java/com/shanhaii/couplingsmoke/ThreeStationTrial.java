@@ -393,7 +393,11 @@ public class ThreeStationTrial {
                 verifiedReturn=true;System.out.printf(Locale.ROOT,"OVERRUN_RETURN %s error=%.3f m speed=%.3f km/h%n",mark.action(),error,Math.abs(p.speed())*3.6);
             }
         }
-        if(doorTrial)checkDoors(h);
+        if(doorTrial){
+            checkDoors(h);
+            // The production close-to-departure interlock measures wall time.
+            if(run.doorsClosingAt!=null)java.util.concurrent.locks.LockSupport.parkNanos(20_000_000);
+        }
         if(platformDoors!=null)platformDoors.observe(h,run,now);
         if(previousStep!=run.step){previousStep=run.step;lastChange=now;}
         if(run.state.equals("COMPLETE")|| now-lastChange>650 || now-firstTick>8900){

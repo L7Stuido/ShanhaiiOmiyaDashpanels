@@ -90,7 +90,13 @@ async function until(f,label) {for(let i=0;i<140;i++){const value=await f();if(v
       await evaluate(`(()=>{document.querySelectorAll("#opSteps [data-step]")[${at}].click();
         const q=s=>document.querySelector(s);q("#opStation").selectedIndex=1;q("#opStation").dispatchEvent(new Event("change"));
         if(q("#opDoorSide").closest(".field").hidden || !q("#opArrival").closest(".field").hidden)throw Error("incorrect untimed fields");
-        q("#opDoorSide").value="${side}";q("#opDwell").value="25";q("#opPointForm").requestSubmit()})()`);
+        q("#opDoorSide").value="${side}";
+        const real=q("#opRealDwell"),operating=q("#opDwell"),day=Number(real.dataset.day);
+        operating.value="25";operating.dispatchEvent(new Event("input"));
+        if(Math.abs(Number(real.value)-25*day/86400)>1e-8)throw Error("operating to real dwell");
+        real.value="10";real.dispatchEvent(new Event("input"));
+        if(Number(operating.value)!==Math.ceil(10*86400/day))throw Error("real to operating dwell");
+        q("#opPointForm").requestSubmit()})()`);
     }
     await elem('#opPublish');
     await until(()=>evaluate('api("/api/v1/operations").then(s=>s.routes.some(r=>r.id==='+JSON.stringify(routeId)+' && r.untimed && r.published))'),"published untimed route");
@@ -98,7 +104,7 @@ async function until(f,label) {for(let i=0;i<140;i++){const value=await f();if(v
     await until(()=>evaluate('Array.from(document.querySelector("#opRoute")?.options||[]).some(o=>o.value==='+JSON.stringify(routeId)+')'),'reopen untimed route');
     await evaluate('(()=>{const r=document.querySelector("#opRoute");r.value='+JSON.stringify(routeId)+';r.dispatchEvent(new Event("change"))})()');
     for(const [at,side] of [[0,"LEFT"],[2,"RIGHT"]]){
-      assert.deepEqual(await evaluate(`(()=>{document.querySelectorAll("#opSteps [data-step]")[${at}].click();return ["#opTiming","#opDoorSide","#opDwell"].map(s=>document.querySelector(s).value)})()`),["untimed",side,"25"]);
+      assert.deepEqual(await evaluate(`(()=>{document.querySelectorAll("#opSteps [data-step]")[${at}].click();return ["#opTiming","#opDoorSide","#opDwell"].map(s=>document.querySelector(s).value)})()`),["untimed",side,String(await evaluate('Math.ceil(10*86400/Number(document.querySelector("#opRealDwell").dataset.day))'))]);
     }
     console.log("TIMETABLE_UNTIMED_ORIGIN_TERMINAL_PUBLISH_REOPEN_OK");
     await evaluate('setMode("inspect")');

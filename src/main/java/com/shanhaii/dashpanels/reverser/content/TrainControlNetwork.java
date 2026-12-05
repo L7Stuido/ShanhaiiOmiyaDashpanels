@@ -101,9 +101,23 @@ public final class TrainControlNetwork {
         return graph;
     }
 
+    /** A wired panel can be the only door endpoint on a trailer. Its installed facing defines local left. */
+    private static Vector3d doorForward(Module module) {
+        var body=CouplingPanels.body(module);
+        if(body==null)return null;
+        var cab=PhysicalTraction.cabForModule(module);
+        var state=module.parentBlockEntity.getBlockState();
+        var facing=net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING;
+        var direction=cab!=null?cab.forward:state.hasProperty(facing)?state.getValue(facing):null;
+        if(direction==null)return null;
+        var axis=body.logicalPose().transformNormal(new Vector3d(direction.getStepX(),0,direction.getStepZ()));
+        axis.y=0;
+        return axis.lengthSquared()<1e-8?null:axis.normalize();
+    }
+
     /** Carry the heading around curves one trainline connection at a time. */
     private static Map<String, Vector3d> doorHeadings(Map<String, Set<String>> graph, Map<String, Vehicle> vehicles,
-                                                      String source, Vector3d forward) {
+                                                      String source, Vector3d forward, boolean automaticDoors) {
         Map<String, Vector3d> headings = new HashMap<>();
         headings.put(source, forward);
         var pending = new ArrayDeque<String>();
@@ -117,6 +131,8 @@ public final class TrainControlNetwork {
                 if (vehicle != null) {
                     var axis = vehicle.controllers.stream().map(PhysicalTraction::worldForward)
                             .filter(Objects::nonNull).findFirst().orElse(null);
+                    if(axis==null && automaticDoors)axis=vehicle.modules.stream().filter(m->DoorControls.handle(m)!=null)
+                            .map(TrainControlNetwork::doorForward).filter(Objects::nonNull).findFirst().orElse(null);
                     if (axis != null) {
                         int alignment = DoorControls.alignment(direction, axis);
                         if (alignment == 0) continue;
@@ -271,11 +287,15 @@ public final class TrainControlNetwork {
                     else if(sign==null || sign==0)sign=1;
                 }
             }
+            var doorCommand=armed ? sourceController.automaticDoors : null;
+            if(doorCommand!=null && (doorCommand.tick()<level.getGameTime()-1 || doorCommand.tick()>level.getGameTime()))
+                doorCommand=null;
+            if(doorCommand!=null)sign=doorCommand.reverse()?-1:1;
             int travelSign = sign == null ? 0 : sourceController.rememberTravelSign(sign);
             var travelForward = armed ? PhysicalTraction.worldForward(sourceController) : null;
             if (travelForward != null && travelSign != 0) travelForward.mul(travelSign);
             var headings = travelForward != null && travelSign != 0 && sources.keySet().stream().anyMatch(k -> k.startsWith("door:"))
-                    ? doorHeadings(graph, vehicles, CouplingPanels.vehicle(sourceController), travelForward) : Map.<String, Vector3d>of();
+                    ? doorHeadings(graph, vehicles, CouplingPanels.vehicle(sourceController), travelForward,doorCommand!=null) : Map.<String, Vector3d>of();
             if (armed) {
                 for (var entry : sources.entrySet()) {
                     if (!entry.getKey().startsWith("door:")) continue;
@@ -284,14 +304,27 @@ public final class TrainControlNetwork {
                     Module opposite = CouplingControls.agreedSource(sources.getOrDefault(
                             DoorControls.sourceKey(entry.getKey(), travelSign), List.of()));
                     for (var target : entry.getValue()) {
-                        localDoorOutputs.put(target, opposite != null && CouplingControls.compatible(opposite, target)
-                                && CouplingControls.ready(target) ? opposite : null);
+                        Module peer=opposite;
+                        if(peer==null && doorCommand!=null && DoorControls.handle(target)!=null)
+                            peer=DoorControls.reversePeer(target,sourceActive.stream().filter(m->!modeSelectors.contains(m)).toList());
+                        localDoorOutputs.put(target, peer != null && CouplingControls.compatible(peer, target)
+                                && CouplingControls.ready(target) ? peer : null);
                     }
                 }
             }
             for (String id : component) {
                 Vehicle vehicle = vehicles.get(id);
-                if (vehicle == null || vehicle.controllers.isEmpty()) continue;
+                if (vehicle == null) continue;
+                if(vehicle.controllers.isEmpty() && doorCommand!=null){
+                    var panels=vehicle.modules.stream().filter(m->!modeSelectors.contains(m) && DoorControls.handle(m)!=null)
+                            .collect(java.util.stream.Collectors.groupingBy(m->m.parentBlockEntity));
+                    for(var doors:panels.values()){
+                        int alignment=DoorControls.alignment(headings.get(id),doorForward(doors.getFirst()));
+                        var roles=doors.stream().map(DoorControls::handle).collect(java.util.stream.Collectors.toSet());
+                        for(var module:doors)applyAutomaticDoor(doorCommand,module,alignment,roles,permissions,nextDriven);
+                    }
+                    continue;
+                }
                 boolean receivingBody = active && armed && vehicle != source && vehicle.isolated.isEmpty();
                 var receiver = receivingBody ? com.shanhaii.dashpanels.reverser.traction.PhysicalTraction
                         .receiverController(vehicle.controllers, travelForward, sign == null || sign == 0) : null;
@@ -305,15 +338,31 @@ public final class TrainControlNetwork {
                             : com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.cabModules(controller, vehicle.modules);
                     boolean isolated = vehicle.isolated.size() == 1 && vehicle.isolated.contains(controller);
                     boolean receiving = receivingBody && controller == receiver;
-                    int doorAlignment = receiving ? DoorControls.alignment(headings.get(id), PhysicalTraction.worldForward(controller)) : 0;
+                    var receiverForward=receiving?PhysicalTraction.worldForward(controller):null;
+                    if(receiving && receiverForward==null && doorCommand!=null)receiverForward=doorForward(controller);
+                    int doorAlignment=receiving?DoorControls.alignment(headings.get(id),receiverForward):0;
                     int matched = 0, rejected = 0;
                     if (receiving) {
-                        for (var entry : index(controllable, modeSelectors).entrySet()) {
+                        var indexed=index(controllable, modeSelectors);
+                        var doorHandles=EnumSet.noneOf(DoorControls.DoorHandle.class);
+                        if(doorCommand!=null)for(var group:indexed.values())for(var module:group){
+                            var handle=DoorControls.handle(module);
+                            if(handle!=null)doorHandles.add(handle);
+                        }
+                        for (var entry : indexed.entrySet()) {
                             var targets = entry.getValue();
                             boolean door = entry.getKey().startsWith("door:");
                             boolean trainLight = isTrainLightRole(entry.getKey());
                             if (trainLight && !lightEndpoints.contains(id)) continue;
                             if (door) targets.forEach(m -> permissions.put(m, CabOutputAuthority.Access.STANDBY));
+                            var handle=door && doorCommand!=null ? DoorControls.handle(targets.getFirst()) : null;
+                            if(handle!=null){
+                                for(var target:targets){
+                                    if(applyAutomaticDoor(doorCommand,target,doorAlignment,doorHandles,permissions,nextDriven))matched++;
+                                    else rejected++;
+                                }
+                                continue;
+                            }
                             var candidates = sources.getOrDefault(sourceKey(entry.getKey(), doorAlignment), List.of());
                             Module leader = CouplingControls.agreedSource(candidates);
                             if (leader == null) {
@@ -453,6 +502,17 @@ public final class TrainControlNetwork {
         }
         for(var c:desks)if(c!=desk&&c.protection.copyFrom(protection))c.parentBlockEntity.setChanged();
     }
+    private static boolean applyAutomaticDoor(DoorControls.AutomaticCommand command,Module module,int alignment,
+                                              Set<DoorControls.DoorHandle> roles,Map<Module,CabOutputAuthority.Access> permissions,
+                                              Set<Module> driven) {
+        var handle=DoorControls.handle(module);
+        boolean split=roles.contains(handle==DoorControls.DoorHandle.LEFT_OPEN
+                ? DoorControls.DoorHandle.LEFT_CLOSE : DoorControls.DoorHandle.RIGHT_CLOSE);
+        if(alignment!=0 && DoorControls.setPressed(module,command.pressed(handle,alignment,split))){
+            permissions.put(module,CabOutputAuthority.Access.REMOTE);driven.add(module);return true;
+        }
+        permissions.put(module,CabOutputAuthority.Access.STANDBY);DoorControls.release(module);return false;
+    }
     private static void releaseReceiver(Module target) {
         if (DoorControls.key(target) != null) DoorControls.release(target);
         else CouplingControls.release(target);
@@ -513,6 +573,15 @@ public final class TrainControlNetwork {
         if ("role:headlight".equals(targetKey)) return "role:taillight";
         if ("role:taillight".equals(targetKey)) return "role:headlight";
         return DoorControls.sourceKey(targetKey, doorAlignment);
+    }
+
+    public static void automaticLights(View view,int direction) {
+        if(direction==0)return;
+        for(var module:view.controllable()){
+            if(view.modeSelectors().contains(module))continue;
+            String role=keywordRole(module);
+            if(isTrainLightRole(role))CouplingControls.command(module,"role:headlight".equals(role)==(direction>0));
+        }
     }
 
     private static boolean isTrainLightRole(String role) {

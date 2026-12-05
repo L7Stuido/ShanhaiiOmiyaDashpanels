@@ -24,6 +24,20 @@ public final class DoorControls {
 
     public enum DoorHandle { LEFT_OPEN, LEFT_CLOSE, RIGHT_OPEN, RIGHT_CLOSE }
 
+    /** One timetable command for the MU line. Each receiver uses its own latch or pulse wiring. */
+    public record AutomaticCommand(long tick, boolean reverse, boolean left, boolean right, boolean closing,
+                                   boolean openPulse, boolean closePulse) {
+        boolean pressed(DoorHandle handle, int alignment, boolean split) {
+            boolean localLeft=handle==DoorHandle.LEFT_OPEN || handle==DoorHandle.LEFT_CLOSE;
+            boolean selected=localLeft==(alignment>0) ? left : right;
+            if (alignment==0 || !selected) return false;
+            return switch(handle) {
+                case LEFT_CLOSE, RIGHT_CLOSE -> closing && closePulse;
+                case LEFT_OPEN, RIGHT_OPEN -> !closing && (!split || openPulse);
+            };
+        }
+    }
+
     /** Timetable door controls use the same side keywords as trainline forwarding. */
     public static DoorHandle handle(Module module) {
         NamedSide side=namedSide(module);
@@ -42,8 +56,22 @@ public final class DoorControls {
     }
 
     public static boolean hasReverseOutput(Module handle, java.util.List<Module> cab) {
-        String opposite=sourceKey(key(handle),-1);
-        return cab.stream().anyMatch(m->opposite.equals(key(m)) && CouplingControls.compatible(handle,m) && CouplingControls.ready(m));
+        return reversePeer(handle,cab)!=null;
+    }
+
+    static Module reversePeer(Module target,java.util.List<Module> cab) {
+        String opposite=sourceKey(key(target),-1);
+        var exact=cab.stream().filter(m->opposite.equals(key(m))).toList();
+        if(!exact.isEmpty())return CouplingControls.agreedSource(exact.stream().filter(m->CouplingControls.compatible(target,m)).toList());
+        var function=handle(target);
+        if(function==null)return null;
+        var other=switch(function){
+            case LEFT_OPEN -> DoorHandle.RIGHT_OPEN;
+            case RIGHT_OPEN -> DoorHandle.LEFT_OPEN;
+            case LEFT_CLOSE -> DoorHandle.RIGHT_CLOSE;
+            case RIGHT_CLOSE -> DoorHandle.LEFT_CLOSE;
+        };
+        return CouplingControls.agreedSource(cab.stream().filter(m->handle(m)==other && CouplingControls.compatible(target,m)).toList());
     }
 
     public static boolean setPressed(Module module, boolean active) {

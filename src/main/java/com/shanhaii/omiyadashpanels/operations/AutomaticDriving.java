@@ -125,7 +125,7 @@ public final class AutomaticDriving {
                         || controller.protection.tripped() || Set.of("FAULT","EMERGENCY","CANCELLED").contains(pending.state))){
                     boolean reverse=pending.automaticDirection<0 || pending.automaticDirection==0 && reverserSign(reverser)<0;
                     var handles=local.stream().filter(m->!view.modeSelectors().contains(m)).toList();
-                    boolean closed=TimetableDoors.update(level,ops,pending,handles,level.getGameTime(),true,reverse);
+                    boolean closed=TimetableDoors.update(level,ops,pending,controller,handles,level.getGameTime(),true,reverse);
                     if(!closed && !controller.emergency() && !controller.protection.tripped()){
                         if(controller.automatic())halt(controller,throttle,brake);
                         continue;
@@ -256,6 +256,13 @@ public final class AutomaticDriving {
                 continue;
             }
             execute(level,ops,run,controller,local,p,throttle,brake,reverser);
+            var movement=directMode?directCommand(controller):null;
+            int lightDirection=directMode?travelSign:reverserSign(reverser);
+            if(movement!=null){
+                if(movement.direction()!=0)lightDirection=movement.direction();
+                else if(run.returnMoving && run.returnDirection!=0)lightDirection=-run.returnDirection;
+            }
+            TrainControlNetwork.automaticLights(view,lightDirection);
         }
         // Native traction is actuated through the local handles. Apply ATS after timetable commands.
         for(var controller:controllers)if(controller.protection.cutTraction()&&!controller.traction().full()){
@@ -296,12 +303,12 @@ public final class AutomaticDriving {
         var doorCab=view==null?List.<Module>of():modules.stream().filter(m->!view.modeSelectors().contains(m)).toList();
         if(run.doorsOpenedAt!=null && !berthed && (!RailwayOperations.stopped(position.speed()) || platform!=null)){
             halt(controller,throttle,brake);
-            TimetableDoors.update(level,ops,run,doorCab,level.getGameTime(),true,driveDirection<0);
+            TimetableDoors.update(level,ops,run,controller,doorCab,level.getGameTime(),true,driveDirection<0);
             return;
         }
         if(berthed){
             halt(controller,throttle,brake);
-            if(doorStop && TimetableDoors.update(level,ops,run,doorCab,level.getGameTime(),false,driveDirection<0))
+            if(doorStop && TimetableDoors.update(level,ops,run,controller,doorCab,level.getGameTime(),false,driveDirection<0))
                 ops.completeAction(run.id,run.actionId(),run.step);
             // During the booked dwell, line the departure while keeping the train stopped.
             if(run.platformObstruction || run.doorsOpenedAt!=null && run.state.equals("BLOCKED"))return;
@@ -390,13 +397,13 @@ public final class AutomaticDriving {
             halt(controller,throttle,brake);
             if(step.trackId()!=null){state(ops,run,"BLOCKED","指定股道无法定位，等待开门");return;}
             if(run.arrived<0){run.arrived=now;ops.setDirty();}
-            if(TimetableDoors.update(level,ops,run,doorCab,level.getGameTime(),false,driveDirection<0))
+            if(TimetableDoors.update(level,ops,run,controller,doorCab,level.getGameTime(),false,driveDirection<0))
                 ops.completeAction(run.id,run.actionId(),run.step);
             return;
         }
         if(run.doorsOpenedAt!=null){
             halt(controller,throttle,brake);
-            TimetableDoors.update(level,ops,run,doorCab,level.getGameTime(),true,driveDirection<0);
+            TimetableDoors.update(level,ops,run,controller,doorCab,level.getGameTime(),true,driveDirection<0);
             return;
         }
         if(!doorStop && manualStop && distance<=.75){
