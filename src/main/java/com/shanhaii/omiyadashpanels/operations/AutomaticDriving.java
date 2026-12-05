@@ -67,6 +67,24 @@ public final class AutomaticDriving {
             var brake=controller.autoBrake.get().isBlank() ? PhysicalTraction.unique(local,AutomaticDriving::isBrake,"")
                     : role(local,controller.autoBrake.get());
             var run=CabNavigation.matchingRun(level,controller);
+            // Finish an outstanding door command before a cancelled run is replaced
+            // or manual observation can advance the old stop.
+            if(view.transmitter()==controller && controller.status()==TrainControlModule.TRANSMITTING){
+                var body=CouplingPanels.body(controller);
+                var pending=run!=null && run.doorsOpenedAt!=null && id.equals(run.controller)?run:
+                        ops.runs().stream().filter(r->r.doorsOpenedAt!=null && id.equals(r.controller)
+                                && body!=null && body.getUniqueId().equals(r.vehicle)).findFirst().orElse(null);
+                if(pending!=null && (pending!=run || !controller.automatic() || pending.paused || controller.emergency()
+                        || controller.protection.tripped() || Set.of("FAULT","EMERGENCY","CANCELLED").contains(pending.state))){
+                    boolean reverse=pending.automaticDirection<0 || pending.automaticDirection==0 && reverserSign(reverser)<0;
+                    var handles=local.stream().filter(m->!view.modeSelectors().contains(m)).toList();
+                    boolean closed=TimetableDoors.update(ops,pending,handles,level.getGameTime(),true,reverse);
+                    if(!closed && !controller.emergency() && !controller.protection.tripped()){
+                        if(controller.automatic())halt(controller,throttle,brake);
+                        continue;
+                    }
+                }
+            }
             if(controller.emergency()||controller.protection.tripped()) {
                 if(controller.traction().full())direct(controller,0,1,0);
                 else {
@@ -213,8 +231,18 @@ public final class AutomaticDriving {
         var platform=ManualTimetable.platform(signals,step);
         int planningStep=run.step;
         boolean berthed=ManualTimetable.observePlatformStop(ops,run,position,platform,true);
+        boolean doorStop=step.doorSide()!=RailwayOperations.DoorSide.NONE;
+        var view=doorStop?TrainControlNetwork.view(level,controller):null;
+        var doorCab=view==null?List.<Module>of():modules.stream().filter(m->!view.modeSelectors().contains(m)).toList();
+        if(run.doorsOpenedAt!=null && !berthed && (Math.abs(position.speed())>=.05 || platform!=null)){
+            halt(controller,throttle,brake);
+            TimetableDoors.update(ops,run,doorCab,level.getGameTime(),true,driveDirection<0);
+            return;
+        }
         if(berthed){
             halt(controller,throttle,brake);
+            if(doorStop && TimetableDoors.update(ops,run,doorCab,level.getGameTime(),false,driveDirection<0))
+                ops.completeAction(run.id,run.actionId(),run.step);
             // During the booked dwell, line the departure while keeping the train stopped.
             if(++planningStep>=run.route.steps().size())return;
         }
@@ -288,7 +316,20 @@ public final class AutomaticDriving {
         // authority and keep that arrival until the vehicle physically clears the stop.
         boolean manualStop=run.actionId().equals(run.manualArrivalAction)&&run.arrived>=0
                 &&(step.action()==RailwayOperations.Action.STOP||step.action()==RailwayOperations.Action.ORIGIN);
-        if(manualStop && distance<=.75){
+        if(doorStop && platform==null && Math.abs(distance)<=.75 && speed<.05){
+            halt(controller,throttle,brake);
+            if(step.trackId()!=null){state(ops,run,"BLOCKED","指定股道无法定位，等待开门");return;}
+            if(run.arrived<0){run.arrived=now;ops.setDirty();}
+            if(TimetableDoors.update(ops,run,doorCab,level.getGameTime(),false,driveDirection<0))
+                ops.completeAction(run.id,run.actionId(),run.step);
+            return;
+        }
+        if(run.doorsOpenedAt!=null){
+            halt(controller,throttle,brake);
+            TimetableDoors.update(ops,run,doorCab,level.getGameTime(),true,driveDirection<0);
+            return;
+        }
+        if(!doorStop && manualStop && distance<=.75){
             if(distance<-.75&&speed>=.05){run.state="RUNNING";ops.completeAction(run.id,run.actionId(),run.step);return;}
             if(!run.departureDue(now)){
                 halt(controller,throttle,brake);state(ops,run,"DWELL","等待发车时刻与最短停站");return;

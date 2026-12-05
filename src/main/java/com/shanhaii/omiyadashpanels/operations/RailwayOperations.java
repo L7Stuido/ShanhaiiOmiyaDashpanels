@@ -11,10 +11,20 @@ import java.util.*;
 /** Persistent operational time, route revisions and service instances. Never fakes a physical action. */
 public final class RailwayOperations extends SavedData {
     public enum Action { ORIGIN, STOP, PASS, REVERSE, DETACH, ATTACH, TERMINATE, LOOP }
+    public enum DoorSide { NONE, LEFT, RIGHT, BOTH }
     public record Step(Action action, String station, long offsetSeconds, int loopTo,
                        String edgeId, String fromNodeId, UUID stationId, UUID trackId, UUID approachId,
                        double position, long departureOffsetSeconds, long minimumDwell, double speedLimit,
-                       UUID vehicleEndId, UUID targetEndId) {
+                       UUID vehicleEndId, UUID targetEndId, DoorSide doorSide) {
+        public Step {
+            if (doorSide == null || action != Action.STOP) doorSide = DoorSide.NONE;
+        }
+        public Step(Action action,String station,long offsetSeconds,int loopTo,String edgeId,String fromNodeId,
+                    UUID stationId,UUID trackId,UUID approachId,double position,long departureOffsetSeconds,
+                    long minimumDwell,double speedLimit,UUID vehicleEndId,UUID targetEndId) {
+            this(action,station,offsetSeconds,loopTo,edgeId,fromNodeId,stationId,trackId,approachId,position,
+                    departureOffsetSeconds,minimumDwell,speedLimit,vehicleEndId,targetEndId,DoorSide.NONE);
+        }
         public Step(Action a,String s,long t,int l) { this(a,s,t,l,"","",null,null,null,.5,t,0,80,null,null); }
     }
     public static final class RevisionConflict extends IllegalStateException {
@@ -54,6 +64,8 @@ public final class RailwayOperations extends SavedData {
         public Set<Long> loadingChunks=new HashSet<>();
         public Integer reversalTarget;
         public int automaticDirection;
+        public Long doorsOpenedAt, doorsClosingAt;
+        public boolean leftCloseButton, rightCloseButton;
         public String operationStage="";
         public boolean endsSecured;
         public double lastSpeed,remaining;
@@ -408,9 +420,14 @@ public final class RailwayOperations extends SavedData {
             if (departure < offset || departure > 604800 || dwell < 0 || dwell > 86400 || !Double.isFinite(position)
                     || position < 0 || position > 1 || !Double.isFinite(speed) || speed < 0 || speed > 400)
                 throw new IllegalArgumentException("到发时间、停站时间、轨道位置或限速无效");
+            DoorSide doorSide=DoorSide.NONE;
+            if(action==Action.STOP && n.has("doorSide") && !n.get("doorSide").isJsonNull()){
+                try { doorSide=DoorSide.valueOf(n.get("doorSide").getAsString()); }
+                catch (IllegalArgumentException invalid) { throw new IllegalArgumentException("经停开门方向无效"); }
+            }
             steps.add(new Step(action,station,offset,loop,optionalText(n,"edgeId",512),optionalText(n,"fromNodeId",256),
                     optionalUuid(n,"stationId"),optionalUuid(n,"trackId"),optionalUuid(n,"approachId"),position,departure,dwell,speed,
-                    optionalUuid(n,"vehicleEndId"),optionalUuid(n,"targetEndId"))); previous = offset;
+                    optionalUuid(n,"vehicleEndId"),optionalUuid(n,"targetEndId"),doorSide)); previous = offset;
         }
         if (steps.getFirst().action != Action.ORIGIN || steps.getFirst().offsetSeconds != 0) throw new IllegalArgumentException("首项须为 0 秒始发");
         Action end = steps.getLast().action;

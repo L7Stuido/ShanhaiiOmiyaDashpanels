@@ -178,6 +178,7 @@ window.RailwayTimetable = (() => {
     const station=(state.live.stations||[]).find(t=>t.id===s.stationId);
     container.innerHTML=`<form id="opPointForm" class="station-subform"><div class="station-section-title"><b>路径点 ${model.index+1}</b><span>${esc(shortId(s.edgeId||""))}</span></div>
       ${select("opAction","作业类型",Object.entries(labels),s.action)}${select("opStation","站点",stationOptions(),s.stationId||"")}
+      ${select("opDoorSide","停车开门（按行驶方向）",[["NONE","不开门"],["LEFT","左侧"],["RIGHT","右侧"],["BOTH","两侧"]],s.doorSide||"NONE")}
       ${select("opTrack","股道",[["","未绑定"],...(station?.tracks||[]).map(t=>[t.id,t.name])],s.trackId||"")}
       ${select("opApproach","进路入口",[["","未绑定"],...(station?.approaches||[]).map(t=>[t.id,t.name])],s.approachId||"")}
       ${field("opArrival","到达（距始发 时:分:秒）",elapsed(s.offsetSeconds))}${field("opLeave","出发（距始发 时:分:秒）",elapsed(s.departureOffsetSeconds??s.offsetSeconds))}
@@ -198,6 +199,7 @@ window.RailwayTimetable = (() => {
     };
     const actionFields=()=>{
       const action=el("opAction").value;
+      el("opDoorSide").closest(".field").hidden=action!=="STOP";
       el("opLoop").closest(".field").hidden=action!=="LOOP";
       for(const id of ["opVehicleEnd","opTargetEnd"])
         el(id).closest(".field").hidden=!(action==="ATTACH"||action==="DETACH");
@@ -209,6 +211,7 @@ window.RailwayTimetable = (() => {
       const replan=s.action!==el("opAction").value || s.minimumDwell!==Number(el("opDwell").value) || s.speedLimit!==Number(el("opLimit").value) || s.position!==Number(el("opPosition").value);
       Object.assign(s,{station:(state.live.stations||[]).find(t=>t.id===el("opStation").value)?.name||"",action:el("opAction").value,stationId:el("opStation").value||null,
       trackId:el("opTrack").value||null,approachId:el("opApproach").value||null,offsetSeconds:readElapsed("opArrival"),departureOffsetSeconds:readElapsed("opLeave"),
+      doorSide:el("opAction").value==="STOP"?el("opDoorSide").value:"NONE",
       minimumDwell:Number(el("opDwell").value),speedLimit:Number(el("opLimit").value),position:Number(el("opPosition").value),loopTo:Number(el("opLoop").value)-1,
       vehicleEndId:el("opVehicleEnd").value||null,targetEndId:el("opTargetEnd").value||null});model.dirty=true;if(replan && !newTime)await estimateTimes();render();draw();};
     el("opReverse").onclick=()=>{const segment=segmentFor(s);if(segment){s.fromNodeId=s.fromNodeId===segment.fromNodeId?segment.toNodeId:segment.fromNodeId;s.position=1-(s.position??.5);model.dirty=true;draw();}};

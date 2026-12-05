@@ -47,6 +47,11 @@ public class ThreeStationTrial {
     final Map<String,UUID> stations=new HashMap<>();
     String last="";
     boolean observedReservation;
+    BlackSwitchModule leftDoor,rightDoor,leftClose,rightClose;
+    int missingDoorTicks;
+    final Set<Integer> opened=new HashSet<>(),closed=new HashSet<>(),wired=new HashSet<>();
+    final boolean doorTrial=Boolean.getBoolean("stationDoorTrial");
+    final boolean splitDoors=Boolean.getBoolean("splitDoorTrial");
     @GameTest(template="empty",timeoutTicks=9500)
     public static void two_reversals(GameTestHelper h){
         var trial=new ThreeStationTrial();
@@ -166,6 +171,14 @@ public class ThreeStationTrial {
         if(cycleService){var end=steps.get(steps.size()-1).getAsJsonObject();end.addProperty("action","LOOP");end.addProperty("loopTo",0);cycles=2;}
         var request=new JsonObject();request.addProperty("name",name);request.add("steps",steps);
         request.addProperty("acceleration",.45);request.addProperty("deceleration",.5);request.addProperty("maxKmh",15);
+        if(doorTrial){
+            int i=0;
+            for(var item:steps){
+                var row=item.getAsJsonObject();
+                if(row.get("action").getAsString().equals("STOP"))
+                    row.addProperty("doorSide",List.of("LEFT","RIGHT","BOTH","LEFT","NONE").get(i++));
+            }
+        }
         var ops=RailwayOperations.get(level.getServer());
         var times=TimetableTiming.estimate(request,ops.clockRate()).getAsJsonArray("times");
         for(int i=0;i<steps.size();i++){
@@ -220,6 +233,14 @@ public class ThreeStationTrial {
         CouplingControls.command(brake,lead?8:1);
         var reverse=CouplingSmoke.module(panel,ReverserModules.KEYED_REVERSER.get(),"rev",9);
         reverse.setItem(0,ReverserItems.KEYED_REVERSER_KEY.get().getDefaultInstance());
+        if(doorTrial){
+            if(splitDoors)leftDoor=CouplingSmoke.module(panel,ReverserModules.BLACKSWITCH.get(),"左侧开门",11);
+            rightDoor=CouplingSmoke.module(panel,ReverserModules.BLACKSWITCH.get(),splitDoors?"右侧开门":"右侧车门",12);
+            if(splitDoors){
+                leftClose=CouplingSmoke.module(panel,ReverserModules.BLACKSWITCH.get(),"左侧关门",13);
+                rightClose=CouplingSmoke.module(panel,ReverserModules.BLACKSWITCH.get(),"右侧关门",14);
+            }
+        }
         var bindings=CabBindings.get(level);
         if(!bindings.bind(level,plot.north(),plot))throw new IllegalStateException("seat binding failed");
         bindings.at(plot.north()).forward=Direction.SOUTH;bindings.setDirty();
@@ -263,6 +284,37 @@ public class ThreeStationTrial {
         manager.flushPendingGraphRebuild(level);
     }
     void enableAutomatic(){signalChannel(cab.getParentPos().north(3),"auto_mode");}
+    void checkDoors(GameTestHelper h){
+        if(leftDoor==null && run.reason.contains("缺少左侧开门开关")){
+            h.assertTrue(run.state.equals("BLOCKED") && Math.abs(run.lastSpeed)<.05,"missing handle holds the stopped train");
+            if(++missingDoorTicks==30)leftDoor=CouplingSmoke.module(cab.parentBlockEntity,ReverserModules.BLACKSWITCH.get(),"左侧车门",11);
+        }
+        var side=run.route.steps().get(run.step).doorSide();
+        boolean left=Boolean.TRUE.equals(CouplingControls.read(leftDoor)),right=Boolean.TRUE.equals(CouplingControls.read(rightDoor));
+        boolean lc=leftClose!=null && Boolean.TRUE.equals(CouplingControls.read(leftClose));
+        boolean rc=rightClose!=null && Boolean.TRUE.equals(CouplingControls.read(rightClose));
+        if(left||right||lc||rc){
+            h.assertTrue(run.route.steps().get(run.step).action()==RailwayOperations.Action.STOP && run.lastSpeed<.05,"commands only while stopped at a scheduled stop");
+            boolean wantL=side==RailwayOperations.DoorSide.LEFT||side==RailwayOperations.DoorSide.BOTH;
+            boolean wantR=side==RailwayOperations.DoorSide.RIGHT||side==RailwayOperations.DoorSide.BOTH;
+            if(left||right){
+                h.assertTrue(left==wantL && right==wantR && !lc && !rc,"open only selected sides");
+                opened.add(run.step);
+                if(run.doorsOpenedAt!=null && level.getGameTime()>run.doorsOpenedAt){
+                    boolean reverse=run.automaticDirection<0;
+                    int wireL=CabOutputAuthority.publishedSignal(leftDoor,leftDoor.getName()+" - signal",leftDoor.getAnalog());
+                    int wireR=CabOutputAuthority.publishedSignal(rightDoor,rightDoor.getName()+" - signal",rightDoor.getAnalog());
+                    h.assertTrue(wireL==((reverse?wantR:wantL)?15:0) && wireR==((reverse?wantL:wantR)?15:0),
+                            "physical door wires follow travel after reversing "+run.step+" outputs="+wireL+"/"+wireR);
+                    wired.add(run.step);
+                }
+            }else h.assertTrue(lc==wantL && rc==wantR,"close selected sides");
+        }
+        if(run.doorsClosingAt!=null){
+            h.assertTrue(!left && !right && (!splitDoors || lc || rc),"open deasserted during closing");
+            closed.add(run.step);
+        }
+    }
     void monitor(GameTestHelper h){
         if(run==null)run=RailwayOperations.get(level.getServer()).runs().stream().filter(r->r.trainNumber.equals("T03")).findFirst().orElse(null);
         if(run==null){
@@ -293,16 +345,21 @@ public class ThreeStationTrial {
                 if(observedReservation)System.out.println("AUTOMATIC_AUTHORITY train="+number+" movement="+route.get().movement()+" rails="+route.get().pathEdgeIds().size()+" ATS="+aspect.power());
             }
         }
+        if(doorTrial)checkDoors(h);
         if(previousStep!=run.step){previousStep=run.step;lastChange=now;}
         if(run.state.equals("COMPLETE")|| now-lastChange>650 || now-firstTick>8900){
             System.out.println("TRIAL_FINISH "+state+" records="+new Gson().toJson(run.actual));
             level.getServer().saveEverything(true,true,true);
             if(run.state.equals("COMPLETE")){
                 if(Boolean.getBoolean("stationAuthorityTrial"))h.assertTrue(observedReservation,"green cab authority on this automatic reservation");
+                if(doorTrial){
+                    h.assertTrue(opened.size()==4 && closed.equals(opened) && wired.equals(opened),"four scheduled door cycles including return trips: "+opened+" / "+closed);
+                    System.out.println("DOOR_TRIAL confirmed "+opened.size()+" stops, split="+splitDoors);
+                }
                 h.succeed();
             }else h.fail("Three-station run stalled: "+state);
             return;
         }
-        h.runAfterDelay(5,()->monitor(h));
+        h.runAfterDelay(doorTrial?1:5,()->monitor(h));
     }
 }

@@ -232,6 +232,13 @@ public final class TrainControlNetwork {
             }
             Map<String, List<Module>> sources = index(sourceActive, modeSelectors);
             Integer sign = armed ? PhysicalTraction.reverserSign(sourceController, sourceActive) : null;
+            if(armed && sourceController.automatic() && sourceController.traction().full()){
+                var run=com.shanhaii.omiyadashpanels.operations.CabNavigation.matchingRun(level,sourceController);
+                if(run!=null && run.controller!=null && run.controller.equals(((ModuleIdentity)(Object)sourceController).moduleId())){
+                    if(run.automaticDirection!=0)sign=run.automaticDirection;
+                    else if(sign==null || sign==0)sign=1;
+                }
+            }
             int travelSign = sign == null ? 0 : sourceController.rememberTravelSign(sign);
             var travelForward = armed ? PhysicalTraction.worldForward(sourceController) : null;
             if (travelForward != null && travelSign != 0) travelForward.mul(travelSign);

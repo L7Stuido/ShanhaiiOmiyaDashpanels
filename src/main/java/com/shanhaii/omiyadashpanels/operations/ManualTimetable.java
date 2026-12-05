@@ -144,7 +144,8 @@ public final class ManualTimetable {
         run.remaining=0;run.lastSpeed=Math.abs(position.speed());run.lastObserved=now;
         run.distanceStep=run.step;run.distanceCycle=run.cycle;run.distanceKnown=true;
         AutomaticDriving.state(ops,run,automatic?"DWELL":"MANUAL","已在 "+track.name()+" 停妥，等待发车条件");
-        if(run.departureDue(now))ops.completeAction(run.id,run.actionId(),run.step);
+        if(run.departureDue(now) && (!automatic || run.route.steps().get(run.step).doorSide()==RailwayOperations.DoorSide.NONE))
+            ops.completeAction(run.id,run.actionId(),run.step);
         return true;
     }
     private static boolean onPlatform(DispatchSavedData signals,RailwayOperations.Step step,TrackEdge current){

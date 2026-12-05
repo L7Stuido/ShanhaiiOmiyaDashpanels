@@ -9,8 +9,8 @@ import org.joml.Vector3d;
 
 import java.util.regex.Pattern;
 
-final class DoorControls {
-    private static final Pattern SIDE = Pattern.compile("[左右](?=[侧側]?[开開关關]?[车車]?[门門])");
+public final class DoorControls {
+    private static final Pattern SIDE = Pattern.compile("[左右](?=[侧側]?(?:[开開][关關]|[开開][启啟]|[关關][闭閉]|[开開关關])?[车車]?[门門])");
     private record NamedSide(String name, int index) {}
 
     private DoorControls() {}
@@ -20,6 +20,35 @@ final class DoorControls {
         if (side == null) return null;
         return (side.name().charAt(side.index()) == '左' ? "door:L" : "door:R")
                 + side.name().substring(0, side.index()) + "|" + side.name().substring(side.index() + 1);
+    }
+
+    public enum DoorHandle { LEFT_OPEN, LEFT_CLOSE, RIGHT_OPEN, RIGHT_CLOSE }
+
+    /** Timetable door controls use the same side keywords as trainline forwarding. */
+    public static DoorHandle handle(Module module) {
+        NamedSide side=namedSide(module);
+        if(side==null)return null;
+        String name=side.name();
+        boolean left=name.charAt(side.index())=='左';
+        String function=(name.substring(0,side.index())+name.substring(side.index()+1).replaceFirst("^[侧側]",""))
+                .replace('開','开').replace('關','关').replace('閉','闭').replace('門','门').replace('車','车');
+        if(function.contains("隔离") || function.contains("隔離") || function.contains("旁路")
+                || function.contains("联锁") || function.contains("聯鎖") || function.contains("电源"))return null;
+        boolean close=!function.contains("开关门") && !function.contains("开关车门") &&
+                (function.contains("关门") || function.contains("关车门") || function.contains("关闭门")
+                || function.contains("关闭车门") || function.contains("门关闭"));
+        return left ? (close?DoorHandle.LEFT_CLOSE:DoorHandle.LEFT_OPEN)
+                    : (close?DoorHandle.RIGHT_CLOSE:DoorHandle.RIGHT_OPEN);
+    }
+
+    public static boolean hasReverseOutput(Module handle, java.util.List<Module> cab) {
+        String opposite=sourceKey(key(handle),-1);
+        return cab.stream().anyMatch(m->opposite.equals(key(m)) && CouplingControls.compatible(handle,m) && CouplingControls.ready(m));
+    }
+
+    public static boolean setPressed(Module module, boolean active) {
+        if(module instanceof PushButtonModule)return CouplingControls.command(module,active?0:-1);
+        return CouplingControls.command(module,active);
     }
 
     static boolean sameFunction(Module first, Module second) {
