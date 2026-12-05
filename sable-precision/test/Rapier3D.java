@@ -7,6 +7,7 @@ public final class Rapier3D {
     static native void step(long scene,double dt);
     static native void getPose(long scene,int id,double[] pose);
     static native void addLinearAngularVelocities(long scene,int id,double x,double y,double z,double ax,double ay,double az,boolean wake);
+    static native void wakeUpObject(long scene,int id);
     static native void getLinearVelocity(long scene,int id,double[] velocity);
     static native void dispose(long scene);
 
@@ -19,6 +20,7 @@ public final class Rapier3D {
                 createBox(scene,1,1,.5,.5,.5,pose);
                 double[] velocity = new double[3];
                 for(int i=0;i<200;i++){
+                    wakeUpObject(scene,1);
                     getLinearVelocity(scene,1,velocity);
                     addLinearAngularVelocities(scene,1,0,0,speed/3.6-velocity[2],0,0,0,true);
                     step(scene,.025);

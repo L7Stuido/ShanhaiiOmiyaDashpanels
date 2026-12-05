@@ -1,0 +1,16 @@
+modLoader="lowcodefml"
+loaderVersion="[1,)"
+license="See META-INF/licenses"
+[[mods]]
+modId="sable_precision"
+version="1.0.0"
+displayName="Sable Precision"
+description="Compensated substep translation for Sable 2.0.6 at large world coordinates."
+[[dependencies.sable_precision]]
+modId="sable"
+type="required"
+versionRange="[2.0.6]"
+ordering="AFTER"
+side="BOTH"
+[[mixins]]
+config="sable_precision.mixins.json"

@@ -85,6 +85,22 @@ async function until(f,label) {for(let i=0;i<140;i++){const value=await f();if(v
     await until(async()=>await buttons()===3,'reconnect endpoints after removing via');
     assert.deepEqual(await pins(),[1,2,3]);
     console.log("TIMETABLE_THREE_CLICKS_SAVE_REOPEN_INSERT_REMOVE_OK railSteps="+saved.steps.length);
+    await evaluate('(()=>{const mode=document.querySelector("#opTiming");mode.value="untimed";mode.dispatchEvent(new Event("change"))})()');
+    for(const [at,side] of [[0,"LEFT"],[2,"RIGHT"]]){
+      await evaluate(`(()=>{document.querySelectorAll("#opSteps [data-step]")[${at}].click();
+        const q=s=>document.querySelector(s);q("#opStation").selectedIndex=1;q("#opStation").dispatchEvent(new Event("change"));
+        if(q("#opDoorSide").closest(".field").hidden || !q("#opArrival").closest(".field").hidden)throw Error("incorrect untimed fields");
+        q("#opDoorSide").value="${side}";q("#opDwell").value="25";q("#opPointForm").requestSubmit()})()`);
+    }
+    await elem('#opPublish');
+    await until(()=>evaluate('api("/api/v1/operations").then(s=>s.routes.some(r=>r.id==='+JSON.stringify(routeId)+' && r.untimed && r.published))'),"published untimed route");
+    await call('Page.reload',{ignoreCache:true});await ready();await evaluate('setMode("operations")');
+    await until(()=>evaluate('Array.from(document.querySelector("#opRoute")?.options||[]).some(o=>o.value==='+JSON.stringify(routeId)+')'),'reopen untimed route');
+    await evaluate('(()=>{const r=document.querySelector("#opRoute");r.value='+JSON.stringify(routeId)+';r.dispatchEvent(new Event("change"))})()');
+    for(const [at,side] of [[0,"LEFT"],[2,"RIGHT"]]){
+      assert.deepEqual(await evaluate(`(()=>{document.querySelectorAll("#opSteps [data-step]")[${at}].click();return ["#opTiming","#opDoorSide","#opDwell"].map(s=>document.querySelector(s).value)})()`),["untimed",side,"25"]);
+    }
+    console.log("TIMETABLE_UNTIMED_ORIGIN_TERMINAL_PUBLISH_REOPEN_OK");
     await evaluate('setMode("inspect")');
     await evaluate('(()=>{const j=state.topology.junctions.filter(j=>j.routes.length===2).sort((a,b)=>b.x-a.x)[0];select("junction",j);centerOn(j.x+10,j.z+5,6.8);})()');
     // Sample the signal centre, the route rim and its outer glow away from the midpoint arrows.

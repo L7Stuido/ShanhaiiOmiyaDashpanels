@@ -45,10 +45,10 @@ public final class OperationalRouteValidator {
                 distance=(reversed?previousStep.position():1-previousStep.position())*previous.getLength()+s.position()*e.getLength();
             }
             if(previousStep!=null&&distance>0){double maximum=Math.min(previousStep.speedLimit(),s.speedLimit())/3.6;
-                if(maximum<=0||s.offsetSeconds()-previousDeparture+1e-6<distance/maximum*clockRate)errors.add(prefix+"计划运行时间短于轨道距离与限速允许的最小值");}
+                if(maximum<=0||!route.untimed() && s.offsetSeconds()-previousDeparture+1e-6<distance/maximum*clockRate)errors.add(prefix+"计划运行时间短于轨道距离与限速允许的最小值");}
 
-            if(s.offsetSeconds()<previousDeparture)errors.add(prefix+"到达早于上一项出发");
-            if(s.departureOffsetSeconds()-s.offsetSeconds()<s.minimumDwell())errors.add(prefix+"计划停站短于最小停站时间");
+            if(!route.untimed() && s.offsetSeconds()<previousDeparture)errors.add(prefix+"到达早于上一项出发");
+            if(!route.untimed() && s.departureOffsetSeconds()-s.offsetSeconds()<s.minimumDwell())errors.add(prefix+"计划停站短于最小停站时间");
             if(s.stationId()!=null) {
                 var station=data.getStation(s.stationId());
                 if(station==null) errors.add(prefix+"站点已删除");

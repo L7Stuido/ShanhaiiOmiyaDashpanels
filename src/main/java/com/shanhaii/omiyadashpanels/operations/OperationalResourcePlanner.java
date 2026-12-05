@@ -16,7 +16,7 @@ public final class OperationalResourcePlanner {
         }
     }
     private static List<Window> windows(RailwayOperations.Service service,RailwayOperations.Route route){
-        if(route==null)return List.of();var result=new ArrayList<Window>();var last=route.steps().getLast();
+        if(route==null || route.untimed())return List.of();var result=new ArrayList<Window>();var last=route.steps().getLast();
         long repeat=0;
         if(last.action()==RailwayOperations.Action.LOOP){
             long period=Math.max(service.minimumCycleInterval(),last.departureOffsetSeconds()-route.steps().get(last.loopTo()).offsetSeconds());

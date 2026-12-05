@@ -73,7 +73,7 @@ public final class ManualTimetable {
                 boolean reversing=reverseDeparture&&moving&&continuous&&distance>.75&&previous.distance<=.75&&distance>previous.distance
                         &&distance(p,data,step)==null;
                 switch(step.action()){
-                    case TERMINATE -> ready=atTarget&&!moving;
+                    case TERMINATE -> ready=atTarget&&!moving && (!run.route.untimed() || run.departureDue(now));
                     case ATTACH, DETACH -> {
                         if(atTarget&&!moving&&AutomaticCoupling.manualWorkComplete(level,run,step)){
                             if(!run.manualWorkDone){run.manualWorkDone=true;ops.setDirty();}
@@ -84,6 +84,9 @@ public final class ManualTimetable {
                     default -> ready=leaving;
                 }
             }
+        }
+        if(moving && run.route.untimed() && run.arrived>=0 && !run.departureDue(now)){
+            run.arrived=-1;run.manualArrivalAction=null;ready=false;ops.setDirty();
         }
         String reason=run.arrived<0?(distance<-.75?"已越过目标，未记到达":"按表行驶"):run.departureDue(now)?"已到发车条件，等待实际驶离":"已到达，等待发车时间或最短停站";
         AutomaticDriving.state(ops,run,"MANUAL",reason);
@@ -119,7 +122,8 @@ public final class ManualTimetable {
         return before>=0 && after<=0 && before>after && speed>=.05 && before-after<=Math.max(2,speed*.1+1);
     }
     static jp.omiyalab.omiyasignals.model.StationTrack platform(DispatchSavedData data,RailwayOperations.Step step){
-        if(step.action()!=RailwayOperations.Action.STOP && step.action()!=RailwayOperations.Action.ORIGIN)return null;
+        if(step.action()!=RailwayOperations.Action.STOP && step.action()!=RailwayOperations.Action.ORIGIN
+                && !(step.action()==RailwayOperations.Action.TERMINATE && step.doorSide()!=RailwayOperations.DoorSide.NONE))return null;
         var station=step.stationId()==null?null:data.getStation(step.stationId());
         if(station==null)return null;
         if(step.trackId()!=null)return station.tracks().stream().filter(t->t.id().equals(step.trackId())).findFirst().orElse(null);

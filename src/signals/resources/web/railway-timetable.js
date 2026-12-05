@@ -131,9 +131,10 @@ window.RailwayTimetable = (() => {
       <section data-op-pane="route">
       ${select("opRoute","已保存路径",[["","新建路径"],...snapshot.routes.map(r=>[r.id,`${r.name} · v${r.revision} · ${r.published?"已发布":"草稿"}`])],d.id)}
       ${field("opName","路径名称",d.name)}
+      ${select("opTiming","运行方式",[["timed","按时刻运行"],["untimed","无时刻 · 按经由与停站时长运行"]],d.untimed?"untimed":"timed")}
       <div class="action-row"><button class="secondary" id="opNew">新建</button><button class="secondary" id="opReload">重新载入</button></div>
       <p class="list-empty">依次点选起点、经由点和终点，相邻两点按最短路径连接。要在两点之间指定经由，选中前一点，再点「在此点后插入」。</p>
-      <details><summary>车辆性能与建议时刻</summary>
+      <details ${d.untimed?"hidden":""}><summary>车辆性能与建议时刻</summary>
         ${field("opAcceleration","平均加速度 m/s²",performanceProfile.acceleration,"number")}
         ${field("opDeceleration","常用减速度 m/s²",performanceProfile.deceleration,"number")}
         ${field("opMaxKmh","车辆最高速度 km/h",performanceProfile.maxKmh,"number")}
@@ -145,12 +146,12 @@ window.RailwayTimetable = (() => {
           <input id="opBatchSpeed" type="number" min="0" max="400" step="any" required placeholder="0–400"></div>
         <button id="opApplyLimit" class="secondary">应用到所选点</button>
       </form>`:""}
-      <div id="opSteps" class="op-step-list">${d.steps.length ? `<div class="op-step-heading"><span>作业 / 站点</span><span>到达</span><span>出发</span></div>${displayed.map(i=>{
+      <div id="opSteps" class="op-step-list">${d.steps.length ? `<div class="op-step-heading"><span>作业 / 站点</span><span>${d.untimed?"停站":"到达"}</span><span>${d.untimed?"":"出发"}</span></div>${displayed.map(i=>{
         const s=d.steps[i],ordinal=numbers.get(i);
         const checkbox=ordinal && writable()?`<input type="checkbox" data-limit-step="${i}" aria-label="选择路径点 ${ordinal}" ${selectedForSpeed.has(s)?"checked":""}>`:"";
-        return `<div class="op-step-row">${checkbox}<button type="button" class="op-step" aria-pressed="${i===model.index}" data-step="${i}"><span>${ordinal?ordinal+". "+esc(labels[s.action]):"中间轨段"} · ${esc(s.station||"轨道点")} <small data-step-speed="${i}">${Number(s.speedLimit??80)} km/h</small></span><time>${elapsed(s.offsetSeconds)}</time><time>${elapsed(s.departureOffsetSeconds??s.offsetSeconds)}</time></button></div>`;
+        return `<div class="op-step-row">${checkbox}<button type="button" class="op-step" aria-pressed="${i===model.index}" data-step="${i}"><span>${ordinal?ordinal+". "+esc(labels[s.action]):"中间轨段"} · ${esc(s.station||"轨道点")} <small data-step-speed="${i}">${Number(s.speedLimit??80)} km/h</small></span><time>${d.untimed?(s.minimumDwell||0)+" 秒":elapsed(s.offsetSeconds)}</time><time>${d.untimed?"":elapsed(s.departureOffsetSeconds??s.offsetSeconds)}</time></button></div>`;
       }).join("")}` : '<p class="list-empty">点选地图上的第一段轨道开始编排。</p>'}</div>
-      ${d.steps.length?'<small>到发时间从本班始发起算（时:分:秒）</small>':''}
+      ${d.steps.length && !d.untimed?'<small>到发时间从本班始发起算（时:分:秒）</small>':''}
       <div class="action-row"><button class="action" id="opSave">保存草稿</button><button class="secondary" id="opValidate">校验</button><button class="action" id="opPublish">发布</button></div>
       <div id="opValidation" class="list-empty"></div><div id="opPoint"></div>
       <details id="opRecordingSection"><summary>行车录制 · 路径里程与操作记录</summary>
@@ -183,15 +184,28 @@ window.RailwayTimetable = (() => {
     el("opGeometry").onchange=()=>{showGeometry=el("opGeometry").checked;insertAfter=null;model.index=-1;render();draw();};
     el("opRoute").onchange=()=>load(el("opRoute").value);
     el("opNew").onclick=()=>load("");el("opReload").onclick=async()=>{await refresh();load(d.id);};
+    el("opTiming").onchange=async()=>{
+      d.untimed=el("opTiming").value==="untimed";
+      model.dirty=true;
+      render();draw();
+      if(!d.untimed && d.steps.length)await estimateTimes();
+    };
     el("opName").oninput=()=>{d.name=el("opName").value;model.dirty=true;};
     inspector.querySelectorAll("[data-step]").forEach(b=>b.onclick=()=>{insertAfter=null;model.index=Number(b.dataset.step);pointEditor();el("opPoint").scrollIntoView({block:"nearest"});draw();});
     bindBatchLimit(d,indices);
     el("opSave").onclick=save;
     el("opValidate").onclick=()=>validate(false);el("opPublish").onclick=()=>validate(true);
+    function selectServiceTiming(){
+      const untimed=model.snapshot?.routes.find(r=>r.id===el("opServiceRoute").value)?.untimed;
+      el("opDeparture").required=!untimed;
+      el("opDeparture").value=untimed?"":"06:00";
+      el("opDeparture").labels[0].textContent=untimed?"启动时间（留空由调度发车）":"发车时间";
+    }
+    el("opServiceRoute").onchange=selectServiceTiming;
     el("opServiceForm").onsubmit=async e=>{
       e.preventDefault(); const parts=el("opDeparture").value.split(":").map(Number);
       const result=await post("services",{route:el("opServiceRoute").value,trainNumber:el("opTrain").value,
-        departureSecond:parts[0]*3600+parts[1]*60+(parts[2]||0),daily:el("opDaily").checked,
+        departureSecond:el("opDeparture").value?parts[0]*3600+parts[1]*60+(parts[2]||0):-1,daily:el("opDaily").checked,
         effectiveDay:Number(el("opEffectiveDay").value)-1,finalDay:el("opFinalDay").value?Number(el("opFinalDay").value)-1:9007199254740991,
         operatingDays:el("opOperatingDays").value.split(",").reduce((mask,v)=>{const n=Number(v.trim());return n>=1&&n<=7?mask|(1<<(n-1)):mask;},0),
         maxCycles:Number(el("opCycles").value),minimumCycleInterval:Number(el("opCycleInterval").value),requiredVehicle:el("opRequiredVehicle").value||null});
@@ -202,7 +216,7 @@ window.RailwayTimetable = (() => {
       el(id).step="any";el(id).min=".01";el(id).onchange=()=>{performanceProfile[key]=Number(el(id).value);};
     }
     el("opEstimate").onclick=()=>estimateTimes();
-    pointEditor();live();recordingDetail();permissions();
+    pointEditor();live();selectServiceTiming();recordingDetail();permissions();
   }
   function permissions() {
     if (!el("operationEditor"))return;
@@ -225,7 +239,7 @@ window.RailwayTimetable = (() => {
   }
   async function estimateTimes() {
     const draft=model.draft, signature=JSON.stringify(draft.steps);
-    if(!draft.steps.length)return;
+    if(draft.untimed || !draft.steps.length)return;
     const result=await post("estimate",{steps:draft.steps,...performanceProfile});
     if(!result || model.draft!==draft || signature!==JSON.stringify(draft.steps))return false;
     result.times.forEach((time,i)=>Object.assign(draft.steps[i],{
@@ -276,6 +290,7 @@ window.RailwayTimetable = (() => {
       <p class="list-empty">在插座扳手配置中开启端部自动作业，填写车钩、BP 接口、空气模块、物料箱相对方块坐标及防溜制动元件名。这里只列出已加载端部。</p>
       <div class="action-row"><button class="action">确认属性</button>${canInsert?`<button class="secondary" type="button" id="opInsert">${insertAfter===s?"取消插入":"在此点后插入"}</button>`:""}<button class="secondary" type="button" id="opReverse">反转方向</button><button class="danger" type="button" id="opRemove">移除</button></div></form>`;
     for(const id of ["opArrival","opLeave"]){
+      el(id).closest(".field").hidden=!!model.draft.untimed;
       el(id).required=true;el(id).pattern="[0-9]+:[0-5][0-9]:[0-5][0-9]";el(id).title="例如 01:05:30，小时可超过 24";
     }
     if(canInsert)el("opInsert").onclick=()=>{
@@ -293,7 +308,7 @@ window.RailwayTimetable = (() => {
     };
     const actionFields=()=>{
       const action=el("opAction").value;
-      el("opDoorSide").closest(".field").hidden=action!=="STOP";
+      el("opDoorSide").closest(".field").hidden=!["ORIGIN","STOP","TERMINATE"].includes(action);
       el("opLoop").closest(".field").hidden=action!=="LOOP";el("opLoop").disabled=action!=="LOOP";
       for(const id of ["opVehicleEnd","opTargetEnd"])
         el(id).closest(".field").hidden=!(action==="ATTACH"||action==="DETACH");
@@ -305,7 +320,7 @@ window.RailwayTimetable = (() => {
       const replan=s.action!==el("opAction").value || s.minimumDwell!==Number(el("opDwell").value) || s.speedLimit!==Number(el("opLimit").value) || s.position!==Number(el("opPosition").value);
       Object.assign(s,{station:(state.live.stations||[]).find(t=>t.id===el("opStation").value)?.name||"",action:el("opAction").value,stationId:el("opStation").value||null,
       trackId:el("opTrack").value||null,approachId:el("opApproach").value||null,offsetSeconds:readElapsed("opArrival"),departureOffsetSeconds:readElapsed("opLeave"),
-      doorSide:el("opAction").value==="STOP"?el("opDoorSide").value:"NONE",
+      doorSide:["ORIGIN","STOP","TERMINATE"].includes(el("opAction").value)?el("opDoorSide").value:"NONE",
       minimumDwell:Number(el("opDwell").value),speedLimit:Number(el("opLimit").value),position:Number(el("opPosition").value),loopTo:controls[Number(el("opLoop").value)-1]??0,transit:false,
       vehicleEndId:el("opVehicleEnd").value||null,targetEndId:el("opTargetEnd").value||null});
       const previous=controls.findLast(i=>i<model.index)??-1;
@@ -372,7 +387,8 @@ window.RailwayTimetable = (() => {
     const firstLeg=legSteps(first,via||end);
     const added=via?firstLeg.concat(legSteps(result.second,end)):firstLeg;
     const source=allowStartReverse?{...start,...first.start}:start;
-    const estimate=await post("estimate",{steps:[source,...added],...performanceProfile});
+    const estimate=draft.untimed?{times:[source,...added].map(()=>({arrival:0,departure:0}))}
+      :await post("estimate",{steps:[source,...added],...performanceProfile});
     if(!estimate || draft!==model.draft || signature!==JSON.stringify(steps))return;
     const departure=start.departureOffsetSeconds??start.offsetSeconds;
     const duration=estimate.times.at(-1).arrival-estimate.times[0].departure;
@@ -418,7 +434,7 @@ window.RailwayTimetable = (() => {
       const added=legSteps(result,target);
       for(const step of added){step.offsetSeconds=previous;step.departureOffsetSeconds=previous;}
       if(!added.length)return;
-      if(extendTerminus)last.action=retainStop?"STOP":"PASS";
+      if(extendTerminus)last.action=retainStop || last.doorSide && last.doorSide!=="NONE"?"STOP":"PASS";
       last.transit=false;
       if(allowStartReverse){last.fromNodeId=result.start.fromNodeId;last.position=result.start.position;}
       draft.steps=steps.concat(added);
@@ -687,7 +703,7 @@ window.RailwayTimetable = (() => {
     const metric=(label,value)=>`<div><dt>${label}</dt><dd>${esc(String(value))}</dd></div>`;
     const act=(action,title)=>`<button class="secondary" data-run="${attr(r.id)}" data-action="${action}">${title}</button>`;
     return `<article class="op-run" data-tone="${tone}"><header><strong>${esc(r.trainNumber)}</strong><span>${esc(status)}</span></header>
-      <p>${esc(r.route.name)} v${r.route.revision} · 第 ${(r.cycle||0)+1} 轮 · ${r.pathOnly?"通达测试":"按图运行"}</p>
+      <p>${esc(r.route.name)} v${r.route.revision} · 第 ${(r.cycle||0)+1} 轮 · ${r.route.untimed?"无时刻":r.pathOnly?"通达测试":"按图运行"}</p>
       ${reservations}
       ${shownReason?`<div class="op-cause"><b>${esc(issue?.group||"运行反馈")}</b> ${esc(shownReason)} ${where?`<small>${where}</small>`:""}${located?`<button class="secondary" data-locate="${attr(r.id)}">地图定位</button>`:""}</div>`:""}
       ${r.ignoreMissingSignal?`<div class="op-cause"><b>信号保护</b> 已允许本运行实例通过未配置信号的区间，遇到实际停车信号仍会停车。</div>`:""}
@@ -696,7 +712,7 @@ window.RailwayTimetable = (() => {
       <dl>${metric("下一作业",`${next+1}/${controls.length} · ${labels[step?.action]||"作业点"} ${step?.station||""}`)}
       ${metric(r.step===controls[next]?"目标距离":"至下一轨段通过点",r.distanceStep===r.step&&r.distanceCycle===r.cycle&&r.distanceKnown?Number(r.remaining).toFixed(1)+" m":"待定位")}
       ${metric("本务车辆",r.vehicle?shortId(r.vehicle):"待绑定")}${metric("实测速度",observed?(Number(r.lastSpeed)*3.6).toFixed(1)+" km/h":"—")}
-      ${metric("最近反馈",observed?clock(r.lastObserved):"尚未收到")}${metric("计划到达",r.pathOnly?"无时刻限制":clock(r.departure+(r.cycleOffset||0)+(step?.offsetSeconds||0)))}</dl>
+      ${metric("最近反馈",observed?clock(r.lastObserved):"尚未收到")}${metric("计划到达",r.route.untimed || r.pathOnly?"无时刻限制":clock(r.departure+(r.cycleOffset||0)+(step?.offsetSeconds||0)))}</dl>
       ${r.operationStage?`<p>作业阶段 · ${esc(r.operationStage)}</p>`:""}
       ${r.actual?.length?`<details data-log="${attr(r.id)}" ${expanded.has(r.id)?"open":""}><summary>实际作业记录（${r.actual.length}）</summary>${r.actual.slice(-32).reverse().map(a=>`<p>第 ${a.cycle+1} 轮 / ${controls.includes(a.step)?controls.indexOf(a.step)+1:"中间轨段"} · 到 ${clock(a.arrived)} · 发 ${clock(a.departed)}</p>`).join("")}</details>`:""}
       ${ended(r)?"":`<footer>${r.issue?.missingSignalBypassAvailable&&r.state==="BLOCKED"?act("ignore-missing-signal","无视信号前进"):""}${r.ignoreMissingSignal?act("respect-signals","恢复信号保护"):""}${r.pathOnly?"":act("depart-now","立刻发车")}${r.paused||["FAULT","EMERGENCY"].includes(r.state)?act("resume","恢复"):act("pause","暂停")}${act("cancel","取消")}</footer>`}</article>`;
@@ -707,13 +723,17 @@ window.RailwayTimetable = (() => {
     const routeSelect=el("opRoute"),serviceSelect=el("opServiceRoute");
     const routeOptions=options([["","新建路径"],...snap.routes.map(r=>[r.id,`${r.name} · v${r.revision} · ${r.published?"已发布":"草稿"}`])],model.draft.id);
     if(routeSelect.innerHTML!==routeOptions)routeSelect.innerHTML=routeOptions;
-    const selectedService=serviceSelect.value || model.draft.id,serviceOptions=options(snap.routes.filter(r=>r.published).map(r=>[r.id,r.name]),selectedService);
-    if(serviceSelect.innerHTML!==serviceOptions)serviceSelect.innerHTML=serviceOptions;
+    const selectedService=serviceSelect.value || model.draft.id,serviceOptions=options(snap.routes.filter(r=>r.published).map(r=>[r.id,r.name+(r.untimed?" · 无时刻":"")]),selectedService);
+    if(serviceSelect.innerHTML!==serviceOptions){
+      const before=serviceSelect.value;
+      serviceSelect.innerHTML=serviceOptions;
+      if(before!==serviceSelect.value)serviceSelect.onchange?.();
+    }
     el("operationClock").innerHTML=`<div class="data-row"><span>主世界时间 · 第 ${Math.floor(snap.seconds/86400)+1} 天</span><b>${clock(snap.seconds)}</b></div>`;
     el("opDayLength").placeholder=`当前 ${Number(snap.realSecondsPerDay.toFixed(3))} 现实秒`;
     el("opMarkers").innerHTML=(snap.parkingMarkers||[]).map(m=>`<div class="station-config-row"><button data-marker="${m.id}" class="secondary">${esc(m.name)}</button><span>${esc(m.dimension)} · ${Number(m.position).toFixed(3)}</span></div>`).join("")||'<div class="list-empty">用停车标物品在 Create 轨道上右键放置</div>';
     el("opMarkers").querySelectorAll("[data-marker]").forEach(b=>b.onclick=()=>markerEditor(b.dataset.marker));
-    el("opServices").innerHTML=snap.services.map(s=>`<div class="station-config-row"><span>${esc(s.trainNumber)} · ${clock(s.departureSecond)} · ${s.daily?"每日":"单次"}</span><button class="secondary" data-depart-service="${attr(s.id)}">立刻发车</button><button data-remove-service="${s.id}">移除</button></div>`).join("");
+    el("opServices").innerHTML=snap.services.map(s=>`<div class="station-config-row"><span>${esc(s.trainNumber)} · ${s.departureSecond<0?"调度发车":clock(s.departureSecond)+" · "+(s.daily?"每日":"单次")}</span><button class="secondary" data-depart-service="${attr(s.id)}">立刻发车</button><button data-remove-service="${s.id}">移除</button></div>`).join("");
     el("opServices").querySelectorAll("[data-depart-service]").forEach(b=>b.onclick=async()=>{const r=await post("depart-now",{id:b.dataset.departService});if(r){model.snapshot=r;showTab("running");live();}});
     el("opServices").querySelectorAll("[data-remove-service]").forEach(b=>b.onclick=async()=>{const r=await post("remove-service",{id:b.dataset.removeService});if(r){model.snapshot=r;live();}});
     const runs=[...snap.runs].reverse();

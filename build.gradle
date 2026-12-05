@@ -151,3 +151,5 @@ dependencies { compileOnly files(platformDoorsJar) }
 // Optional CEE integration: compile against the installed provider, never bundle its classes.
 dependencies { compileOnly files(providers.gradleProperty('ceeJar').getOrElse(
     'C:/Minecraft/.minecraft/versions/1.21.1SS43/mods/electroenergetics-1.21.1-1.2.0-127.jar')) }
+
+if (providers.gradleProperty('precisionPatch').isPresent()) apply from: 'sable-precision/precision.gradle'

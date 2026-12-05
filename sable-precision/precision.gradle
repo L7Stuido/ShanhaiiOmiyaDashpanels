@@ -1,0 +1,19 @@
+sourceSets {
+    precisionPatch {
+        java.srcDir 'sable-precision/src/main/java'
+        resources.srcDir 'sable-precision/src/main/resources'
+        compileClasspath += sourceSets.main.compileClasspath
+    }
+}
+tasks.named('compilePrecisionPatchJava') { options.compilerArgs.add('-proc:none') }
+tasks.register('precisionJar', Jar) {
+    from(sourceSets.precisionPatch.output)
+    def natives = layout.buildDirectory.dir('precision-natives')
+    from(natives) { into 'sable_precision' }
+    doFirst {
+        ['sable_rapier_x86_64_windows.dll', 'sable_rapier_x86_64_linux.so'].each {
+            if (!natives.get().file(it).asFile.isFile()) throw new GradleException("Missing precision native: " + it)
+        }
+    }
+    archiveFileName = 'SablePrecision-1.0.0+mc1.21.1-sable2.0.6.jar'
+}

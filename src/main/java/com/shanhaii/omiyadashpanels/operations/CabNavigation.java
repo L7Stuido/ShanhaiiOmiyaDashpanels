@@ -149,7 +149,7 @@ public final class CabNavigation {
             var stop=step.stationId()==null?null:signals.getStation(step.stationId());
             Double distance=TrackPath.distance(ahead,step.edgeId(),step.fromNodeId(),step.position(),true);
             if(distance!=null&&distance>=-30 && (stop!=null||!step.station().isBlank()))
-                station=new Target(stop!=null?stop.name():step.station(),distance,run.pathOnly?0:run.departure+run.cycleOffset+step.offsetSeconds(),step.stationId());
+                station=new Target(stop!=null?stop.name():step.station(),distance,!run.hasTimetable()?0:run.departure+run.cycleOffset+step.offsetSeconds(),step.stationId());
             break;
         }
         if(run==null&&!number(train).isEmpty())for(var timetable:signals.timetable()) {
@@ -224,19 +224,19 @@ public final class CabNavigation {
         String action=switch(step.action()){case ORIGIN->"始发";case STOP->"停车";case PASS->"通过";case REVERSE->"折返";case ATTACH->"连挂";case DETACH->"解编";case TERMINATE->"终到";case LOOP->"循环";};
         var lines=new ArrayList<String>();
         lines.add(r.trainNumber+" · "+(r.step+1)+"/"+r.route.steps().size()+" "+action+" "+step.station());
-        if(!r.pathOnly)lines.add("计划到 "+time(r.plannedArrival())+"  发 "+time(r.plannedDeparture()));
+        if(r.hasTimetable())lines.add("计划到 "+time(r.plannedArrival())+"  发 "+time(r.plannedDeparture()));
         if(r.arrived>=0){
-            lines.add("实到 "+time(r.arrived)+(r.pathOnly?"":"  "+deviation(r.arrived-r.plannedArrival())));
-            if(!r.pathOnly){
-                long wait=Math.max(r.plannedDeparture(),r.arrived+step.minimumDwell())-now;
-                lines.add(wait>0?"等待发车 "+wait+" 秒":"已到发车时刻");
+            lines.add("实到 "+time(r.arrived)+(!r.hasTimetable()?"":"  "+deviation(r.arrived-r.plannedArrival())));
+            if(r.hasTimetable() || r.route.untimed()){
+                long wait=r.earliestDeparture()-now;
+                lines.add(wait>0?"等待发车 "+wait+" 秒":r.route.untimed()?"已满足停站时间":"已到发车时刻");
             }
         }
         if(!r.actual.isEmpty()){
             var last=r.actual.getLast();var completed=r.route.steps().get(last.step());
             lines.add(completed.action()==RailwayOperations.Action.TERMINATE?"终到 "+completed.station()+" 实到 "+time(last.arrived())
                     :"上次 "+completed.station()+" 实到 "+time(last.arrived())+"  实发 "+time(last.departed()));
-            if(!r.pathOnly && last.cycle()==r.cycle)
+            if(r.hasTimetable() && last.cycle()==r.cycle)
                 lines.add(deviation(last.departed()-(r.departure+r.cycleOffset+(completed.action()==RailwayOperations.Action.TERMINATE?completed.offsetSeconds():completed.departureOffsetSeconds()))));
         }
         if(!r.reason.isBlank())lines.add(r.reason);

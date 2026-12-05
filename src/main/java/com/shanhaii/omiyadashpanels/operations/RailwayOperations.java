@@ -12,7 +12,9 @@ import java.util.*;
 public final class RailwayOperations extends SavedData {
     public static final double STOPPED_SPEED=1.0/3.6; // m/s, strict timetable threshold
     public static boolean stopped(double speed){return Math.abs(speed)<STOPPED_SPEED;}
-    public enum Action { ORIGIN, STOP, PASS, REVERSE, DETACH, ATTACH, TERMINATE, LOOP }
+    public enum Action { ORIGIN, STOP, PASS, REVERSE, DETACH, ATTACH, TERMINATE, LOOP;
+        public boolean passengerStop(){return this==ORIGIN || this==STOP || this==TERMINATE;}
+    }
     public enum DoorSide { NONE, LEFT, RIGHT, BOTH }
     public record Step(Action action, String station, long offsetSeconds, int loopTo,
                        String edgeId, String fromNodeId, UUID stationId, UUID trackId, UUID approachId,
@@ -25,7 +27,7 @@ public final class RailwayOperations extends SavedData {
                     departureOffsetSeconds,minimumDwell,speedLimit,vehicleEndId,targetEndId,doorSide,null);
         }
         public Step {
-            if (doorSide == null || action != Action.STOP) doorSide = DoorSide.NONE;
+            if (doorSide == null || !action.passengerStop()) doorSide = DoorSide.NONE;
         }
         public Step(Action action,String station,long offsetSeconds,int loopTo,String edgeId,String fromNodeId,
                     UUID stationId,UUID trackId,UUID approachId,double position,long departureOffsetSeconds,
@@ -38,7 +40,8 @@ public final class RailwayOperations extends SavedData {
     public static final class RevisionConflict extends IllegalStateException {
         public RevisionConflict() { super("路径已被其他调度员修改，请重新载入后合并修改"); }
     }
-    public record Route(UUID id, String name, int revision, List<Step> steps, boolean published) {
+    public record Route(UUID id, String name, int revision, List<Step> steps, boolean published, boolean untimed) {
+        public Route(UUID id,String name,int revision,List<Step> steps,boolean published){this(id,name,revision,steps,published,false);}
         public Route(UUID id,String name,int revision,List<Step> steps) { this(id,name,revision,steps,false); }
     }
     public record Service(UUID id, UUID route, String trainNumber, long departureSecond, boolean daily, long effectiveDay,
@@ -98,8 +101,13 @@ public final class RailwayOperations extends SavedData {
             while (index+1 < route.steps().size() && route.steps().get(index).action()==Action.PASS) index++;
             return route.steps().get(index);
         }
+        public boolean hasTimetable(){return !route.untimed() && !pathOnly;}
+        public long earliestDeparture(){
+            long dwellEnd=arrived+route.steps.get(step).minimumDwell();
+            return hasTimetable()?Math.max(plannedDeparture(),dwellEnd):dwellEnd;
+        }
         public boolean departureDue(long now){
-            return arrived>=0 && (pathOnly || now>=Math.max(plannedDeparture(),arrived+route.steps.get(step).minimumDwell()));
+            return arrived>=0 && (pathOnly && !route.untimed() || now>=earliestDeparture());
         }
         public long plannedArrival(){return departure+cycleOffset+route.steps.get(step).offsetSeconds;}
         public long plannedDeparture(){return departure+cycleOffset+route.steps.get(step).departureOffsetSeconds;}
@@ -274,7 +282,7 @@ public final class RailwayOperations extends SavedData {
     }
 
     private Long nextDeparture(Service service){
-        if(!routes.containsKey(service.route)||!routes.get(service.route).published)return null;
+        if(service.departureSecond<0 || !routes.containsKey(service.route)||!routes.get(service.route).published)return null;
         long first=Math.max((long)seconds/86400,Math.max(service.effectiveDay,dispatched.getOrDefault(service.id,-1L)+1));
         for(long day=first;day<=first+7&&day<=service.finalDay;day++){
             if(!service.daily&&day!=service.effectiveDay)break;
@@ -316,6 +324,7 @@ public final class RailwayOperations extends SavedData {
         long now = (long) seconds, day = now / 86400;
         if(runs.size()>=1000) pruneCompleted(256);
         for (Service s : services.values()) {
+            if(s.departureSecond<0)continue; // On-demand service is started by the dispatcher.
             long dueDay = now % 86400 >= s.departureSecond ? day : day - 1;
             if(dueDay>s.finalDay || (s.operatingDays&(1<<Math.floorMod(dueDay,7)))==0)continue;
             if (dueDay < s.effectiveDay || (!s.daily && dueDay != s.effectiveDay) || dueDay <= dispatched.getOrDefault(s.id, -1L)) continue;
@@ -327,7 +336,7 @@ public final class RailwayOperations extends SavedData {
         for (Run run : runs.values()) {
             if (Set.of("COMPLETE","CANCELLED").contains(run.state)||run.controller!=null||run.paused) continue;
             if(run.state.equals("BLOCKED")||run.state.equals("FAULT")||run.state.equals("EMERGENCY"))continue;
-            String next = !run.pathOnly && now < run.departure + run.route.steps.get(run.step).offsetSeconds ? "WAITING_TIME" : "WAITING_ADAPTER";
+            String next = (run.hasTimetable() && now < run.departure + run.route.steps.get(run.step).offsetSeconds || run.route.untimed() && !run.pathOnly && now<run.departure) ? "WAITING_TIME" : "WAITING_ADAPTER";
             if (!run.state.equals(next)) { run.state = next; setDirty(); }
         }
     }
@@ -346,9 +355,9 @@ public final class RailwayOperations extends SavedData {
         }
         if(step.action==Action.LOOP) {
             long period=Math.max(run.minimumCycleInterval,step.departureOffsetSeconds-run.route.steps.get(step.loopTo).offsetSeconds);
-            if(period<=0)throw new IllegalStateException("循环周期无效");
+            if(!run.route.untimed() && period<=0)throw new IllegalStateException("循环周期无效");
             if(run.maxCycles>0&&run.cycle+1>=run.maxCycles)run.state="COMPLETE";
-            else {run.cycleOffset=Math.max(run.cycleOffset+period,now-run.departure-run.route.steps.get(step.loopTo).offsetSeconds);run.cycle++;run.step=step.loopTo;run.state="WAITING_TIME";}
+            else {run.cycleOffset=Math.max(run.cycleOffset+period,now-run.departure-run.route.steps.get(step.loopTo).offsetSeconds);run.cycle++;run.step=step.loopTo;run.state=run.route.untimed()?"WAITING_ADAPTER":"WAITING_TIME";}
         } else if(++run.step>=run.route.steps.size()) {run.step=run.route.steps.size()-1;run.state="COMPLETE";}
         else run.state="WAITING_ADAPTER";
         run.returnDirection=0;run.returnMoving=false;run.manualArrivalAction=null;run.issue=null;run.manualPairSeen=run.manualWorkDone=run.distanceKnown=false;run.arrived=-1;run.reason="";run.reversalTarget=null;run.operationStage="";run.endsSecured=false;
@@ -416,6 +425,7 @@ public final class RailwayOperations extends SavedData {
     public Route putRoute(JsonObject request) {
         UUID id = request.has("id") && !request.get("id").getAsString().isBlank() ? UUID.fromString(request.get("id").getAsString()) : UUID.randomUUID();
         Route existing = routes.get(id);
+        boolean untimed=request.has("untimed")?request.get("untimed").getAsBoolean():existing!=null && existing.untimed();
         if (existing != null && (!request.has("expectedRevision") || request.get("expectedRevision").getAsInt() != existing.revision)) throw new RevisionConflict();
         String name = text(request, "name", 128); JsonArray input = request.getAsJsonArray("steps");
         if (input == null || input.size() < 2) throw new IllegalArgumentException("路径须包含至少 2 个步骤");
@@ -424,12 +434,12 @@ public final class RailwayOperations extends SavedData {
             JsonObject n = value.getAsJsonObject(); Action action = Action.valueOf(text(n, "action", 16));
             String station = n.has("station") ? n.get("station").getAsString().trim() : "";
             if (station.length() > 128) throw new IllegalArgumentException("站点名称过长");
-            double raw = n.get("offsetSeconds").getAsDouble(); long offset = (long) raw;
+            double raw = untimed?0:n.get("offsetSeconds").getAsDouble(); long offset = (long) raw;
             if (!Double.isFinite(raw) || raw != offset || offset < previous || offset > 604800) throw new IllegalArgumentException("步骤时间须递增，范围 0–604800 秒");
             if ((action == Action.ORIGIN || action == Action.STOP) && station.isBlank()) throw new IllegalArgumentException("始发及经停步骤必须指定站点");
             int loop = n.has("loopTo") ? n.get("loopTo").getAsInt() : 0;
-            if (action == Action.LOOP && (loop < 0 || loop >= steps.size() || offset <= steps.get(loop).offsetSeconds)) throw new IllegalArgumentException("循环必须回到更早的步骤且周期大于零");
-            long departure = n.has("departureOffsetSeconds") ? n.get("departureOffsetSeconds").getAsLong() : offset;
+            if (action == Action.LOOP && (loop < 0 || loop >= steps.size() || !untimed && offset <= steps.get(loop).offsetSeconds)) throw new IllegalArgumentException("循环必须回到更早的步骤且周期大于零");
+            long departure = !untimed && n.has("departureOffsetSeconds") ? n.get("departureOffsetSeconds").getAsLong() : offset;
             long dwell = n.has("minimumDwell") ? n.get("minimumDwell").getAsLong() : 0;
             double position = n.has("position") ? n.get("position").getAsDouble() : .5;
             double speed = n.has("speedLimit") ? n.get("speedLimit").getAsDouble() : 80;
@@ -437,9 +447,9 @@ public final class RailwayOperations extends SavedData {
                     || position < 0 || position > 1 || !Double.isFinite(speed) || speed < 0 || speed > 400)
                 throw new IllegalArgumentException("到发时间、停站时间、轨道位置或限速无效");
             DoorSide doorSide=DoorSide.NONE;
-            if(action==Action.STOP && n.has("doorSide") && !n.get("doorSide").isJsonNull()){
+            if(action.passengerStop() && n.has("doorSide") && !n.get("doorSide").isJsonNull()){
                 try { doorSide=DoorSide.valueOf(n.get("doorSide").getAsString()); }
-                catch (IllegalArgumentException invalid) { throw new IllegalArgumentException("经停开门方向无效"); }
+                catch (IllegalArgumentException invalid) { throw new IllegalArgumentException("停站开门方向无效"); }
             }
             steps.add(new Step(action,station,offset,loop,optionalText(n,"edgeId",512),optionalText(n,"fromNodeId",256),
                     optionalUuid(n,"stationId"),optionalUuid(n,"trackId"),optionalUuid(n,"approachId"),position,departure,dwell,speed,
@@ -451,7 +461,7 @@ public final class RailwayOperations extends SavedData {
         for (int i = 0; i < steps.size() - 1; i++) if (steps.get(i).action == Action.TERMINATE || steps.get(i).action == Action.LOOP)
             throw new IllegalArgumentException("终到或循环只能位于路径末尾");
         if (!routes.containsKey(id) && routes.size() >= 256) throw new IllegalArgumentException("最多保存 256 条路径");
-        Route route = new Route(id, name, routes.containsKey(id) ? routes.get(id).revision + 1 : 1, List.copyOf(steps));
+        Route route = new Route(id, name, routes.containsKey(id) ? routes.get(id).revision + 1 : 1, List.copyOf(steps),false,untimed);
         routes.put(id, route); setDirty(); return route;
     }
     private static String optionalText(JsonObject n,String key,int max) {
@@ -463,7 +473,7 @@ public final class RailwayOperations extends SavedData {
     public Route publish(UUID id,int expectedRevision) {
         Route r=routes.get(id); if(r==null)throw new IllegalArgumentException("路径不存在");
         if(r.revision!=expectedRevision)throw new RevisionConflict();
-        Route published=new Route(r.id,r.name,r.revision+1,r.steps,true);
+        Route published=new Route(r.id,r.name,r.revision+1,r.steps,true,r.untimed);
         for(var service:services.values())if(service.route.equals(id))OperationalResourcePlanner.validate(service,services.values(),key->key.equals(id)?published:routes.get(key));
         routes.put(id,published);setDirty();return published;
     }
@@ -478,11 +488,11 @@ public final class RailwayOperations extends SavedData {
         UUID route = UUID.fromString(text(request, "route", 36)); if (!routes.containsKey(route)) throw new IllegalArgumentException("路径不存在");
         if(!routes.get(route).published)throw new IllegalArgumentException("排班须选择已发布路径");
         String train = text(request, "trainNumber", 64);
-        double raw = request.get("departureSecond").getAsDouble(); long departure = (long) raw;
-        if (!Double.isFinite(raw) || raw != departure || departure < 0 || departure >= 86400) throw new IllegalArgumentException("发车时间须在 00:00:00–23:59:59 内");
+        double raw = request.has("departureSecond")?request.get("departureSecond").getAsDouble():-1; long departure = (long) raw;
+        if (!Double.isFinite(raw) || raw != departure || departure < (routes.get(route).untimed()?-1:0) || departure >= 86400) throw new IllegalArgumentException("发车时间须在 00:00:00–23:59:59 内");
         if (!services.containsKey(id) && services.size() >= 512) throw new IllegalArgumentException("最多保存 512 个班次");
         long day = (long) seconds / 86400;
-        if (departure < (long) seconds % 86400) day++;
+        if (departure >= 0 && departure < (long) seconds % 86400) day++;
         if(request.has("effectiveDay"))day=request.get("effectiveDay").getAsLong();
         int days=request.has("operatingDays")?request.get("operatingDays").getAsInt():127;
         long finalDay=request.has("finalDay")?request.get("finalDay").getAsLong():Long.MAX_VALUE;

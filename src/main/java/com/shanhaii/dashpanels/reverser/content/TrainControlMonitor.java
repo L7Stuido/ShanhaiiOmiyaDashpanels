@@ -66,7 +66,7 @@ public final class TrainControlMonitor {
         var active=com.shanhaii.omiyadashpanels.operations.CabNavigation.displayRun(player.serverLevel(),c,identity.number());
         var vehicle=CouplingPanels.body(c);
         var schedule=com.shanhaii.omiyadashpanels.operations.RailwayOperations.get(player.getServer());
-        String match=active!=null ? (active.controller==null?"已匹配，待接管":"已接管")+" · "+active.trainNumber+" · "+active.route.name()+(active.pathOnly?" · 通达测试":"")
+        String match=active!=null ? (active.controller==null?"已匹配，待接管":"已接管")+" · "+active.trainNumber+" · "+active.route.name()+(active.route.untimed()?" · 无时刻":active.pathOnly?" · 通达测试":"")
                 : vehicle!=null && schedule.hasScheduledMatch(identity.number(),vehicle.getUniqueId())?"已匹配待发班次 · "+identity.number()
                 : identity.number().isBlank()?"未匹配 · 尚未识别车次":"未匹配 · "+identity.number()+" 没有唯一可接管的班次";
         var responseParameters=canonical.vehicleParameters().withModuleName(c.getName());

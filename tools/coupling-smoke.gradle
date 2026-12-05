@@ -6,7 +6,7 @@ sourceSets {
                     '**/RailwayTractionSmoke.java', '**/SignalLogicAssertions.java', '**/DriveValidationSmoke.java',
                     '**/DrivingExecutionSmoke.java', '**/SignalIntervalSmoke.java', '**/GameWebTransportSmoke.java', '**/ModuleGizmoPreview.java', '**/WaysideNightTrial.java', '**/WaysideInterlockSmoke.java'
         }
-        if (providers.gradleProperty('simurailPortTrial').isPresent()) java.include '**/SimurailPortTrial.java', '**/AtsCouplingTrial.java', '**/ThreeStationTrial.java', '**/PlatformDoorTrial.java'
+        if (providers.gradleProperty('simurailPortTrial').isPresent()) java.include '**/PrecisionTimetableTrial.java', '**/SimurailPortTrial.java', '**/AtsCouplingTrial.java', '**/ThreeStationTrial.java', '**/PlatformDoorTrial.java'
         if (providers.gradleProperty('deskDisplayTrial').isPresent()) java.include '**/DeskDisplayTrial.java'
         if (providers.gradleProperty('threeStationTrial').isPresent()) java.include '**/ThreeStationTrial.java', '**/PlatformDoorTrial.java'
         if (providers.gradleProperty('atsCouplingTrial').isPresent()) java.include '**/AtsCouplingTrial.java','**/ThreeStationTrial.java','**/PlatformDoorTrial.java'
