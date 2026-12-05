@@ -40,6 +40,19 @@ public final class ControllerTrainIdentity {
     }
 
     private static Identity resolve(TrainControlModule controller, boolean includeClaimedRuns) {
+        var local=localIdentity(controller,includeClaimedRuns);
+        if(!controller.noTrainNumber() && controller.trainNumber.get().isBlank()
+                && controller.parentBlockEntity!=null && CouplingPanels.root(controller) instanceof net.minecraft.server.level.ServerLevel level) {
+            var view=TrainControlNetwork.view(level,controller);
+            if(view!=null && view.trainNumberSource()!=null && view.trainNumberSource()!=controller) {
+                var lead=localIdentity(view.trainNumberSource(),includeClaimedRuns);
+                return new Identity(lead.number(),local.name(),local.color());
+            }
+        }
+        return local;
+    }
+
+    private static Identity localIdentity(TrainControlModule controller, boolean includeClaimedRuns) {
         String number=controller.trainNumber.get(), name=controller.trainName.get(), color=controller.trainColor.get();
         var body=controller.parentBlockEntity==null ? null : CouplingPanels.body(controller);
         if(body==null || !(CouplingPanels.root(controller) instanceof net.minecraft.server.level.ServerLevel level))
@@ -129,7 +142,7 @@ public final class ControllerTrainIdentity {
         @Override public String trainNumber(){return resolve(controller).number();}
         @Override public String color(){return resolve(controller).color();}
         @Override public boolean active(){return controller.status()==TrainControlModule.TRANSMITTING;}
-        @Override public void assignTrainNumber(String number){controller.setTrainNumber(CabNavigation.number(number),CabNavigation.number(number).isEmpty());CouplingPanels.sync(controller);}
+        @Override public void assignTrainNumber(String number){String value=CabNavigation.number(number);TrainControlNetwork.assignTrainNumber(controller,value,value.isEmpty());}
         @Override public void assignColor(String color){controller.trainColor.set(normalizeColor(color));CouplingPanels.sync(controller);}
         @Override public void setSettings(String train,String driver,boolean enabled,String number,String color){
             controller.trainName.set(normalizeName(train));controller.driverName.set(normalizeName(driver));assignTrainNumber(number);assignColor(color);

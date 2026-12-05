@@ -25,29 +25,41 @@ async function until(f,label) {for(let i=0;i<140;i++){const value=await f();if(v
     await until(()=>evaluate('state.topology.junctions.some(j=>j.routes.length===2) && state.live.signalSections?.length>=2'),'turnout with signal intervals');
     await evaluate('setMode("operations")');
     await until(()=>evaluate('!!document.querySelector("#opSteps")'),'timetable editor');
-    const pickAt=x=>evaluate(`RailwayTimetable.click(worldToScreen(${x},100))`);
-    await evaluate('centerOn(160,100,4)');
-    await pickAt(85);await pickAt(245);
     const buttons=()=>evaluate('document.querySelectorAll("#opSteps [data-step]").length');
-    assert.equal(await buttons(),2,"two user points on a four-edge shortest route");
+    const pickAt=async(x,expected)=>{
+      const coords=await evaluate(`(()=>{centerOn(${x},100,4);const p=worldToScreen(${x},100),r=canvas.getBoundingClientRect();return [r.x+p.x,r.y+p.y]})()`);
+      await click(...coords);
+      await until(async()=>await buttons()===expected,"click on track at "+x);
+    };
+    // Capture just the route-number pass on the real canvas, including off-screen pins.
+    const pins=()=>evaluate(`(()=>{const numbers=[],write=ctx.fillText;
+      ctx.fillText=function(label,...args){if(/^\\d+$/.test(label))numbers.push(Number(label));return write.call(this,label,...args)};
+      try{RailwayTimetable.draw();return numbers}finally{ctx.fillText=write}
+    })()`);
+    await pickAt(85,1);await pickAt(490,2);await pickAt(1055,3);
+    assert.deepEqual(await pins(),[1,2,3],"three clicks draw three numbered pins");
     await evaluate('document.querySelector("#opGeometry").click()');
-    assert.ok(await buttons()>2,"intermediate geometry is available on demand");
+    assert.ok(await buttons()>=78,"long shortest path still has its intermediate track geometry");
+    assert.deepEqual(await pins(),[1,2,3],"opening geometry preserves map numbering");
     await evaluate('document.querySelector("#opGeometry").click()');
-    await evaluate('document.querySelector("#opSteps [data-step]").click();document.querySelector("#opInsert").click()');
-    await pickAt(190);assert.equal(await buttons(),3,"insert one point between existing stops");
     await evaluate('document.querySelector("#opSteps [data-step]").click();const s=document.querySelector("#opStation");s.selectedIndex=1;s.dispatchEvent(new Event("change"));document.querySelector("#opPointForm").requestSubmit()');
-    await evaluate('document.querySelector("#opSteps [data-step]:last-child").click();const s2=document.querySelector("#opStation");s2.selectedIndex=1;s2.dispatchEvent(new Event("change"));document.querySelector("#opPointForm").requestSubmit()');
     await evaluate('document.querySelector("#opSave").click()');
     await until(()=>evaluate('!!document.querySelector("#opRoute").value'),'saved compact itinerary');
-    await evaluate('document.querySelector("#opReload").click()');
-    await until(async()=>await buttons()===3,'three points after reload');
+    const routeId=await evaluate('document.querySelector("#opRoute").value');
     const saved=await evaluate('api("/api/v1/operations").then(v=>v.routes.find(r=>r.id===document.querySelector("#opRoute").value))');
-    assert.equal(saved.steps.filter(s=>!s.transit).length,3);
-    assert.ok(saved.steps.some(s=>s.transit));
-    assert.equal(saved.steps.at(-1).action,"TERMINATE");
+    assert.deepEqual(saved.steps.filter(s=>!s.transit).map(s=>s.action),["ORIGIN","PASS","TERMINATE"]);
+    assert.ok(saved.steps.length>=78);
+    await call('Page.reload',{ignoreCache:true});await ready();
+    await evaluate('setMode("operations")');
+    await until(()=>evaluate('Array.from(document.querySelector("#opRoute")?.options||[]).some(o=>o.value==='+JSON.stringify(routeId)+')'),'saved route is loaded from server');
+    await evaluate('(()=>{const sel=document.querySelector("#opRoute");sel.value='+JSON.stringify(routeId)+';sel.dispatchEvent(new Event("change"))})()');
+    assert.equal(await buttons(),3);assert.deepEqual(await pins(),[1,2,3]);
+    await evaluate('document.querySelector("#opSteps [data-step]").click();document.querySelector("#opInsert").click()');
+    await pickAt(190,4);
     await evaluate('document.querySelectorAll("#opSteps [data-step]")[1].click();document.querySelector("#opRemove").click()');
-    await until(async()=>await buttons()===2,'reconnect endpoints after removing via');
-    console.log('TIMETABLE_SHORTEST_VIA_INSERT_SAVE_RELOAD_REMOVE_OK');
+    await until(async()=>await buttons()===3,'reconnect endpoints after removing via');
+    assert.deepEqual(await pins(),[1,2,3]);
+    console.log("TIMETABLE_THREE_CLICKS_SAVE_REOPEN_INSERT_REMOVE_OK railSteps="+saved.steps.length);
     await evaluate('setMode("inspect")');
     await evaluate('(()=>{const j=state.topology.junctions.filter(j=>j.routes.length===2).sort((a,b)=>b.x-a.x)[0];select("junction",j);centerOn(j.x+10,j.z+5,6.8);})()');
     // Sample the signal centre, the route rim and its outer glow away from the midpoint arrows.

@@ -19,6 +19,15 @@ public class YardBrowserTrial {
             var a=nodes[pair[0]];var b=nodes[pair[1]];
             g.putConnection(a,b,new TrackEdge(a,b,null,TrackMaterial.ANDESITE));g.putConnection(b,a,new TrackEdge(b,a,null,TrackMaterial.ANDESITE));
         }
+        // Long timetable legs must keep their rail geometry without numbering every edge.
+        var previous=nodes[4];
+        for(int i=1;i<=80;i++){
+            var next=new TrackNode(new TrackNodeLocation(270+i*10,64,100).in(h.getLevel()),TrackGraph.nextNodeId(),new Vec3(0,1,0));
+            g.addNode(next);
+            g.putConnection(previous,next,new TrackEdge(previous,next,null,TrackMaterial.ANDESITE));
+            g.putConnection(next,previous,new TrackEdge(next,previous,null,TrackMaterial.ANDESITE));
+            previous=next;
+        }
         Create.RAILWAYS.trackNetworks.put(g.id,g);
         var data=DispatchSavedData.get(h.getLevel().getServer());
         var entry=new jp.omiyalab.omiyasignals.model.StationApproach(java.util.UUID.randomUUID(),"西侧正线出口","up",jp.omiyalab.omiyasignals.rail.RailIds.edge(nodes[0],nodes[5]));

@@ -72,6 +72,12 @@ public final class TrainControlModule extends TransformableModule implements IMu
         noTrainNumber = disabled;
         trainNumber.set(disabled ? "" : number);
     }
+    void receiveTrainNumber(String number, boolean disabled) {
+        if (noTrainNumber == disabled && trainNumber.get().equals(number)) return;
+        setTrainNumber(number, disabled);
+        tractionRevision++;
+        CouplingPanels.sync(this);
+    }
     public boolean internalAts(){return internalAts;}
     public boolean emergencyInput(){return emergencyInput;}
     private void atsButton(boolean confirm,boolean high){

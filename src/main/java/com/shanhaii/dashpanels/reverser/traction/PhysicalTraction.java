@@ -124,9 +124,11 @@ public final class PhysicalTraction {
         }
     }
     public static void saveSharedConfiguration(TrainControlModule source,TractionSettings settings,TrainControlModule.VehicleParameters parameters){
+        boolean changedNumber=!source.trainNumber.get().equals(parameters.trainNumber()) || source.noTrainNumber()!=parameters.noTrainNumber();
         var peers=controllersOnBody(source);
         int revision=peers.stream().mapToInt(TrainControlModule::tractionRevision).max().orElse(0)+1;
         for(var peer:peers)peer.sharedConfiguration(settings,parameters.withModuleName(peer.getName()),revision);
+        if(changedNumber)TrainControlNetwork.assignTrainNumber(source,parameters.trainNumber(),parameters.noTrainNumber());
     }
     public static Integer reverserSign(TrainControlModule source, List<Module> modules) {
         var reverser = unique(modules, m -> m instanceof KeyedReverserModule || m instanceof ReverserControllerModule,

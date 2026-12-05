@@ -44,6 +44,8 @@ public class ConsistPortTrial extends AtsCouplingTrial {
                 h.assertTrue(ids.get(2).equals(trial.front.body()) && ids.get(3).equals(trial.rear.body())
                         && mechanics.secured(trial.front,trial.rear),"original UUIDs and reciprocal joint restored");
                 h.assertTrue(trial.line() && trial.hose(),"electric contacts and BP hose restored");
+                trial.checkNumber(trial.front,"MU149",false);
+                trial.checkNumber(trial.rear,"MU149",false);
             }).thenExecute(()->trial.pressureTest(true));
             return;
         }
@@ -104,15 +106,64 @@ public class ConsistPortTrial extends AtsCouplingTrial {
     @Override void joined(VehicleEnds.End f,VehicleEnds.End r) {
         front=f;rear=r;manualRun.paused=true;
         h.assertTrue(!line()&&!mechanics.conducting(f,r),"mechanical-only coupling has no MU contact");
+        checkNumber(f,"B",false);
+        checkNumber(r,"A",false);
         nativeNodes(true);
         var electric=new CouplerEquipment("","",0,0,0,true);
         ((AutomaticCouplerOffset)hook(f)).simurail$equipment(electric);
         h.assertTrue(!line(),"single equipped contact stays open");
+        TrainControlNetwork.tick(h.getLevel());
+        checkNumber(r,"A",false);
         ((AutomaticCouplerOffset)hook(r)).simurail$equipment(electric);
         installPipe(f);installPipe(r);
         h.startSequence().thenWaitUntil(()->h.assertTrue(line() && mechanics.conducting(f,r),"two electric heads connect the MU trainline"))
                 .thenWaitUntil(()->h.assertTrue(hose(),"automatic BP hose connects"))
-                .thenExecute(()->pressureTest(false));
+                .thenExecute(()->{
+                    TrainControlNetwork.tick(h.getLevel());
+                    checkNumber(r,"B",false);
+                    verifyTrainNumbers();
+                    pressureTest(false);
+                });
+    }
+    TrainControlModule controller(VehicleEnds.End end) {
+        return end.modules().stream().filter(TrainControlModule.class::isInstance)
+                .map(TrainControlModule.class::cast).findFirst().orElseThrow();
+    }
+    void checkNumber(VehicleEnds.End end,String number,boolean disabled) {
+        var cab=controller(end);
+        h.assertTrue(cab.trainNumber.get().equals(number) && cab.noTrainNumber()==disabled,
+                "expected "+number+" disabled="+disabled+" on "+end.body()+" got "+cab.trainNumber.get()+"/"+cab.noTrainNumber());
+        if(disabled || !number.isEmpty())
+            h.assertTrue(ControllerTrainIdentity.forDisplay(cab).number().equals(number),"HUD number on "+end.body());
+    }
+    void editNumber(VehicleEnds.End end,String number,boolean disabled) {
+        var cab=controller(end);
+        var tag=cab.vehicleParameters().save();
+        tag.putString("train_number",number);
+        tag.putBoolean("no_train_number",disabled);
+        PhysicalTraction.saveSharedConfiguration(cab,cab.traction(),TrainControlModule.VehicleParameters.load(tag));
+    }
+    void verifyTrainNumbers() {
+        var lead=controller(front);
+        var params=lead.vehicleParameters();
+        int revision=lead.tractionRevision();
+        editNumber(rear,"MU149",false);
+        checkNumber(front,"MU149",false);
+        checkNumber(rear,"MU149",false);
+        h.assertTrue(lead.tractionRevision()>revision,"a receiver edit invalidates the lead's old draft");
+        revision=lead.tractionRevision();
+        TrainControlNetwork.tick(h.getLevel());
+        h.assertTrue(lead.tractionRevision()==revision,"unchanged train number has a stable revision");
+        editNumber(rear,"",true);
+        checkNumber(front,"",true);
+        checkNumber(rear,"",true);
+        editNumber(front,"",false);
+        checkNumber(rear,"",false);
+        h.assertTrue(ControllerTrainIdentity.resolve(lead).number().equals("B")
+                && ControllerTrainIdentity.resolve(controller(rear)).number().equals("B"),"receiver resolves lead's automatic service number");
+        editNumber(rear,"B",false);
+        h.assertTrue(lead.vehicleParameters().equals(params),"only train number propagated");
+        System.out.println("MU_NUMBER_RECEIVER_EDIT_CLEAR_AUTO_OK");
     }
     void pressureTest(boolean reloaded) {
         var first=cylinder(front);var second=cylinder(rear);
@@ -197,7 +248,11 @@ public class ConsistPortTrial extends AtsCouplingTrial {
         h.assertTrue(!line()&&!mechanics.conducting(front,rear),"MU opens immediately on detach");
         nativeNodes(false);
         h.startSequence().thenWaitUntil(()->h.assertTrue(!hose()&&!mechanics.paired(front,rear),"BP releases after detach"))
-                .thenExecute(()->move(false,0));
+                .thenExecute(()->{
+                    editNumber(front,"MU149",false);
+                    checkNumber(rear,"B",false);
+                    move(false,0);
+                });
     }
     void move(boolean returning,int ticks) {
         double gap=mechanics.distance(front,rear);
@@ -209,6 +264,9 @@ public class ConsistPortTrial extends AtsCouplingTrial {
         if(returning && mechanics.secured(front,rear)) {
             h.startSequence().thenWaitUntil(()->h.assertTrue(hose() && line(),"recoupled contact and pipe live"))
                 .thenExecute(()->{
+                    TrainControlNetwork.tick(h.getLevel());
+                    checkNumber(front,"MU149",false);
+                    checkNumber(rear,"MU149",false);
                     try {
                         Files.write(manifest,List.of(front.id(),rear.id(),front.body(),rear.body()).stream().map(UUID::toString).toList());
                         h.getLevel().getServer().saveEverything(true,true,true);

@@ -14,7 +14,7 @@ import java.util.*;
 public final class TrainControlNetwork {
     private static final Map<ServerLevel, Set<Module>> DRIVEN = new WeakHashMap<>();
     public record View(List<Module> local, List<Module> source, Set<Module> controllable,
-                       Set<Module> modeSelectors, TrainControlModule transmitter, int vehicles, int doorAlignment) {
+                       Set<Module> modeSelectors, TrainControlModule transmitter, TrainControlModule trainNumberSource, int vehicles, int doorAlignment) {
         public View { local=List.copyOf(local);source=List.copyOf(source);controllable=Set.copyOf(controllable);modeSelectors=Set.copyOf(modeSelectors); }
     }
     private static final Map<ServerLevel, Map<TrainControlModule, View>> VIEWS = new WeakHashMap<>();
@@ -55,6 +55,37 @@ public final class TrainControlNetwork {
     public static Map<String,Set<String>> trainlineConnections(ServerLevel level){
         return vehicleGraph(level,Set.of());
     }
+    /** A deliberate identity edit can originate at any desk, including a parked receiver. */
+    public static void assignTrainNumber(TrainControlModule source,String number,boolean disabled) {
+        if (source.parentBlockEntity==null || !(CouplingPanels.root(source) instanceof ServerLevel level)) return;
+        String vehicleId=CouplingPanels.vehicle(source);
+        var graph=vehicleGraph(level,Set.of(vehicleId));
+        var component=CouplingGraph.components(graph).stream().filter(ids->ids.contains(vehicleId)).findFirst().orElseThrow();
+        for (var panel:CouplingPanels.loaded(level)) for (var module:panel.getModules().values()) {
+            if (module instanceof TrainControlModule peer && component.contains(CouplingPanels.vehicle(peer)))
+                peer.receiveTrainNumber(number,disabled);
+        }
+        source.receiveTrainNumber(number,disabled);
+    }
+
+    private static void synchronizeTrainNumbers(List<Vehicle> cars,TrainControlModule transmitter) {
+        if (cars.size()<2) return;
+        var source=transmitter;
+        if (source==null) {
+            // In standby there may be one already configured consist and an unconfigured trailer.
+            // Two independently configured consists need a lead cab or an explicit edit.
+            for (var car:cars) for (var peer:car.controllers) {
+                if (!peer.noTrainNumber() && peer.trainNumber.get().isBlank()) continue;
+                if (source!=null && (peer.noTrainNumber()!=source.noTrainNumber()
+                        || !peer.trainNumber.get().equals(source.trainNumber.get()))) return;
+                source=peer;
+            }
+        }
+        if (source==null) return;
+        for (var car:cars) for (var peer:car.controllers)
+            peer.receiveTrainNumber(source.trainNumber.get(),source.noTrainNumber());
+    }
+
     private static Map<String, Set<String>> vehicleGraph(ServerLevel level, Set<String> vehicleIds) {
         Map<String, Set<String>> graph = new LinkedHashMap<>();
         for (String id : vehicleIds) graph.put(id, new LinkedHashSet<>());
@@ -209,6 +240,7 @@ public final class TrainControlNetwork {
             boolean armed = sourceController != null && (CouplingPanels.body(sourceController) == null
                     || CabOutputAuthority.arm(level, sourceController, sourceModules));
             var allCars=component.stream().map(vehicles::get).filter(Objects::nonNull).toList();
+            if (!duplicate) synchronizeTrainNumbers(allCars,sourceController);
             var connected=allCars.stream().filter(v->v.isolated.isEmpty()).toList();
             updateAts(level,armed?sourceController:null,sourceModules,connected,allCars,component.size()==allCars.size());
             for(String vehicleId:component){
@@ -335,7 +367,7 @@ public final class TrainControlNetwork {
                     scoped.addAll(controllable);
                     nextViews.put(controller, new View(List.copyOf(vehicle.modules),
                             vehicle.isolated.isEmpty() ? List.copyOf(sourceActive) : List.of(), scoped, modeSelectors,
-                            active && vehicle.isolated.isEmpty() ? sourceController : null, component.size(),
+                            active && vehicle.isolated.isEmpty() ? sourceController : null, sourceController, component.size(),
                             receiving ? doorAlignment : 1));
                 }
             }

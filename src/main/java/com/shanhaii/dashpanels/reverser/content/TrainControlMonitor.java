@@ -56,7 +56,7 @@ public final class TrainControlMonitor {
             else{
                 if(!packet.parameters().moduleName().equals(c.getName()))c.parentBlockEntity.renameModule(c.getName(),packet.parameters().moduleName());
                 com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.saveSharedConfiguration(c,packet.settings(),packet.parameters());
-                applied=true;result="车辆参数已同步至本车所有总控";
+                applied=true;result="车辆参数已保存，车次已同步至重联总控";
             }
         }
         var pressure=CouplingPanels.body(c) instanceof dev.ryanhcode.sable.sublevel.ServerSubLevel body
@@ -172,7 +172,7 @@ public final class TrainControlMonitor {
                     .filter(m -> CouplingPanels.vehicle(m).equals(CouplingPanels.vehicle(controller))).toList();
             var scoped = Collections.newSetFromMap(new IdentityHashMap<Module, Boolean>());
             scoped.addAll(com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.cabModules(controller, local));
-            view = new TrainControlNetwork.View(local, List.of(), scoped, Set.of(), null, 1, 1);
+            view = new TrainControlNetwork.View(local, List.of(), scoped, Set.of(), null, null, 1, 1);
         }
         String search = filter.toLowerCase(Locale.ROOT).strip();
         List<Panel> panelRows = panelRows(controller);
