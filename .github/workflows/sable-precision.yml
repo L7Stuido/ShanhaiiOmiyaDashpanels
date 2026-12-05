@@ -1,0 +1,41 @@
+name: Sable 2.0.6 precision natives
+on:
+  workflow_dispatch:
+  push:
+    branches: [build/sable-precision]
+    paths: [sable-precision/**, .github/workflows/sable-precision.yml]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-22.04
+    strategy:
+      matrix:
+        target: [x86_64-unknown-linux-gnu, x86_64-pc-windows-gnu]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch matching Sable and Rapier sources
+        run: |
+          git init sable
+          git -C sable fetch --depth=1 https://github.com/ryanhcode/sable.git ad8b4d377741fbd923f4d863b2cf9e462daff9a6
+          git -C sable checkout --detach FETCH_HEAD
+          git init rapier
+          git -C rapier fetch --depth=1 https://github.com/ryanhcode/rapier.git 38e92f117590862481a53df6fc69a5d893e29186
+          git -C rapier checkout --detach FETCH_HEAD
+          python3 sable-precision/prepare-native.py sable rapier
+      - name: Install native toolchain
+        run: |
+          rustup toolchain install nightly-2026-01-29 --profile minimal --target ${{ matrix.target }}
+          if [[ "${{ matrix.target }}" == *windows* ]]; then
+            sudo apt-get update -qq && sudo apt-get install -y gcc-mingw-w64-x86-64
+          fi
+      - name: Compile pinned native library
+        working-directory: sable/sable_rapier/src/main/rust
+        run: cargo build --locked --release -p sable_rapier --target ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: precision-${{ matrix.target }}
+          if-no-files-found: error
+          path: |
+            sable/sable_rapier/src/main/rust/target/${{ matrix.target }}/release/*.dll
+            sable/sable_rapier/src/main/rust/target/${{ matrix.target }}/release/*.so

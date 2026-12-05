@@ -1,0 +1,135 @@
+diff --git a/src/dynamics/rigid_body.rs b/src/dynamics/rigid_body.rs
+index 0f4ef43..6859796 100644
+--- a/src/dynamics/rigid_body.rs
++++ b/src/dynamics/rigid_body.rs
+@@ -53,6 +53,9 @@ pub struct RigidBody {
+     pub(crate) forces: RigidBodyForces,
+     pub(crate) mprops: RigidBodyMassProps,
+ 
++    // Sub-ULP change of the center of mass left over from position integration.
++    #[cfg_attr(feature = "serde-serialize", serde(skip))]
++    pub(crate) translation_residual: Vector,
+     pub(crate) ccd_vels: RigidBodyVelocity<Real>,
+     pub(crate) ccd: RigidBodyCcd,
+     pub(crate) colliders: RigidBodyColliders,
+@@ -80,6 +83,7 @@ impl RigidBody {
+         Self {
+             pos: RigidBodyPosition::default(),
+             mprops: RigidBodyMassProps::default(),
++            translation_residual: Vector::ZERO,
+             ccd_vels: RigidBodyVelocity::default(),
+             vels: RigidBodyVelocity::default(),
+             damping: RigidBodyDamping::default(),
+@@ -124,6 +128,7 @@ impl RigidBody {
+         let RigidBody {
+             pos,
+             mprops,
++            translation_residual,
+             ccd_vels: integrated_vels,
+             vels,
+             damping,
+@@ -141,6 +146,7 @@ impl RigidBody {
+         } = other;
+ 
+         self.pos = *pos;
++        self.translation_residual = *translation_residual;
+         self.mprops = mprops.clone();
+         self.ccd_vels = *integrated_vels;
+         self.vels = *vels;
+@@ -972,6 +978,7 @@ impl RigidBody {
+     /// * `wake_up` - If `true`, prevents the body from immediately going back to sleep
+     #[inline]
+     pub fn set_translation(&mut self, translation: Vector, wake_up: bool) {
++        self.translation_residual = Vector::ZERO;
+         if self.pos.position.translation != translation
+             || self.pos.next_position.translation != translation
+         {
+@@ -1022,6 +1029,7 @@ impl RigidBody {
+     ///
+     /// Use for respawning, level transitions, or resetting positions.
+     pub fn set_position(&mut self, pos: Pose, wake_up: bool) {
++        self.translation_residual = Vector::ZERO;
+         if self.pos.position != pos || self.pos.next_position != pos {
+             self.changes.insert(RigidBodyChanges::POSITION);
+             self.pos.position = pos;
+diff --git a/src/dynamics/solver/velocity_solver.rs b/src/dynamics/solver/velocity_solver.rs
+index 66973ef..23a9f8f 100644
+--- a/src/dynamics/solver/velocity_solver.rs
++++ b/src/dynamics/solver/velocity_solver.rs
+@@ -16,6 +16,7 @@ use crate::dynamics::FrictionModel;
+ 
+ pub(crate) struct VelocitySolver {
+     pub solver_bodies: SolverBodies,
++    translation_residuals: Vec<crate::math::Vector>,
+     pub solver_vels_increment: Vec<SolverVel<Real>>,
+     pub generic_solver_vels: DVector,
+     pub generic_solver_vels_increment: DVector,
+@@ -26,6 +27,7 @@ impl VelocitySolver {
+     pub fn new() -> Self {
+         Self {
+             solver_bodies: SolverBodies::default(),
++            translation_residuals: Vec::new(),
+             solver_vels_increment: Vec::new(),
+             generic_solver_vels: DVector::zeros(0),
+             generic_solver_vels_increment: DVector::zeros(0),
+@@ -86,6 +88,7 @@ impl VelocitySolver {
+         self.solver_bodies.resize(aligned_solver_bodies_len);
+ 
+         self.solver_vels_increment.clear();
++        self.translation_residuals.resize(aligned_solver_bodies_len, crate::math::Vector::ZERO);
+         self.solver_vels_increment
+             .resize(aligned_solver_bodies_len, SolverVel::zero());
+ 
+@@ -112,6 +115,7 @@ impl VelocitySolver {
+             } else {
+                 let rb = &bodies[*handle];
+                 assert_eq!(offset, rb.ids.active_set_id);
++                self.translation_residuals[offset] = rb.translation_residual;
+                 let solver_vel_incr = &mut self.solver_vels_increment[rb.ids.active_set_id];
+                 self.solver_bodies
+                     .copy_from(total_step_dt, rb.ids.active_set_id, rb);
+@@ -217,11 +221,12 @@ impl VelocitySolver {
+         bodies: &mut RigidBodySet,
+         multibodies: &mut MultibodyJointSet,
+     ) {
+-        for (solver_vels, solver_pose) in self
++        for ((solver_vels, solver_pose), residual) in self
+             .solver_bodies
+             .vels
+             .iter()
+             .zip(self.solver_bodies.poses.iter_mut())
++            .zip(self.translation_residuals.iter_mut())
+         {
+             let linvel = solver_vels.linear;
+             let angvel = solver_vels.angular;
+@@ -229,11 +234,17 @@ impl VelocitySolver {
+             // TODO: should we add a compile flag (or a simulation parameter)
+             //       to disable the rotation linearization?
+             let new_vels = RigidBodyVelocity { linvel, angvel };
+-            new_vels.integrate_linearized(
+-                params.dt,
+-                &mut solver_pose.translation,
+-                &mut solver_pose.rotation,
+-            );
++            // Integrate the displacement about zero. Carry lost low bits into the
++            // next substep, including across physics ticks, on the owning body.
++            let mut delta = crate::math::Vector::ZERO;
++            new_vels.integrate_linearized(params.dt, &mut delta, &mut solver_pose.rotation);
++            let previous = solver_pose.translation;
++            for axis in 0..crate::math::DIM {
++                let exact = previous[axis] as f64 + residual[axis] as f64 + delta[axis] as f64;
++                let rounded = exact as Real;
++                solver_pose.translation[axis] = rounded;
++                residual[axis] = (exact - rounded as f64) as Real;
++            }
+         }
+ 
+         // TODO PERF: SIMD-optimized integration. Works fine, but doesn’t run faster than the scalar
+@@ -333,6 +344,7 @@ impl VelocitySolver {
+                 if rb.body_type != RigidBodyType::KinematicPositionBased {
+                     let local_com = -rb.mprops.local_mprops.local_com;
+                     rb.pos.next_position = solver_poses.pose().prepend_translation(local_com);
++                    rb.translation_residual = self.translation_residuals[rb.ids.active_set_id];
+                 }
+ 
+                 if rb.ccd.ccd_enabled {
