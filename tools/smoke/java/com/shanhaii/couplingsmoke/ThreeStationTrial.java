@@ -51,7 +51,11 @@ public class ThreeStationTrial {
     int missingDoorTicks;
     final Set<Integer> opened=new HashSet<>(),closed=new HashSet<>(),wired=new HashSet<>();
     PlatformDoorTrial platformDoors;
-    final boolean overrunTrial=Boolean.getBoolean("overrunTrial");
+    final boolean fastApproach=Boolean.getBoolean("fastApproachTrial");
+    double peakKmh,firstBrakeDistance=-1;
+    final String overrunMode=System.getProperty("overrunTrial","");
+    final boolean overrunTrial=!overrunMode.isEmpty();
+    RailwayOperations.Step missedMark;
     boolean reversedToStop,verifiedReturn;
     final boolean doorTrial=Boolean.getBoolean("stationDoorTrial");
     final boolean splitDoors=Boolean.getBoolean("splitDoorTrial");
@@ -59,7 +63,8 @@ public class ThreeStationTrial {
     public static void two_reversals(GameTestHelper h){
         var trial=new ThreeStationTrial();
         trial.level=h.getLevel();
-        if(trial.overrunTrial)trial.spawnZ=70;
+        if(trial.overrunTrial)trial.spawnZ=trial.overrunMode.equals("ORIGIN") || trial.overrunMode.equals("TERMINATE")?30:70;
+        if(trial.fastApproach)trial.STOPS[2]=1296;
         trial.build();
         h.runAfterDelay(30,()->{
             trial.publish();
@@ -91,9 +96,9 @@ public class ThreeStationTrial {
     BlockPos pos(int dx,int dy,int z){return new BlockPos(trackX+dx,Y+dy,z);}
     void build(){
         level.setWeatherParameters(100000,0,false,false);
-        for(int cx=-1;cx<=1;cx++)for(int cz=-3;cz<=9;cz++)level.setChunkForced(cx,cz,true);
+        for(int cx=-1;cx<=1;cx++)for(int cz=-3;cz<=(fastApproach?83:9);cz++)level.setChunkForced(cx,cz,true);
         var track=block("create:track").setValue(TrackBlock.SHAPE,TrackShape.ZO);
-        for(int z=-28;z<=140;z++){
+        for(int z=-28;z<=(fastApproach?1320:140);z++){
             for(int x=-2;x<=2;x++)level.setBlockAndUpdate(pos(x,-1,z),Blocks.STONE.defaultBlockState());
             level.setBlockAndUpdate(pos(0,0,z),track);
         }
@@ -113,7 +118,7 @@ public class ThreeStationTrial {
                 sign.setText(face,true);sign.setText(face,false);sign.setChanged();
             }
         }
-        for(int z:List.of(-27,139))for(int x=-1;x<=1;x++)level.setBlockAndUpdate(pos(x,1,z),Blocks.RED_CONCRETE.defaultBlockState());
+        for(int z:List.of(-27,fastApproach?1319:139))for(int x=-1;x<=1;x++)level.setBlockAndUpdate(pos(x,1,z),Blocks.RED_CONCRETE.defaultBlockState());
         level.setDefaultSpawnPos(pos(5,1,16),90);
     }
     OperationalPathfinder.Point point(int z,int dir){
@@ -136,7 +141,7 @@ public class ThreeStationTrial {
         var obj=new Gson().toJsonTree(point).getAsJsonObject();
         obj.addProperty("action",action);obj.addProperty("station",name);
         if(stations.containsKey(name))obj.addProperty("stationId",stations.get(name).toString());
-        obj.addProperty("speedLimit",15);obj.addProperty("minimumDwell",action.equals("STOP")?144:0);return obj;
+        obj.addProperty("speedLimit",fastApproach?100:15);obj.addProperty("minimumDwell",action.equals("STOP")?144:0);return obj;
     }
     void publish(){
         var data=DispatchSavedData.get(level.getServer());
@@ -158,6 +163,7 @@ public class ThreeStationTrial {
         String[] names={"中央","北港","北折返线","北港","中央","南岸","南折返线","南岸"};
         String[] actions={"STOP","STOP","REVERSE","STOP","STOP","STOP","REVERSE","TERMINATE"};
         int[] zs={STOPS[1],96,120,96,STOPS[1],16,-8,16};
+        if(fastApproach){names=new String[]{NAMES[2]};actions=new String[]{"TERMINATE"};zs=new int[]{STOPS[2]};}
         boolean reverse=false;int dir=1;
         for(int i=0;i<names.length;i++){
             if(reverse)dir=-dir;
@@ -175,7 +181,7 @@ public class ThreeStationTrial {
         var data=DispatchSavedData.get(level.getServer());
         if(cycleService){var end=steps.get(steps.size()-1).getAsJsonObject();end.addProperty("action","LOOP");end.addProperty("loopTo",0);cycles=2;}
         var request=new JsonObject();request.addProperty("name",name);request.add("steps",steps);
-        request.addProperty("acceleration",.45);request.addProperty("deceleration",.5);request.addProperty("maxKmh",15);
+        request.addProperty("acceleration",.45);request.addProperty("deceleration",.5);request.addProperty("maxKmh",fastApproach?100:15);
         if(doorTrial){
             int i=0;
             for(var item:steps){
@@ -198,7 +204,14 @@ public class ThreeStationTrial {
         var scheduled=ops.putService(service);
         if(overrunTrial){
             run=ops.departNow(scheduled.id());
-            while(run.route.steps().get(run.step).action()!=RailwayOperations.Action.STOP)run.step++;
+            var missed=switch(overrunMode){
+                case "ORIGIN" -> RailwayOperations.Action.ORIGIN;
+                case "TERMINATE" -> RailwayOperations.Action.TERMINATE;
+                default -> RailwayOperations.Action.STOP;
+            };
+            while(run.route.steps().get(run.step).action()!=missed)run.step++;
+            missedMark=run.route.steps().get(run.step);
+            run.departure-=missedMark.offsetSeconds();
             run.pathOnly=false;ops.setDirty();
         }
         System.out.println("TRIAL_LINE published "+steps);
@@ -254,7 +267,7 @@ public class ThreeStationTrial {
         var bindings=CabBindings.get(level);
         if(!bindings.bind(level,plot.north(),plot))throw new IllegalStateException("seat binding failed");
         bindings.at(plot.north()).forward=Direction.SOUTH;bindings.setDirty();
-        cab.trainNumber.set(number);cab.serviceDeceleration.set(.35d);PhysicalTraction.saveSharedConfiguration(cab,new TractionSettings(true,400,30,40,20,1,.24,5),cab.vehicleParameters());
+        cab.trainNumber.set(number);cab.serviceDeceleration.set(fastApproach?.8:.35d);PhysicalTraction.saveSharedConfiguration(cab,new TractionSettings(true,fastApproach?2000:400,fastApproach?200:30,40,fastApproach?100:20,1,.24,5),cab.vehicleParameters());
         if(lead){signalChannel(plot.north(2),"switch");CouplingControls.command(reverse,1);}
         if(hookDirection!=null){
             int dz=hookDirection.getStepZ();
@@ -296,7 +309,7 @@ public class ThreeStationTrial {
     void enableAutomatic(){signalChannel(cab.getParentPos().north(3),"auto_mode");}
     void checkDoors(GameTestHelper h){
         if(leftDoor==null && run.reason.contains("缺少左侧开门开关")){
-            h.assertTrue(run.state.equals("BLOCKED") && Math.abs(run.lastSpeed)<.05,"missing handle holds the stopped train");
+            h.assertTrue(run.state.equals("BLOCKED") && RailwayOperations.stopped(run.lastSpeed),"missing handle holds the stopped train");
             if(++missingDoorTicks==30)leftDoor=CouplingSmoke.module(cab.parentBlockEntity,ReverserModules.BLACKSWITCH.get(),"左侧车门",11);
         }
         var side=run.route.steps().get(run.step).doorSide();
@@ -304,7 +317,7 @@ public class ThreeStationTrial {
         boolean lc=leftClose!=null && Boolean.TRUE.equals(CouplingControls.read(leftClose));
         boolean rc=rightClose!=null && Boolean.TRUE.equals(CouplingControls.read(rightClose));
         if(left||right||lc||rc){
-            h.assertTrue(run.route.steps().get(run.step).action()==RailwayOperations.Action.STOP && run.lastSpeed<.05,"commands only while stopped at a scheduled stop");
+            h.assertTrue(run.route.steps().get(run.step).action()==RailwayOperations.Action.STOP && RailwayOperations.stopped(run.lastSpeed),"commands only while stopped at a scheduled stop");
             boolean wantL=side==RailwayOperations.DoorSide.LEFT||side==RailwayOperations.DoorSide.BOTH;
             boolean wantR=side==RailwayOperations.DoorSide.RIGHT||side==RailwayOperations.DoorSide.BOTH;
             if(left||right){
@@ -357,14 +370,27 @@ public class ThreeStationTrial {
                 if(observedReservation)System.out.println("AUTOMATIC_AUTHORITY train="+number+" movement="+route.get().movement()+" rails="+route.get().pathEdgeIds().size()+" ATS="+aspect.power());
             }
         }
+        if(fastApproach && p!=null){
+            peakKmh=Math.max(peakKmh,Math.abs(p.speed())*3.6);
+            h.assertTrue(run.returnDirection==0,"first approach must stop without reversing");
+            var axle=p.edge().getPosition(p.graph(),p.position()/p.edge().getLength());
+            if(PhysicalTraction.status(cab).brakeKN()>.015 && p.speed()>10 && firstBrakeDistance<0)
+                firstBrakeDistance=STOPS[2]+.5-axle.z;
+            if(run.state.equals("COMPLETE")){
+                double error=Math.abs(STOPS[2]+.5-axle.z);
+                System.out.printf(Locale.ROOT,"FAST_APPROACH peak=%.1f km/h brake=%.1f m error=%.3f m%n",peakKmh,firstBrakeDistance,error);
+                h.assertTrue(peakKmh>=72 && firstBrakeDistance>150 && error<=.75 && RailwayOperations.stopped(p.speed()),
+                        "high-speed first stop on the correct mark");
+            }
+        }
         if(overrunTrial && !verifiedReturn && p!=null){
             if(run.returnMoving && p.speed()<-.12)reversedToStop=true;
-            if(run.arrived>=0){
-                var mark=run.route.steps().get(run.step);
+            if(run.arrived>=0 || !run.actual.isEmpty()){
+                var mark=missedMark;
                 double error=Math.abs(mark.position()*p.edge().getLength()-p.position());
-                h.assertTrue(reversedToStop && RailIds.edge(p.edge()).equals(mark.edgeId()) && error<=.75 && Math.abs(p.speed())<.05,
+                h.assertTrue(reversedToStop && RailIds.edge(p.edge()).equals(mark.edgeId()) && error<=.75 && RailwayOperations.stopped(p.speed()),
                         "real bogey reversed to missed stop, error="+error);
-                verifiedReturn=true;System.out.printf(Locale.ROOT,"OVERRUN_RETURN error=%.3f m%n",error);
+                verifiedReturn=true;System.out.printf(Locale.ROOT,"OVERRUN_RETURN %s error=%.3f m speed=%.3f km/h%n",mark.action(),error,Math.abs(p.speed())*3.6);
             }
         }
         if(doorTrial)checkDoors(h);

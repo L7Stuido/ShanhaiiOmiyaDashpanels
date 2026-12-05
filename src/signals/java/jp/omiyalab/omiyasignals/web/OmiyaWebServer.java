@@ -437,6 +437,7 @@ public class OmiyaWebServer {
                     return com.shanhaii.omiyadashpanels.operations.TimetableTiming.estimate(request,operations.clockRate());
                 }
                 case "/api/v1/operations/pathfind" -> {
+                    if(request.has("via"))return GSON.toJsonTree(com.shanhaii.omiyadashpanels.operations.OperationalPathfinder.through(request)).getAsJsonObject();
                     return GSON.toJsonTree(com.shanhaii.omiyadashpanels.operations.OperationalPathfinder.find(request)).getAsJsonObject();
                 }
                 case "/api/v1/operations/validate", "/api/v1/operations/publish" -> {

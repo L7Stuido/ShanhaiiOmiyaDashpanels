@@ -32,11 +32,56 @@ public final class AutomaticDriving {
     private record EntryFailure(String edge,String from,long retryAt,String reason) {}
     private static final Map<RailwayOperations.Run,EntryFailure> failedEntries=new WeakHashMap<>();
     private static final StationRouteService ROUTES=new StationRouteService();
-    private static final double CONTROL_LATENCY_SECONDS=.10;
+    private static final Map<RailwayOperations.Run,BrakeObservation> BRAKES=new WeakHashMap<>();
+    private static final class BrakeObservation {
+        long tick,started,commandTick=Long.MIN_VALUE;
+        double speed,demand,capacity=Double.NaN;
+        void sample(long now,double actual){
+            if(now!=tick+1 || commandTick!=tick || demand<.25 || actual<1){started=now;speed=actual;}
+            else if(now-started>=10){
+                double measured=(speed-actual)*20/(now-started)/demand;
+                if(Double.isFinite(measured)){
+                    measured=Math.max(.04,measured);
+                    capacity=Double.isFinite(capacity)?capacity+(measured-capacity)*(measured<capacity?.5:.10):measured;
+                }
+                started=now;speed=actual;
+            }
+            tick=now;
+        }
+        void command(double next,double actual){
+            if(Math.abs(next-demand)>.08){started=tick;speed=actual;}
+            demand=next;commandTick=tick;
+        }
+    }
+    private record BrakingCurve(double deceleration,double latency,double acceleration){
+        double ceiling(double meters,double speed,double endSpeed){
+            // Fade the residual traction allowance at walking speed so the last metre remains reachable.
+            double reserve=STOP_MARGIN_METERS+latency*(speed+.5*Math.min(acceleration*latency,speed));
+            return Math.sqrt(endSpeed*endSpeed+2*deceleration*Math.max(0,meters-reserve));
+        }
+    }
+    private static BrakingCurve brakingCurve(ServerLevel level,TrainControlModule cab,RailPosition p,boolean direct,BrakeObservation observed){
+        double configured=cab.serviceDeceleration.get();
+        var edge=p.edge();
+        double fraction=Math.clamp(p.position()/edge.getLength(),0,1);
+        var tangent=edge.getPosition(p.graph(),Math.min(1,fraction+.01))
+                .subtract(edge.getPosition(p.graph(),Math.max(0,fraction-.01))).normalize();
+        double gravity=dev.ryanhcode.sable.physics.config.dimension_physics.DimensionPhysicsData.getGravity(level).length();
+        double weather=PhysicalTraction.weatherAdhesion(level,CouplingPanels.worldPoint(cab));
+        double grip=cab.traction().adhesion()*gravity*weather*Math.sqrt(Math.max(0,1-tangent.y*tangent.y));
+        double net=Math.min(configured,grip)+Math.min(0,tangent.y*gravity);
+        if(Double.isFinite(observed.capacity))net=Math.min(net,observed.capacity);
+        double response=direct?.8:2.0;
+        return new BrakingCurve(Math.max(Math.min(configured*.5,.035),net*(direct?.72:.60)),
+                response,cab.traction().maxAcceleration());
+    }
+    private static boolean berthAction(RailwayOperations.Action action){
+        return action==RailwayOperations.Action.ORIGIN || action==RailwayOperations.Action.STOP || action==RailwayOperations.Action.TERMINATE;
+    }
     private static final double STOP_MARGIN_METERS=.35;
     public static boolean owns(Module m){return m!=null&&CouplingPanels.root(m) instanceof ServerLevel level&&OWNED.getOrDefault(level,Set.of()).contains(m);}
     public static DirectCommand directCommand(TrainControlModule controller){return DIRECT.get(controller);}
-    public static void clear(){OWNED.clear();DIRECT.clear();failedEntries.clear();AutomaticCoupling.clear();com.shanhaii.omiyadashpanels.telemetry.ReadingFreshness.clear();}
+    public static void clear(){OWNED.clear();DIRECT.clear();BRAKES.clear();failedEntries.clear();AutomaticCoupling.clear();com.shanhaii.omiyadashpanels.telemetry.ReadingFreshness.clear();}
     public static void tick(ServerLevel level) {
         AutomaticCoupling.refreshLeases(level);
         // The physical backend runs immediately after this method in the same
@@ -201,7 +246,7 @@ public final class AutomaticDriving {
             run.lastSpeed=Math.abs(p.speed());run.lastObserved=(long)ops.seconds();
             OperationalChunkTickets.observe(level,run,controller.getParentPos());
             if(!run.paused && "FAULT".equals(run.state) && run.reason.startsWith("停车目标越标 ")
-                    && run.route.steps().get(run.step).action()==RailwayOperations.Action.STOP){
+                    && berthAction(run.route.steps().get(run.step).action())){
                 run.state="BRAKING";run.issue=null;ops.setDirty();
             }
             if(run.paused||Set.of("FAULT","EMERGENCY","COMPLETE","CANCELLED").contains(run.state)){halt(controller,throttle,brake);AutomaticCoupling.hold(level,ops,run);continue;}
@@ -238,15 +283,18 @@ public final class AutomaticDriving {
         boolean directMode=controller.automatic()&&controller.traction().full();
         int driveDirection=directMode && run.automaticDirection!=0?run.automaticDirection:travelDirection(reverser);
         if(run.returnDirection!=0)driveDirection=run.returnDirection;
+        var observed=BRAKES.computeIfAbsent(run,k->new BrakeObservation());
+        observed.sample(level.getGameTime(),Math.abs(position.speed()));
         var platform=ManualTimetable.platform(signals,step);
-        if(step.action()==RailwayOperations.Action.STOP && run.arrived<0 && run.doorsOpenedAt==null
-                && recoverStop(level,ops,run,controller,modules,position,throttle,brake,reverser,step,driveDirection,directMode,signals))return;
+        var returnRoute=berthAction(step.action())?returnPath(position,run,step,signals):null;
+        if(berthAction(step.action()) && run.arrived<0 && run.doorsOpenedAt==null
+                && recoverStop(level,ops,run,controller,modules,position,throttle,brake,reverser,step,driveDirection,directMode,signals,returnRoute))return;
         int planningStep=run.step;
         boolean berthed=ManualTimetable.observePlatformStop(ops,run,position,platform,true);
         boolean doorStop=step.doorSide()!=RailwayOperations.DoorSide.NONE;
         var view=doorStop?TrainControlNetwork.view(level,controller):null;
         var doorCab=view==null?List.<Module>of():modules.stream().filter(m->!view.modeSelectors().contains(m)).toList();
-        if(run.doorsOpenedAt!=null && !berthed && (Math.abs(position.speed())>=.05 || platform!=null)){
+        if(run.doorsOpenedAt!=null && !berthed && (!RailwayOperations.stopped(position.speed()) || platform!=null)){
             halt(controller,throttle,brake);
             TimetableDoors.update(level,ops,run,doorCab,level.getGameTime(),true,driveDirection<0);
             return;
@@ -261,7 +309,9 @@ public final class AutomaticDriving {
         }
         List<com.simibubi.create.content.trains.graph.TrackEdge> planned;
         try {
-            planned=plannedEdges(ops,run,position,modules,throttle,brake,reverser,controller,level.getGameTime(),planningStep);
+            boolean atEndOfLeg=planningStep==run.step && returnRoute!=null && returnRoute.meters()>=0
+                    && returnRoute.meters()<=.75 && !matches(position.edge(),step);
+            planned=atEndOfLeg?List.of(position.edge()):plannedEdges(ops,run,position,modules,throttle,brake,reverser,controller,level.getGameTime(),planningStep);
             var train=jp.omiyalab.omiyasignals.compat.PhysicalSignalBridge.trainId(level,controller.getParentPos());
             int operationIndex=planningStep;
             var steps=run.route.steps();
@@ -283,6 +333,8 @@ public final class AutomaticDriving {
         var authority=controller.atsEnabled()?directedSignal(level,controller,position):null;
         var distances=orderedDistances(planned,position,run);
         Double distance=distances.isEmpty()?null:distances.getFirst();
+        if(distance==null && returnRoute!=null && returnRoute.meters()>=0 && returnRoute.meters()<=.75)
+            distance=-returnRoute.meters();
         boolean passedOnItinerary=false;
         if(distance==null && step.action()==RailwayOperations.Action.PASS){
             var crossed=returnPath(position,run,step,signals);
@@ -334,7 +386,7 @@ public final class AutomaticDriving {
         // authority and keep that arrival until the vehicle physically clears the stop.
         boolean manualStop=run.actionId().equals(run.manualArrivalAction)&&run.arrived>=0
                 &&(step.action()==RailwayOperations.Action.STOP||step.action()==RailwayOperations.Action.ORIGIN);
-        if(doorStop && platform==null && Math.abs(distance)<=.75 && speed<.05){
+        if(doorStop && platform==null && Math.abs(distance)<=.75 && RailwayOperations.stopped(speed)){
             halt(controller,throttle,brake);
             if(step.trackId()!=null){state(ops,run,"BLOCKED","指定股道无法定位，等待开门");return;}
             if(run.arrived<0){run.arrived=now;ops.setDirty();}
@@ -348,7 +400,7 @@ public final class AutomaticDriving {
             return;
         }
         if(!doorStop && manualStop && distance<=.75){
-            if(distance<-.75&&speed>=.05){run.state="RUNNING";ops.completeAction(run.id,run.actionId(),run.step);return;}
+            if(distance<-.75&&!RailwayOperations.stopped(speed)){run.state="RUNNING";ops.completeAction(run.id,run.actionId(),run.step);return;}
             if(!run.departureDue(now)){
                 halt(controller,throttle,brake);state(ops,run,"DWELL","等待发车时刻与最短停站");return;
             }
@@ -362,7 +414,7 @@ public final class AutomaticDriving {
             }
             state(ops,run,"DEPARTING","等待车头实际驶离停车点");return;
         }
-        boolean stopped=speed<.05;
+        boolean stopped=RailwayOperations.stopped(speed);
         if(platform==null && step.action()!=RailwayOperations.Action.PASS&&Math.abs(distance)<=.75&&stopped) {
             if(!directMode)CouplingControls.command(throttle,0);
             if(run.arrived<0){run.arrived=now;ops.setDirty();}
@@ -401,9 +453,9 @@ public final class AutomaticDriving {
         if(signal!=null && signal.coupling())limit=Math.min(limit,SignalRuntimeAccess.TrainSignal.COUPLING_KMH/3.6);
         else if(signalPower>=4)limit=Math.min(limit,25/3.6);else if(signalPower>=3)limit=Math.min(limit,45/3.6);
         double maxBrake=controller.serviceDeceleration.get();
-        double plannedBrake=(directMode?.80:.65)*maxBrake;
+        var curve=brakingCurve(level,controller,position,directMode,observed);
         boolean passPoint=step.action()==RailwayOperations.Action.PASS;
-        double target=passPoint?limit:Math.min(limit,stopSpeed(distance,speed,plannedBrake));
+        double target=passPoint?limit:Math.min(limit,curve.ceiling(distance,speed,0));
         double brakeDistance=distance, endSpeed=passPoint?limit:0;
         if (step.action()==RailwayOperations.Action.PASS) {
             for(int i=run.step+1;i<run.route.steps().size();i++){
@@ -417,25 +469,29 @@ public final class AutomaticDriving {
                 double remaining=distances.get(offset);
                 boolean pass=future.action()==RailwayOperations.Action.PASS;
                 double nextSpeed=pass ? future.speedLimit()/3.6 : 0;
-                double envelope=Math.sqrt(nextSpeed*nextSpeed+2*plannedBrake*availableBrakingDistance(remaining,speed));
+                double envelope=curve.ceiling(remaining,speed,nextSpeed);
                 if(envelope<target){target=envelope;brakeDistance=remaining;endSpeed=nextSpeed;}
                 if(!pass) break;
             }
         }
-        if(!directMode&&reverserSign(reverser)==0 && speed<.05)commandReverser(reverser,1);
+        if(!directMode&&reverserSign(reverser)==0 && RailwayOperations.stopped(speed))commandReverser(reverser,1);
         double error=target-speed;
         int directDirection=run.reversalTarget==null?driveDirection:run.reversalTarget;
-        if(error<-.05){
+        boolean approachingBrakeCurve=endSpeed<speed && target<limit && speed>=target*.96;
+        if(error<-.05 || approachingBrakeCurve){
             // The curve's local speed is an instantaneous ceiling. Brake to the endpoint
             // speed over the remaining distance, and correct an excess above the ceiling now.
             double demand=Math.max(brakingDemand(speed,endSpeed,brakeDistance,maxBrake),
-                    Math.min(1,-error/(maxBrake*.5)));
+                    Math.clamp(-error/(maxBrake*.5),0,1));
+            observed.command(demand,speed);
             if(directMode)direct(controller,0,demand,directDirection);
             else {CouplingControls.command(throttle,0);commandServiceBrake(brake,Math.max(.15,demand),pressure);}
         } else if(error>.05){
+            observed.command(0,speed);
             if(directMode)direct(controller,Math.clamp(target/(controller.traction().maxKmh()/3.6),0,1),0,directDirection);
             else {commandBrake(brake,0,false);if(charged(modules))CouplingControls.command(throttle,(int)Math.clamp(Math.ceil(controller.traction().enabled()?target*3.6/controller.traction().maxKmh()*maxThrottle(throttle):error),1,maxThrottle(throttle)));else CouplingControls.command(throttle,0);}
         } else {
+            observed.command(0,speed);
             if(directMode)direct(controller,0,0,directDirection);else {CouplingControls.command(throttle,0);commandBrake(brake,0,false);}
         }
         state(ops,run,run.step==0 && run.arrived<0?"APPROACH_ORIGIN":"RUNNING","目标 "+String.format(Locale.ROOT,"%.1f m · %.1f km/h",distance,target*3.6));
@@ -444,7 +500,7 @@ public final class AutomaticDriving {
         return Math.sqrt(2*deceleration*availableBrakingDistance(distance,speed));
     }
     private static double availableBrakingDistance(double distance,double speed){
-        return Math.max(0,distance-STOP_MARGIN_METERS-Math.max(0,speed)*CONTROL_LATENCY_SECONDS);
+        return Math.max(0,distance-STOP_MARGIN_METERS-Math.max(0,speed)*.10);
     }
     private static double brakingDemand(double speed,double target,double distance,double maxDeceleration){
         if(!(maxDeceleration>0)||!Double.isFinite(maxDeceleration)||speed<=target)return 0;
@@ -505,14 +561,25 @@ public final class AutomaticDriving {
             return new ReturnPath(reverse,edges,base+(1-stop.position())*edge.getLength());
         }
         // Beyond the last published edge, only extend a previously observed approach or return.
-        if(!run.distanceKnown || run.distanceStep!=run.step || run.distanceCycle!=run.cycle)return null;
-        double horizon=Math.abs(run.remaining)+Math.max(3,Math.abs(p.speed())*.2+1);
+        boolean tracked=run.distanceKnown && run.distanceStep==run.step && run.distanceCycle==run.cycle;
+        boolean terminal=stop.action()==RailwayOperations.Action.TERMINATE;
+        if(!tracked && !terminal)return null;
+        if(terminal && run.returnDirection==0){
+            for(int i=run.step-1;i>=0;i--){
+                var earlier=steps.get(i);
+                if(matches(p.edge(),earlier))return null;
+                if(earlier.action()!=RailwayOperations.Action.PASS)break;
+            }
+        }
+        double movement=Math.max(3,Math.abs(p.speed())*.2+1);
+        double horizon=tracked?Math.abs(run.remaining)+movement:0;
+        if(terminal && !tracked)horizon=100000;
         var edges=new ArrayList<TrackEdge>();
         for(var segment:TrackPath.forward(reverse,horizon,signals).segments()){
             edges.add(segment.edge());
             if(!segment.id().equals(stop.edgeId()) || !RailIds.node(segment.edge().node2).equals(stop.fromNodeId()))continue;
             double meters=segment.distance(stop.position(),stop.fromNodeId());
-            if(meters>=0 && meters<=horizon && (run.returnDirection!=0 || run.remaining+meters<=Math.max(3,Math.abs(p.speed())*.2+1)))
+            if(meters>=0 && meters<=horizon && (terminal || run.returnDirection!=0 || run.remaining+meters<=movement))
                 return new ReturnPath(reverse,edges,meters);
         }
         return null;
@@ -520,8 +587,7 @@ public final class AutomaticDriving {
 
     private static boolean recoverStop(ServerLevel level,RailwayOperations ops,RailwayOperations.Run run,TrainControlModule controller,
             List<Module> modules,RailPosition p,Module throttle,Module brake,Module reverser,RailwayOperations.Step step,
-            int driveDirection,boolean directMode,DispatchSavedData signals){
-        var path=returnPath(p,run,step,signals);
+            int driveDirection,boolean directMode,DispatchSavedData signals,ReturnPath path){
         if(run.returnDirection==0){
             if(path==null || path.meters()<=.75)return false;
             run.returnDirection=driveDirection;ops.setDirty();
@@ -532,9 +598,9 @@ public final class AutomaticDriving {
         double meters=path.meters(),speed=Math.abs(p.speed());
         run.remaining=-meters;run.distanceKnown=true;run.distanceStep=run.step;run.distanceCycle=run.cycle;
         run.lastObserved=(long)ops.seconds();run.lastSpeed=speed;
-        if(!run.returnMoving || meters<=.65 || p.speed()>.05){
+        if(!run.returnMoving || meters<=.75 || p.speed()>=RailwayOperations.STOPPED_SPEED){
             halt(controller,throttle,brake);
-            if(speed>=.05){state(ops,run,"BRAKING","越标回停，正在制动至停稳");return true;}
+            if(!RailwayOperations.stopped(speed)){state(ops,run,"BRAKING","越标回停，正在制动至停稳");return true;}
             int direction=meters<=.75?run.returnDirection:-run.returnDirection;
             if(!directMode && reverserSign(reverser)!=direction){
                 var feedback=pressures(modules);
@@ -597,10 +663,13 @@ public final class AutomaticDriving {
                 if(!result.start().fromNodeId().equals(from)){
                     halt(controller,throttle,brake);
                     var feedback=pressures(modules);
-                    if(Math.abs(position.speed())>=.05 || feedback==null || feedback[1]<100)
+                    if(!RailwayOperations.stopped(position.speed()) || !controller.traction().full() && (feedback==null || feedback[1]<100))
                         throw new VehicleUnavailable("驶向始发点前等待停稳并制动换向");
                     int desired=reverserSign(reverser)<0?1:-1;
-                    if(!commandReverser(reverser,desired))
+                    if(controller.traction().full()){
+                        run.automaticDirection=run.automaticDirection==0?-travelDirection(reverser):-run.automaticDirection;
+                        ops.setDirty();
+                    }else if(!commandReverser(reverser,desired))
                         throw new VehicleUnavailable("始发点在反方向，换向器未就绪");
                     throw new VehicleUnavailable("已换向，重新确认始发进路");
                 }
@@ -685,7 +754,7 @@ public final class AutomaticDriving {
         var train=jp.omiyalab.omiyasignals.compat.PhysicalSignalBridge.trainId(level,c.getParentPos());
         if(train==null)return null;
         var edge=p.edge();
-        var heading=p.speed()<-.05?edge.node1:edge.node2;
+        var heading=p.speed()<=-RailwayOperations.STOPPED_SPEED?edge.node1:edge.node2;
         return new jp.omiyalab.omiyasignals.compat.PhysicalSignalSample(train,level.dimension().location().toString(),
                 jp.omiyalab.omiyasignals.rail.RailIds.edge(edge),jp.omiyalab.omiyasignals.rail.RailIds.node(heading),p.speed(),
                 jp.omiyalab.omiyasignals.rail.RailIds.fraction(edge,p.position()));

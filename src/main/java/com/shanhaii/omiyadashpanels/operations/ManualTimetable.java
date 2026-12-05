@@ -30,7 +30,7 @@ public final class ManualTimetable {
             forget(run);run.distanceKnown=false;
             AutomaticDriving.state(ops,run,"MANUAL","等待本车轨道定位");return;
         }
-        if(p.speed()<-.05)p=TrackPath.reversed(p);
+        if(p.speed()<=-RailwayOperations.STOPPED_SPEED)p=TrackPath.reversed(p);
         if(p==null){forget(run);return;}
         var step=run.route.steps().get(run.step);
         var data=DispatchSavedData.get(level.getServer());
@@ -58,7 +58,7 @@ public final class ManualTimetable {
         run.remaining=distance;run.distanceCycle=run.cycle;run.distanceStep=run.step;
         approaches.put(run,new Approach(run.actionId(),desk,tick,distance));
         long now=(long)ops.seconds();
-        boolean moving=speed>=.05;
+        boolean moving=!RailwayOperations.stopped(speed);
         boolean atTarget=platform==null && Math.abs(distance)<=.75&&onPlatform(data,step,p.edge());
         boolean ready=false;
         if(step.action()==RailwayOperations.Action.PASS){
@@ -138,7 +138,7 @@ public final class ManualTimetable {
 
     static boolean observePlatformStop(RailwayOperations ops,RailwayOperations.Run run,RailPosition position,
                                        jp.omiyalab.omiyasignals.model.StationTrack track,boolean automatic){
-        if(!atPlatform(position,track) || Math.abs(position.speed())>=.05)return false;
+        if(!atPlatform(position,track) || !RailwayOperations.stopped(position.speed()))return false;
         long now=(long)ops.seconds();
         if(run.arrived<0){run.arrived=now;ops.setDirty();}
         run.remaining=0;run.lastSpeed=Math.abs(position.speed());run.lastObserved=now;

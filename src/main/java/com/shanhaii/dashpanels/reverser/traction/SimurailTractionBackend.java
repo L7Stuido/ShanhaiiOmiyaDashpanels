@@ -141,7 +141,7 @@ public final class SimurailTractionBackend {
             int accepted=DIRECTIONS.getOrDefault(body.getUniqueId(),0);
             boolean changed=direction!=accepted||!axis.equals(AXES.get(body.getUniqueId()));
             if(owner&&error.equals("运行就绪")&&changed&&direction!=0&&!directMode){
-                if(!inputController.automatic()||speed<.05&&request==0){DIRECTIONS.put(body.getUniqueId(),direction);AXES.put(body.getUniqueId(),axis);}
+                if(!inputController.automatic()||com.shanhaii.omiyadashpanels.operations.RailwayOperations.stopped(speed)&&request==0){DIRECTIONS.put(body.getUniqueId(),direction);AXES.put(body.getUniqueId(),axis);}
                 else {
                     c.directionInterlocked=true;
                 }

@@ -140,7 +140,7 @@ public final class CabNavigation {
         OPTIONS.computeIfAbsent(level,k->new HashMap<>()).put(cab,List.copyOf(candidates.stream().limit(32).toList()));
         if(parking==null){CHOICES.computeIfAbsent(level,k->new HashMap<>()).remove(cab);if(!candidates.isEmpty()){var first=candidates.getFirst();parking=new Target(first.name(),first.distance(),0,first.id());}}
         if(parking!=null)locks.put(cab,new Lock(parking.id,jp.omiyalab.omiyasignals.rail.RailIds.node(position.edge().node1)));
-        if(parking!=null&&Math.abs(parking.distance())<=.75&&Math.abs(position.speed())<.05)parking=new Target(parking.name()+" · 已停稳",parking.distance(),parking.planned(),parking.id());
+        if(parking!=null&&Math.abs(parking.distance())<=.75&&RailwayOperations.stopped(position.speed()))parking=new Target(parking.name()+" · 已停稳",parking.distance(),parking.planned(),parking.id());
         Target station=null;
         var ahead=TrackPath.forward(position,100000,signals);
         if(run!=null)for(int i=run.step;i<run.route.steps().size();i++) {

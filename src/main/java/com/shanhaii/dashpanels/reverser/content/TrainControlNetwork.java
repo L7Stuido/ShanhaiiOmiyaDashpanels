@@ -409,7 +409,8 @@ public final class TrainControlNetwork {
         }
         var leadBody=lead==null?null:CouplingPanels.body(lead);
         double speed=leadBody==null?0:dev.ryanhcode.sable.Sable.HELPER.getVelocity(level,leadBody,lead.getParentPos().getCenter()).length();
-        boolean moving=speed>=.05;
+        boolean moving=lead!=null && lead.automatic()
+                ? !com.shanhaii.omiyadashpanels.operations.RailwayOperations.stopped(speed) : speed>=.05;
         boolean applied=enabled && observeBrakeHandles(lead, handles);
         if(protection.tick(enabled,signal,moving,bypass,located,confirm,reset,stopped,consist.stream().flatMap(v->v.controllers.stream()).anyMatch(TrainControlModule::emergencyInput),applied,speed*3.6))
             desk.parentBlockEntity.setChanged();

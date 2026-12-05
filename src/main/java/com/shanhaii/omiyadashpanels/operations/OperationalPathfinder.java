@@ -25,6 +25,27 @@ public final class OperationalPathfinder {
             request.has("targetDirected") && request.get("targetDirected").getAsBoolean());
     }
 
+    public record ViaResult(Result first,Result second) {}
+    public static ViaResult through(JsonObject request){
+        var start=point(request.getAsJsonObject("start"));var end=point(request.getAsJsonObject("end"));
+        var via=point(request.getAsJsonObject("via"));
+        validate(via);
+        var at=locate(via);
+        if(at==null)throw new IllegalArgumentException("插入点的轨道已失效");
+        var other=new Point(via.edgeId,RailIds.node(at.edge.node2),1-via.position);
+        ViaResult best=null;
+        for(var facing:List.of(via,other)){
+            try{
+                var first=find(start,facing,request.get("reverse").getAsBoolean(),request.get("allowStartReverse").getAsBoolean(),true);
+                var second=find(facing,end,false,false,true);
+                if(best==null || first.distanceMeters+second.distanceMeters<best.first.distanceMeters+best.second.distanceMeters)
+                    best=new ViaResult(first,second);
+            }catch(IllegalArgumentException unreachable){ /* Try the other direction at this waypoint. */ }
+        }
+        if(best==null)throw new IllegalArgumentException("插入点无法连续连接所选两点，请检查行车方向或换向作业");
+        return best;
+    }
+
     private static Point point(JsonObject value) {
         if (value == null) throw new IllegalArgumentException("缺少寻路起点或终点");
         return new Point(value.get("edgeId").getAsString(), value.get("fromNodeId").getAsString(), value.get("position").getAsDouble());

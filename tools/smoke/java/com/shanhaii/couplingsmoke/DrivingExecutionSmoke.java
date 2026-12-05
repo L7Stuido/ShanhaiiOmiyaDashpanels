@@ -68,11 +68,32 @@ public class DrivingExecutionSmoke {
                     marker(exit,.5,RailwayOperations.Action.TERMINATE));
             var probe=new RailwayOperations.Run(UUID.randomUUID(),run.service,"TEST",
                     new RailwayOperations.Route(UUID.randomUUID(),"curve",1,sequence,true),0);
+            var terminalMarker=marker(edge,.95,RailwayOperations.Action.TERMINATE);
+            var endProbe=new RailwayOperations.Run(UUID.randomUUID(),run.service,"END",
+                    new RailwayOperations.Route(UUID.randomUUID(),"terminal",1,List.of(sequence.getFirst(),terminalMarker),true),0);
+            endProbe.step=1;
+            execute.invoke(null,level,ops,endProbe,control,modules,new RailPosition(body.getUniqueId(),graph,exit,17,.20),throttle,brake,reverse);
+            check(endProbe.returnMoving && AutomaticDriving.directCommand(control).direction()==-1,"terminal pickup beyond final edge reverses with sub-1 km/h drift");
+            var originProbe=new RailwayOperations.Run(UUID.randomUUID(),run.service,"ORIGIN",probe.route,0);
+            execute.invoke(null,level,ops,originProbe,control,modules,new RailPosition(body.getUniqueId(),graph,edge,22,-.20),throttle,brake,reverse);
+            check(originProbe.returnMoving && AutomaticDriving.directCommand(control).direction()==-1,"overshot origin enters return mode without a velocity reset");
+            check(!RailwayOperations.stopped(1.0/3.6) && RailwayOperations.stopped(-.99/3.6),"strict absolute standstill threshold");
             probe.step=1;
             execute.invoke(null,level,ops,probe,control,modules,new RailPosition(body.getUniqueId(),graph,feeder,0,8),throttle,brake,reverse);
             check(AutomaticDriving.directCommand(control).request()>0,"high-speed PASS markers permit acceleration far from stop");
             execute.invoke(null,level,ops,probe,control,modules,new RailPosition(body.getUniqueId(),graph,feeder,90,8),throttle,brake,reverse);
             check(AutomaticDriving.directCommand(control).brakeDemand()>0 && probe.step==1,"already braking for station across two high-speed PASS markers");
+            // At 72 km/h and a nominal 1 m/s², the old 80% curve still applied traction 260 m out.
+            var longNode=new TrackNode(new TrackNodeLocation(1200,64,0).in(level),TrackGraph.nextNodeId(),new Vec3(0,1,0));graph.addNode(longNode);
+            var longEdge=new TrackEdge(c,longNode,null,TrackMaterial.ANDESITE);
+            graph.putConnection(c,longNode,longEdge);graph.putConnection(longNode,c,new TrackEdge(longNode,c,null,TrackMaterial.ANDESITE));
+            var fast=new RailwayOperations.Run(UUID.randomUUID(),run.service,"FAST",new RailwayOperations.Route(UUID.randomUUID(),"fast",1,
+                    List.of(marker(longEdge,.1,RailwayOperations.Action.ORIGIN),marker(longEdge,.8,RailwayOperations.Action.TERMINATE)),true),0);
+            fast.step=1;double normalBrake=control.serviceDeceleration.get();
+            control.serviceDeceleration.set(1.0);
+            execute.invoke(null,level,ops,fast,control,modules,new RailPosition(body.getUniqueId(),graph,longEdge,540,20),throttle,brake,reverse);
+            check(AutomaticDriving.directCommand(control).brakeDemand()>0 && AutomaticDriving.directCommand(control).request()==0,"72 km/h brakes by 260 m");
+            control.serviceDeceleration.set(normalBrake);
             probe.step=3;
             execute.invoke(null,level,ops,probe,control,modules,new RailPosition(body.getUniqueId(),graph,exit,14,1),throttle,brake,reverse);
             check(probe.returnDirection==1 && AutomaticDriving.directCommand(control).brakeDemand()==1,"cross-edge overrun brakes before forward planning");
@@ -142,7 +163,7 @@ public class DrivingExecutionSmoke {
             pressure(gauge,500,150);
             execute.invoke(null,level,ops,run,control,modules,new RailPosition(body.getUniqueId(),graph,edge,50,0),throttle,brake,reverse);
             check(run.step==3&&reverse.getAnalog()==0&&brake.getPosition()<8,"stopped reversal changes actual reverser under brake");ops.tickWorld(51);
-            execute.invoke(null,level,ops,run,control,modules,new RailPosition(body.getUniqueId(),graph,back,80,0),throttle,brake,reverse);
+            execute.invoke(null,level,ops,run,control,modules,new RailPosition(body.getUniqueId(),graph,back,80,-.20),throttle,brake,reverse);
             check(run.state.equals("COMPLETE")&&throttle.getPosition()==0&&brake.getPosition()<8,"terminal requires physical stopped feedback and retains brake");
             check(run.actual.size()==4,"one durable result per physical action");
         }finally{com.simibubi.create.Create.RAILWAYS.trackNetworks.remove(graph.id);SignalRuntimeAccess.install(previous);dev.ryanhcode.sable.api.sublevel.SubLevelContainer.getContainer(level).removeSubLevel(body,dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason.REMOVED);}

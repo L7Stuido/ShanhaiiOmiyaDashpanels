@@ -10,12 +10,20 @@ import java.util.*;
 
 /** Persistent operational time, route revisions and service instances. Never fakes a physical action. */
 public final class RailwayOperations extends SavedData {
+    public static final double STOPPED_SPEED=1.0/3.6; // m/s, strict timetable threshold
+    public static boolean stopped(double speed){return Math.abs(speed)<STOPPED_SPEED;}
     public enum Action { ORIGIN, STOP, PASS, REVERSE, DETACH, ATTACH, TERMINATE, LOOP }
     public enum DoorSide { NONE, LEFT, RIGHT, BOTH }
     public record Step(Action action, String station, long offsetSeconds, int loopTo,
                        String edgeId, String fromNodeId, UUID stationId, UUID trackId, UUID approachId,
                        double position, long departureOffsetSeconds, long minimumDwell, double speedLimit,
-                       UUID vehicleEndId, UUID targetEndId, DoorSide doorSide) {
+                       UUID vehicleEndId, UUID targetEndId, DoorSide doorSide, Boolean transit) {
+        public Step(Action action,String station,long offsetSeconds,int loopTo,String edgeId,String fromNodeId,
+                    UUID stationId,UUID trackId,UUID approachId,double position,long departureOffsetSeconds,
+                    long minimumDwell,double speedLimit,UUID vehicleEndId,UUID targetEndId,DoorSide doorSide){
+            this(action,station,offsetSeconds,loopTo,edgeId,fromNodeId,stationId,trackId,approachId,position,
+                    departureOffsetSeconds,minimumDwell,speedLimit,vehicleEndId,targetEndId,doorSide,null);
+        }
         public Step {
             if (doorSide == null || action != Action.STOP) doorSide = DoorSide.NONE;
         }
@@ -332,8 +340,10 @@ public final class RailwayOperations extends SavedData {
         if(run!=null && run.platformDoorControls!=null && !run.platformDoorControls.isEmpty())return false;
         if(run==null||run.step!=expectedStep||!run.actionId().equals(actionId)||run.paused||Set.of("COMPLETE","CANCELLED","WAITING_TIME","FAULT","EMERGENCY").contains(run.state))return false;
         var step=run.route.steps.get(run.step);long now=(long)seconds;
-        run.actual.add(new ActionResult(actionId,run.cycle,run.step,run.arrived<0?now:run.arrived,now));
-        if(run.actual.size()>4096)run.actual.removeFirst();
+        if(!Boolean.TRUE.equals(step.transit)){
+            run.actual.add(new ActionResult(actionId,run.cycle,run.step,run.arrived<0?now:run.arrived,now));
+            if(run.actual.size()>4096)run.actual.removeFirst();
+        }
         if(step.action==Action.LOOP) {
             long period=Math.max(run.minimumCycleInterval,step.departureOffsetSeconds-run.route.steps.get(step.loopTo).offsetSeconds);
             if(period<=0)throw new IllegalStateException("循环周期无效");
@@ -433,7 +443,7 @@ public final class RailwayOperations extends SavedData {
             }
             steps.add(new Step(action,station,offset,loop,optionalText(n,"edgeId",512),optionalText(n,"fromNodeId",256),
                     optionalUuid(n,"stationId"),optionalUuid(n,"trackId"),optionalUuid(n,"approachId"),position,departure,dwell,speed,
-                    optionalUuid(n,"vehicleEndId"),optionalUuid(n,"targetEndId"),doorSide)); previous = offset;
+                    optionalUuid(n,"vehicleEndId"),optionalUuid(n,"targetEndId"),doorSide,n.has("transit") && !n.get("transit").isJsonNull()? action==Action.PASS && n.get("transit").getAsBoolean():null)); previous = offset;
         }
         if (steps.getFirst().action != Action.ORIGIN || steps.getFirst().offsetSeconds != 0) throw new IllegalArgumentException("首项须为 0 秒始发");
         Action end = steps.getLast().action;
@@ -460,7 +470,7 @@ public final class RailwayOperations extends SavedData {
     public int pruneCompleted(int keep) {
         if(keep<0||keep>1000)throw new IllegalArgumentException("保留数量范围 0–1000");
         var completed=runs.values().stream().filter(r->r.state.equals("COMPLETE")||r.state.equals("CANCELLED"))
-                .filter(r->r.operationStage.isEmpty()&&(r.controller==null||r.lastObserved>=0&&r.lastSpeed<.05)).sorted(Comparator.comparingLong(r->r.departure)).toList();
+                .filter(r->r.operationStage.isEmpty()&&(r.controller==null||r.lastObserved>=0&&stopped(r.lastSpeed))).sorted(Comparator.comparingLong(r->r.departure)).toList();
         int count=Math.max(0,completed.size()-keep);for(int i=0;i<count;i++)runs.remove(completed.get(i).id);if(count>0)setDirty();return count;
     }
     public Service putService(JsonObject request) {
