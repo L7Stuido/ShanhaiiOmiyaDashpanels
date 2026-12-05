@@ -4,7 +4,7 @@ import com.crystaelix.simurail.api.math.Frame3d;
 import com.crystaelix.simurail.content.bogey.PhysicsBogeyAxle;
 import com.crystaelix.simurail.content.bogey.PhysicsBogeyBlockEntity;
 import com.crystaelix.simurail.content.track.StraightTrackSegment;
-import com.crystaelix.simurail.content.track.TrackSegment;
+import com.crystaelix.simurail.api.track.TrackSegment;
 import com.shanhaii.dashpanels.reverser.content.CouplingEndpointReference;
 import com.shanhaii.dashpanels.reverser.content.CouplingNetworkSavedData;
 import com.shanhaii.dashpanels.reverser.content.CouplingSocketModule;
@@ -273,7 +273,7 @@ public final class Nov8ConsistTractionSmoke {
         update.setAccessible(true);
         var start = new com.simibubi.create.content.trains.graph.TrackNodeLocation(0, 64, 0).in(helper.getLevel());
         var end = new com.simibubi.create.content.trains.graph.TrackNodeLocation(0, 64, -100).in(helper.getLevel());
-        TrackSegment track = new StraightTrackSegment(start, end, 0, 0, new Vector3d(0, 1, 0),
+        TrackSegment track = new StraightTrackSegment(start, end, 0, 0, false, false, new Vector3d(0, 1, 0),
                 com.simibubi.create.content.trains.track.TrackMaterial.ANDESITE);
         return new AxleAccess(speed, frame, trackSegment, queuedTractionForce, update, track);
     }

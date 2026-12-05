@@ -19,7 +19,6 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.ModList;
 
 import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -37,7 +36,7 @@ public final class SimurailCouplerLinkManager {
 
     private record PendingConnector(ServerLevel level, BlockPos pos, UUID subLevelId, long expiresAt) { }
 
-    private record Api(Class<?> couplerType, Method partner, Method hasJoint, Field partnerSubLevelId) { }
+    private record Api(Class<?> couplerType, Method partner, Method hasJoint, Method partnerSubLevelId) { }
 
     private SimurailCouplerLinkManager() { }
 
@@ -46,11 +45,9 @@ public final class SimurailCouplerLinkManager {
         try {
             Class<?> couplerType = Class.forName(
                     "com.crystaelix.simurail.content.automatic_coupler.AutomaticCouplerBlockEntity");
-            Field partnerSubLevelId = couplerType.getDeclaredField("partnerSubLevelID");
-            partnerSubLevelId.setAccessible(true);
-            return new Api(couplerType, couplerType.getMethod("getPartner"),
-                    couplerType.getMethod("hasCouplerJoint"), partnerSubLevelId);
-        } catch (ClassNotFoundException | NoSuchMethodException | NoSuchFieldException | LinkageError incompatible) {
+            return new Api(couplerType, couplerType.getMethod("getCouplerPartner"),
+                    couplerType.getMethod("hasCouplerJoint"), couplerType.getMethod("getCouplerPartnerSubLevelID"));
+        } catch (ClassNotFoundException | NoSuchMethodException | LinkageError incompatible) {
             com.mojang.logging.LogUtils.getLogger().warn("RailBrakes SimuRail automatic coupler API is unavailable", incompatible);
             return null;
         }
@@ -82,12 +79,7 @@ public final class SimurailCouplerLinkManager {
     }
 
     private static UUID partnerSubLevelId(BlockEntity coupler) {
-        try {
-            Object value = API.partnerSubLevelId().get(coupler);
-            return value instanceof UUID uuid ? uuid : null;
-        } catch (IllegalAccessException failure) {
-            throw new IllegalStateException("SimuRail coupler sub-level lookup failed", failure);
-        }
+        return (UUID) invoke(API.partnerSubLevelId(), coupler);
     }
 
     public static boolean selectConnector(ServerPlayer player, BpConnectorBlockEntity connector) {

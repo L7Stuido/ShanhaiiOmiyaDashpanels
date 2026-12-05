@@ -117,7 +117,7 @@ public final class RailBrakesNov8Smoke {
                         + " expectedBrakeHosts=" + expectedBrakeHosts);
                 for (AutomaticCouplerBlockEntity coupler : couplers) {
                     System.out.println("189_NOV8_COUPLER name=" + sampleName + " local=" + coupler.getBlockPos()
-                            + " facing=" + coupler.getFacing() + " partner=" + coupler.getPartner());
+                            + " facing=" + coupler.getFacing() + " partner=" + coupler.getCouplerPartner());
                 }
                 check(Files.readAllBytes(samplePath).length == original.length, sampleName + " sample remains unchanged");
             }

@@ -291,20 +291,19 @@ final class SimurailConsist {
     }
 
     private static void addCouplerNeighbor(List<PhysicsBogeyBlockEntity> neighbors, AutomaticCouplerBlockEntity coupler) {
-        BlockPos partnerPos = coupler.getPartner();
-        UUID partnerId = field(coupler, "partnerSubLevelID", UUID.class);
+        BlockPos partnerPos = coupler.getCouplerPartner();
+        UUID partnerId = coupler.getCouplerPartnerSubLevelID();
         AutomaticCouplerBlockEntity partner = resolveCoupler(coupler.getLevel(), partnerPos, partnerId);
-        if (partner == null) {
+        if (partner == null || !com.shanhaii.omiyadashpanels.operations.SimurailMechanicalCoupling.physicallyConnected(coupler, partner)) {
             return;
         }
-        BlockPos connected = field(partner, "connectedPos", BlockPos.class);
+        BlockPos connected = partner.getConnectedBogeyPos();
         SubLevel partnerBody = Sable.HELPER.getContaining(partner);
         PhysicsBogeyBlockEntity next = resolveBogey(partner.getLevel(), connected, partnerBody == null ? null : partnerBody.getUniqueId());
         if (next != null) {
             neighbors.add(next);
         }
-        SubLevel body = Sable.HELPER.getContaining(partner);
-        neighbors.addAll(bogeysOn(body));
+        neighbors.addAll(bogeysOn(partnerBody));
     }
 
     private static PhysicsBogeyBlockEntity resolveBogey(Level level, BlockPos pos, UUID subLevelId) {
@@ -338,7 +337,8 @@ final class SimurailConsist {
         }
         try {
             if (level != null && level.getBlockEntity(pos) instanceof AutomaticCouplerBlockEntity coupler && !coupler.isRemoved()) {
-                return coupler;
+                var body = Sable.HELPER.getContaining(coupler);
+                if (java.util.Objects.equals(subLevelId, body == null ? null : body.getUniqueId())) return coupler;
             }
         } catch (RuntimeException ignored) {
         }

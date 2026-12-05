@@ -4,7 +4,7 @@ import com.crystaelix.simurail.api.math.Frame3d;
 import com.crystaelix.simurail.content.bogey.PhysicsBogeyAxle;
 import com.crystaelix.simurail.content.bogey.PhysicsBogeyBlockEntity;
 import com.crystaelix.simurail.content.track.StraightTrackSegment;
-import com.crystaelix.simurail.content.track.TrackSegment;
+import com.crystaelix.simurail.api.track.TrackSegment;
 import com.shanhaii.dashpanels.reverser.content.CouplingControls;
 import com.shanhaii.dashpanels.reverser.content.CouplingEndpointReference;
 import com.shanhaii.dashpanels.reverser.content.CouplingNetworkSavedData;
@@ -158,7 +158,7 @@ public class ReceiverTractionSmoke {
 
         var start = new TrackNodeLocation(0, 64, 0).in(helper.getLevel());
         var end = new TrackNodeLocation(0, 64, -100).in(helper.getLevel());
-        TrackSegment track = new StraightTrackSegment(start, end, 0, 0, new Vector3d(0, 1, 0), TrackMaterial.ANDESITE);
+        TrackSegment track = new StraightTrackSegment(start, end, 0, 0, false, false, new Vector3d(0, 1, 0), TrackMaterial.ANDESITE);
         return new AxleAccess(speed, frame, trackSegment, queuedTractionForce, updateTrackForces, track);
     }
 

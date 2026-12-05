@@ -87,7 +87,7 @@ public class RailwayEquipmentSmoke {
         check(cx!=null&&cy!=null,"actual SimuRail couplers present");cx.setCouplerPartner(cy.getBlockPos());
         var mechanical=MechanicalCoupling.get();check(mechanical!=null&&mechanical.paired(x,y),"official SimuRail partner identities recognized");
         check(!mechanical.secured(x,y),"partner identity alone cannot report secured mechanical constraint");
-        mechanical.detach(x,y);check(!mechanical.paired(x,y)&&((CouplerInhibit)cx).sorr$inhibited()&&cx.isPowered(),"mechanical detach inhibits immediate recoupling");
+        mechanical.detach(x,y);check(!mechanical.paired(x,y)&&((CouplerInhibit)cx).sorr$inhibited()&&!cx.canCouplerConnect(),"mechanical detach inhibits immediate recoupling");
         var saved=cx.saveWithoutMetadata(h.getLevel().registryAccess());((CouplerInhibit)cx).sorr$inhibit(false);cx.loadWithComponents(saved,h.getLevel().registryAccess());
         check(((CouplerInhibit)cx).sorr$inhibited(),"uncoupling latch survives world reload");mechanical.prepare(x,y);check(!((CouplerInhibit)cx).sorr$inhibited(),"next explicit attach clears latch");
         var container=dev.ryanhcode.sable.api.sublevel.SubLevelContainer.getContainer(h.getLevel());

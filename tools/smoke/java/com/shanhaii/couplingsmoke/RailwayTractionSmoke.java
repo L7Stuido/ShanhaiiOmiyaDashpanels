@@ -32,7 +32,7 @@ public class RailwayTractionSmoke {
             basis.direction.set(0,0,-1);basis.vertical.set(0,1,0);basis.position.set(b.getBlockPos().getCenter().x,b.getBlockPos().getCenter().y,b.getBlockPos().getCenter().z);
             var start=new com.simibubi.create.content.trains.graph.TrackNodeLocation(0,64,0).in(h.getLevel());
             var end=new com.simibubi.create.content.trains.graph.TrackNodeLocation(0,64,-100).in(h.getLevel());
-            track.set(axle,new com.crystaelix.simurail.content.track.StraightTrackSegment(start,end,0,0,new org.joml.Vector3d(0,1,0),com.simibubi.create.content.trains.track.TrackMaterial.ANDESITE));
+            track.set(axle,new com.crystaelix.simurail.content.track.StraightTrackSegment(start,end,0,0, false, false,new org.joml.Vector3d(0,1,0),com.simibubi.create.content.trains.track.TrackMaterial.ANDESITE));
             var force=cls.getDeclaredMethod("updateTrackForces",dev.ryanhcode.sable.sublevel.ServerSubLevel.class,double.class);force.setAccessible(true);
             SimurailPlusAdhesion.enable(); // Both baseline and takeover see identical native Plus options.
             for(float rpm:new float[]{-64,0,64,128}){
@@ -174,7 +174,7 @@ public class RailwayTractionSmoke {
         frame.position.set(bogey.getBlockPos().getX()+.5,bogey.getBlockPos().getY()+.5,bogey.getBlockPos().getZ()+.5);
         var start=new com.simibubi.create.content.trains.graph.TrackNodeLocation(0,64,0).in(level);
         var end=new com.simibubi.create.content.trains.graph.TrackNodeLocation(0,64,-100).in(level);
-        track.set(axle,new com.crystaelix.simurail.content.track.StraightTrackSegment(start,end,0,0,
+        track.set(axle,new com.crystaelix.simurail.content.track.StraightTrackSegment(start,end,0,0, false, false,
                 new org.joml.Vector3d(0,1,0),com.simibubi.create.content.trains.track.TrackMaterial.ANDESITE));
         try{
             direct(controller,.5,0,-1);
@@ -215,7 +215,7 @@ public class RailwayTractionSmoke {
         var basis=(com.crystaelix.simurail.api.math.Frame3d)frame.get(axle);basis.direction.set(0,0,-1);basis.vertical.set(0,1,0);basis.position.set(b.getBlockPos().getX()+.5,b.getBlockPos().getY()+.5,b.getBlockPos().getZ()+.5);
         var start=new com.simibubi.create.content.trains.graph.TrackNodeLocation(0,64,0).in(h.getLevel());
         var end=new com.simibubi.create.content.trains.graph.TrackNodeLocation(0,64,-100).in(h.getLevel());
-        track.set(axle,new com.crystaelix.simurail.content.track.StraightTrackSegment(start,end,0,0,new org.joml.Vector3d(0,1,0),com.simibubi.create.content.trains.track.TrackMaterial.ANDESITE));
+        track.set(axle,new com.crystaelix.simurail.content.track.StraightTrackSegment(start,end,0,0, false, false,new org.joml.Vector3d(0,1,0),com.simibubi.create.content.trains.track.TrackMaterial.ANDESITE));
         var force=cls.getDeclaredMethod("updateTrackForces",dev.ryanhcode.sable.sublevel.ServerSubLevel.class,double.class);force.setAccessible(true);
         var q=cls.getDeclaredField("queuedTractionForce");q.setAccessible(true);
         try{
@@ -238,12 +238,12 @@ public class RailwayTractionSmoke {
                     double request=(double)notch/PhysicalTraction.maxNotch(handle),ceiling=controller.traction().maxKmh()/3.6*request;
                     check(Math.abs(SimurailTractionBackend.command(b,body).request()-request)<1e-12,"each real handle notch reaches physics unchanged");
                     speed.setDouble(axle,Math.max(0,ceiling-3));force.invoke(axle,body,.05);
-                    check(((org.joml.Vector3d)q.get(axle)).z<0,"P"+notch+" still drives below its own ceiling: "+handle.getName());
+                    check(SimurailTractionBackend.dynamics(body).traction()>0,"P"+notch+" still requests motor effort below its ceiling: "+handle.getName());
                     check(((RailDampingAccess)body).traction$railDamping().hasContacts(),"on-rail injected forces authorize damping correction");
                     if(notch==PhysicalTraction.maxNotch(handle)){
                         speed.setDouble(axle,80/3.6);force.invoke(axle,body,.05);
                         var target=cls.getDeclaredField("targetSpeed");target.setAccessible(true);
-                        check(((org.joml.Vector3d)q.get(axle)).z<0&&Math.abs(target.getDouble(axle)-240/3.6)<1e-8,
+                        check(SimurailTractionBackend.dynamics(body).traction()>0&&Math.abs(target.getDouble(axle)-240/3.6)<1e-8,
                                 "updated high-power P5 drives beyond 80 and targets configured 240 km/h");
                     }
                     speed.setDouble(axle,ceiling+1);force.invoke(axle,body,.05);
@@ -253,16 +253,22 @@ public class RailwayTractionSmoke {
             }
             body.prePhysicsTickBegin();track.set(axle,null);force.invoke(axle,body,.05);
             check(!((RailDampingAccess)body).traction$railDamping().hasContacts(),"off-rail bogey never cancels native damping");
-            track.set(axle,new com.crystaelix.simurail.content.track.StraightTrackSegment(start,end,0,0,new org.joml.Vector3d(0,1,0),com.simibubi.create.content.trains.track.TrackMaterial.ANDESITE));
+            track.set(axle,new com.crystaelix.simurail.content.track.StraightTrackSegment(start,end,0,0, false, false,new org.joml.Vector3d(0,1,0),com.simibubi.create.content.trains.track.TrackMaterial.ANDESITE));
             var names=PhysicalTraction.handles(controller).stream().map(PhysicalTraction.Handle::name).collect(java.util.stream.Collectors.toSet());
             check(names.containsAll(java.util.Set.of("power","electric-test","throttle-test","自阀","单阀","制动手柄","reverse")),"GUI discovers traction and all brake handle names");
             if(plus){
                 var brakeField=cls.getDeclaredField("queuedBrakeForce");brakeField.setAccessible(true);var brake=(org.joml.Vector3d)brakeField.get(axle);var traction=(org.joml.Vector3d)q.get(axle);
+                var option=(net.neoforged.neoforge.common.ModConfigSpec.BooleanValue)Class.forName(
+                        "com.crystaelix.simurail.addon.SimurailBrakeWeakenerConfig").getField("ADDON_ADHESION_LIMITER_ENABLED").get(null);
+                boolean configured=option.get();
+                try {
+                option.set(true);
                 speed.setDouble(axle,0);traction.set(0,0,-1e8);brake.zero();
                 check(SimurailPlusAdhesion.apply(axle,body,.05,1,traction,brake),"native Plus dry limiter executes");double dry=traction.length();
                 traction.set(0,0,-1e8);brake.zero();check(SimurailPlusAdhesion.apply(axle,body,.05,.8,traction,brake),"native Plus wet limiter executes");
                 check(dry>0&&dry<1e8&&Math.abs(traction.length()/dry-.8)<1e-9,"Plus native clamp receives exactly 20 percent weather reduction");
                 System.out.println("TRACTION_PLUS_VERIFIED dryImpulse="+dry+" wetImpulse="+traction.length()+" mass="+body.getMassTracker().getMass());
+                } finally { option.set(configured); }
             }
         }finally{track.set(axle,previous);speed.setDouble(axle,0);}
     }

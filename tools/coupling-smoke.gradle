@@ -6,6 +6,7 @@ sourceSets {
                     '**/RailwayTractionSmoke.java', '**/SignalLogicAssertions.java', '**/DriveValidationSmoke.java',
                     '**/DrivingExecutionSmoke.java', '**/SignalIntervalSmoke.java', '**/GameWebTransportSmoke.java', '**/ModuleGizmoPreview.java', '**/WaysideNightTrial.java', '**/WaysideInterlockSmoke.java'
         }
+        if (providers.gradleProperty('simurailPortTrial').isPresent()) java.include '**/SimurailPortTrial.java', '**/AtsCouplingTrial.java', '**/ThreeStationTrial.java', '**/PlatformDoorTrial.java'
         if (providers.gradleProperty('deskDisplayTrial').isPresent()) java.include '**/DeskDisplayTrial.java'
         if (providers.gradleProperty('threeStationTrial').isPresent()) java.include '**/ThreeStationTrial.java', '**/PlatformDoorTrial.java'
         if (providers.gradleProperty('atsCouplingTrial').isPresent()) java.include '**/AtsCouplingTrial.java','**/ThreeStationTrial.java','**/PlatformDoorTrial.java'
@@ -17,8 +18,10 @@ sourceSets {
         if (providers.gradleProperty('panelPickingPreview').isPresent()) java.include '**/PanelPickingPreview.java', '**/Interaction196Preview.java', '**/Hose197Preview.java', '**/Electronic197Preview.java', '**/BpEditorPreview.java', '**/ModuleGizmoPreview.java', '**/CouplingSmoke.java'
         if (providers.gradleProperty('bpInteractionPreview').isPresent()) java.exclude '**/*Smoke.java'
         if (providers.gradleProperty('bpInteractionPreview').isPresent()) java.include '**/BpInteractionPreview.java'
-        if (!providers.gradleProperty('threeStationTrial').isPresent() && !providers.gradleProperty('yardSignalsTrial').isPresent() && !providers.gradleProperty('atsCouplingTrial').isPresent()) java.exclude '**/PlatformDoorTrial.java', '**/ThreeStationTrial.java', '**/ThreeStationClient.java', '**/YardTrial.java'
+        if (!providers.gradleProperty('threeStationTrial').isPresent() && !providers.gradleProperty('yardSignalsTrial').isPresent() && !providers.gradleProperty('atsCouplingTrial').isPresent() && !providers.gradleProperty('simurailPortTrial').isPresent()) java.exclude '**/PlatformDoorTrial.java', '**/ThreeStationTrial.java', '**/ThreeStationClient.java', '**/YardTrial.java'
         if (!providers.gradleProperty('electricCouplerJar').isPresent()) java.exclude '**/ElectricCouplerSmoke.java'
+        if (providers.gradleProperty('simurailPortTrial').isPresent() && providers.gradleProperty('electricCouplerJar').isPresent()) java.include '**/ConsistPortTrial.java'
+        else java.exclude '**/ConsistPortTrial.java'
         if (!providers.gradleProperty('photomancySmoke').isPresent()) java.exclude '**/PhotomancySmoke.java', '**/VehiclePackPreview.java'
         if (!providers.gradleProperty('railwaySmoke').isPresent()) java.exclude '**/RailwayEquipmentSmoke.java', '**/RailwayTractionSmoke.java'
         if (!providers.gradleProperty('railwaySmoke').isPresent() || !providers.gradleProperty('photomancySmoke').isPresent()) java.exclude '**/RailBrakesIntegrationSmoke.java', '**/LegacyRailBrakesBlueprintSmoke.java'
@@ -35,7 +38,10 @@ def createRuntime = file('C:/Users/Administrator/.gradle/caches/modules-2/files-
 dependencies {
     if (providers.gradleProperty('platformDoorTrial').isPresent()) {
         def mods = file('C:/Minecraft/.minecraft/versions/1.21.1SS43/mods')
-        couplingSmokeRuntimeOnly files(fileTree(mods) { include 'RailxOmiyaPlus*.jar','railx-*.jar','kotlinforforge-*.jar' })
+        couplingSmokeRuntimeOnly files(platformDoorsJar, fileTree(mods) { include 'railx-*.jar','kotlinforforge-*.jar' })
+    }
+    if (providers.gradleProperty('portCee').isPresent()) {
+        couplingSmokeRuntimeOnly files('C:/Minecraft/.minecraft/versions/1.21.1SS43/mods/electroenergetics-1.21.1-1.2.0-127.jar')
     }
     if (providers.gradleProperty('ittPreview').isPresent()) {
         def shaderMods = file('C:/Minecraft/.minecraft/versions/1.21.1SS43/mods')
@@ -66,7 +72,8 @@ neoForge {
             type = 'gameTestServer'
             sourceSet = sourceSets.couplingSmoke
             gameDirectory = project.file(providers.gradleProperty('smokeRunDirectory').getOrElse('build/coupling-smoke-run'))
-            systemProperty 'neoforge.enabledGameTestNamespaces', providers.gradleProperty('atsCouplingTrial').isPresent() ? 'ats_coupling_trial' : providers.gradleProperty('yardBrowserTrial').isPresent() ? 'yard_browser_trial' : providers.gradleProperty('yardSignalsTrial').isPresent() ? 'yard_signals_trial' : providers.gradleProperty('driveValidationSmoke').isPresent() ? 'drive_validation_smoke' : providers.gradleProperty('nov8Smoke').isPresent() ? 'railbrakes_nov8_smoke' : providers.gradleProperty('threeStationTrial').isPresent() ? (providers.gradleProperty('yardTrial').isPresent()?'yard_trial':'three_station_trial') : providers.gradleProperty('pantographSmoke').isPresent() ? 'pantograph_smoke' : providers.gradleProperty('bpOffsetAudit').isPresent() ? 'bp_offset_audit' : providers.gradleProperty('cabScopeSmoke').isPresent() ? 'cab_scope_smoke' : providers.gradleProperty('receiverTractionSmoke').isPresent() ? 'traction_receiver_smoke' : providers.gradleProperty('dbsSampleOnly').isPresent() ? 'dbs_samples' : 'coupling_smoke'
+            systemProperty 'neoforge.enabledGameTestNamespaces', providers.gradleProperty('simurailPortTrial').isPresent() ? providers.gradleProperty('portNamespaces').getOrElse('simurail_port_trial') : providers.gradleProperty('atsCouplingTrial').isPresent() ? 'ats_coupling_trial' : providers.gradleProperty('yardBrowserTrial').isPresent() ? 'yard_browser_trial' : providers.gradleProperty('yardSignalsTrial').isPresent() ? 'yard_signals_trial' : providers.gradleProperty('driveValidationSmoke').isPresent() ? 'drive_validation_smoke' : providers.gradleProperty('nov8Smoke').isPresent() ? 'railbrakes_nov8_smoke' : providers.gradleProperty('threeStationTrial').isPresent() ? (providers.gradleProperty('yardTrial').isPresent()?'yard_trial':'three_station_trial') : providers.gradleProperty('pantographSmoke').isPresent() ? 'pantograph_smoke' : providers.gradleProperty('bpOffsetAudit').isPresent() ? 'bp_offset_audit' : providers.gradleProperty('cabScopeSmoke').isPresent() ? 'cab_scope_smoke' : providers.gradleProperty('receiverTractionSmoke').isPresent() ? 'traction_receiver_smoke' : providers.gradleProperty('dbsSampleOnly').isPresent() ? 'dbs_samples' : 'coupling_smoke'
+            if (providers.gradleProperty('portReload').isPresent()) systemProperty 'portReload','true'
             if (providers.gradleProperty('nov8Smoke').isPresent()) systemProperty 'railbrakes.nov8Fixtures', providers.gradleProperty('nov8Fixtures').get()
             if (providers.gradleProperty('platformDoorTrial').isPresent()) systemProperty 'platformDoorTrial','true'
             if (providers.gradleProperty('fastApproachTrial').isPresent()) systemProperty 'fastApproachTrial','true'
@@ -165,7 +172,7 @@ if (providers.gradleProperty('gizmoPreview').isPresent()) {
 if (providers.gradleProperty('railwaySmoke').isPresent()) {
     dependencies {
         def dir=file('C:/Minecraft/.minecraft/versions/1.21.1SS43/mods')
-        couplingSmokeRuntimeOnly files(new File(dir,'simurail-0.1.0+mc1.21.1+1023.jar'),
+        couplingSmokeRuntimeOnly files(simurailReleaseJar,
             new File(dir,'create-aeronautics-bundled-1.21.1-1.3.2.jar'))
     }
 }
@@ -176,7 +183,8 @@ if (providers.gradleProperty('electricCouplerJar').isPresent()) {
     }
 }
 if (providers.gradleProperty('tractionPlusSmoke').isPresent()) {
-    dependencies { couplingSmokeRuntimeOnly files('C:/Minecraft/.minecraft/versions/1.21.1SS43/mods/OmiyaSimurailPlus-vAstra1.0.20-1023.jar',
+    dependencies { couplingSmokeRuntimeOnly files(providers.gradleProperty('electricCouplerJar').getOrElse(
+            file('../../Simurail-Realistic/Simurail-Brake-Weakener-1205/build/libs/OmiyaSimurailPlus-vAstra1.0.33-1205.jar').absolutePath),
         'C:/Minecraft/.minecraft/versions/1.21.1SS43/mods/railways-0.3.0-beta.2+neoforge-mc1.21.1.jar') }
 }
 

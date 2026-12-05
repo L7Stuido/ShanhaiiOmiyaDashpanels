@@ -108,6 +108,12 @@ tasks.named('jar') {
     archiveFileName = "ShanhaiiOmiyaDashpanels-${mod_version}+neoforge${minecraft_version}.jar"
 }
 
+ext.simurailReleaseJar = providers.gradleProperty('simurailCompilePath').getOrElse(
+        file('../../模组源码/simurail-0.1.6+mc1.21.1.jar').absolutePath)
+
+ext.platformDoorsJar = providers.gradleProperty('railxOmiyaJar').getOrElse(
+        file('../../railx/RailxOmiyaPlus/modules/omiya-plus/build/libs/RailxOmiyaPlus-1.0.16-astra0925.43.jar').absolutePath)
+
 // Optional dedicated GameTest verification; test classes/resources never enter the release JAR.
 if (providers.gradleProperty('couplingSmoke').isPresent()) {
     apply from: 'tools/coupling-smoke.gradle'
@@ -136,13 +142,10 @@ tasks.named('test', Test).configure {
     }
 }
 dependencies {
-    compileOnly files(providers.gradleProperty('simurailCompilePath').getOrElse(
-        'C:/Minecraft/.minecraft/versions/1.21.1SS43/mods/simurail-0.1.0+mc1.21.1+1023.jar'))
+    compileOnly files(simurailReleaseJar)
 }
 
 // Optional RailX platform-door integration. The provider is only loaded when its mod is present.
-def platformDoorsJar = providers.gradleProperty('railxOmiyaJar').getOrElse(
-        'C:/Minecraft/.minecraft/versions/1.21.1SS43/mods/RailxOmiyaPlus-1.0.16-astra0925.40.jar')
 dependencies { compileOnly files(platformDoorsJar) }
 
 // Optional CEE integration: compile against the installed provider, never bundle its classes.
