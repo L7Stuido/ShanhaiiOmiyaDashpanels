@@ -22,8 +22,63 @@ window.RailwayTimetable = (() => {
       return i===0 || i===steps.length-1 || targeted.has(i) || !(s.transit===true || oldMidpoint)?[i]:[];
     });
   }
+  const selectedForSpeed=new WeakSet();
   let insertAfter=null,showGeometry=false;
   function visiblePoints(steps){return showGeometry?steps.map((_,i)=>i):controlPoints(steps);}
+  // A waypoint limit applies from the previous waypoint (exclusive) through this one.
+  function setApproachLimit(steps,start,end,limit){
+    for(let i=start;i<=end;i++){
+      steps[i].speedLimit=limit;
+      steps[i].transit=i!==end;
+    }
+  }
+  function bindBatchLimit(draft,indices){
+    const form=el("opBatchLimit");
+    if(!form)return;
+    const all=el("opBatchAll"), count=el("opBatchCount"), boxes=el("opSteps").querySelectorAll("[data-limit-step]");
+    function update(){
+      const selected=indices.filter(i=>selectedForSpeed.has(draft.steps[i])).length;
+      all.checked=selected===indices.length;
+      all.indeterminate=selected>0 && !all.checked;
+      count.textContent=`已选 ${selected} 点`;
+      el("opApplyLimit").disabled=!writable() || !selected;
+    }
+    el("opSteps").onchange=e=>{
+      if(!e.target.hasAttribute("data-limit-step"))return;
+      const step=draft.steps[Number(e.target.dataset.limitStep)];
+      if(e.target.checked)selectedForSpeed.add(step);else selectedForSpeed.delete(step);
+      update();
+    };
+    all.onchange=()=>{
+      for(const box of boxes){
+        const step=draft.steps[Number(box.dataset.limitStep)];
+        box.checked=all.checked;
+        if(all.checked)selectedForSpeed.add(step);else selectedForSpeed.delete(step);
+      }
+      update();
+    };
+    form.onsubmit=e=>{
+      e.preventDefault();
+      if(!writable() || model.busy || model.draft!==draft || !form.reportValidity())return;
+      const limit=el("opBatchSpeed").valueAsNumber;
+      let changed=0;
+      for(const [n,i] of indices.entries()){
+        if(!selectedForSpeed.has(draft.steps[i]))continue;
+        const start=n===0?0:indices[n-1]+1;
+        setApproachLimit(draft.steps,start,i,limit);
+        if(model.index>=start && model.index<=i && el("opLimit"))el("opLimit").value=limit;
+        changed++;
+      }
+      if(!changed)return;
+      for(const cell of el("opSteps").querySelectorAll("[data-step-speed]")){
+        const speed=draft.steps[Number(cell.dataset.stepSpeed)].speedLimit;
+        cell.textContent=`${speed} km/h`;
+      }
+      model.dirty=true;
+      notify(`已将 ${changed} 个路径点及其来向自动轨段的限速设为 ${limit} km/h，请保存草稿`);
+    };
+    update();
+  }
   async function refresh() {
     if (model.busy || state.mode!=="operations") return;
     try {
@@ -59,7 +114,8 @@ window.RailwayTimetable = (() => {
     const d=model.draft, snapshot=model.snapshot || {routes:[],services:[],runs:[]};
     if(!d)return;
     const displayed=visiblePoints(d.steps);
-    const numbers=new Map(controlPoints(d.steps).map((index,n)=>[index,n+1]));
+    const indices=controlPoints(d.steps);
+    const numbers=new Map(indices.map((index,n)=>[index,n+1]));
     inspector.innerHTML=`<div class="inspector-content" id="operationEditor">
       <h2>运行时刻表</h2>
       <div class="data-grid" id="operationClock"></div>
@@ -83,7 +139,17 @@ window.RailwayTimetable = (() => {
         ${field("opMaxKmh","车辆最高速度 km/h",performanceProfile.maxKmh,"number")}
         <button class="secondary" id="opEstimate">按车辆性能重算到发时刻</button></details>
       <label><input type="checkbox" id="opGeometry" ${showGeometry?"checked":""}> 显示中间轨段明细</label>
-      <div id="opSteps" class="op-step-list">${d.steps.length ? `<div class="op-step-heading"><span>作业 / 站点</span><span>到达</span><span>出发</span></div>${displayed.map(i=>{const s=d.steps[i];return `<button type="button" class="op-step" aria-pressed="${i===model.index}" data-step="${i}"><span>${numbers.has(i)?numbers.get(i)+". "+esc(labels[s.action]):"中间轨段"} · ${esc(s.station||"轨道点")}</span><time>${elapsed(s.offsetSeconds)}</time><time>${elapsed(s.departureOffsetSeconds??s.offsetSeconds)}</time></button>`}).join("")}` : '<p class="list-empty">点选地图上的第一段轨道开始编排。</p>'}</div>
+      ${indices.length && writable()?`<form id="opBatchLimit">
+        <label><input id="opBatchAll" type="checkbox"> 全选路径点</label><output id="opBatchCount"></output>
+        <div class="field"><label for="opBatchSpeed">批量限速（km/h）</label>
+          <input id="opBatchSpeed" type="number" min="0" max="400" step="any" required placeholder="0–400"></div>
+        <button id="opApplyLimit" class="secondary">应用到所选点</button>
+      </form>`:""}
+      <div id="opSteps" class="op-step-list">${d.steps.length ? `<div class="op-step-heading"><span>作业 / 站点</span><span>到达</span><span>出发</span></div>${displayed.map(i=>{
+        const s=d.steps[i],ordinal=numbers.get(i);
+        const checkbox=ordinal && writable()?`<input type="checkbox" data-limit-step="${i}" aria-label="选择路径点 ${ordinal}" ${selectedForSpeed.has(s)?"checked":""}>`:"";
+        return `<div class="op-step-row">${checkbox}<button type="button" class="op-step" aria-pressed="${i===model.index}" data-step="${i}"><span>${ordinal?ordinal+". "+esc(labels[s.action]):"中间轨段"} · ${esc(s.station||"轨道点")} <small data-step-speed="${i}">${Number(s.speedLimit??80)} km/h</small></span><time>${elapsed(s.offsetSeconds)}</time><time>${elapsed(s.departureOffsetSeconds??s.offsetSeconds)}</time></button></div>`;
+      }).join("")}` : '<p class="list-empty">点选地图上的第一段轨道开始编排。</p>'}</div>
       ${d.steps.length?'<small>到发时间从本班始发起算（时:分:秒）</small>':''}
       <div class="action-row"><button class="action" id="opSave">保存草稿</button><button class="secondary" id="opValidate">校验</button><button class="action" id="opPublish">发布</button></div>
       <div id="opValidation" class="list-empty"></div><div id="opPoint"></div>
@@ -119,6 +185,7 @@ window.RailwayTimetable = (() => {
     el("opNew").onclick=()=>load("");el("opReload").onclick=async()=>{await refresh();load(d.id);};
     el("opName").oninput=()=>{d.name=el("opName").value;model.dirty=true;};
     inspector.querySelectorAll("[data-step]").forEach(b=>b.onclick=()=>{insertAfter=null;model.index=Number(b.dataset.step);pointEditor();el("opPoint").scrollIntoView({block:"nearest"});draw();});
+    bindBatchLimit(d,indices);
     el("opSave").onclick=save;
     el("opValidate").onclick=()=>validate(false);el("opPublish").onclick=()=>validate(true);
     el("opServiceForm").onsubmit=async e=>{
@@ -140,7 +207,7 @@ window.RailwayTimetable = (() => {
   function permissions() {
     if (!el("operationEditor"))return;
     for(const control of el("operationEditor").querySelectorAll("input,select,button"))
-      if(!["opRoute","opReload","opGeometry"].includes(control.id)&&!control.hasAttribute("data-locate")&&!control.hasAttribute("data-validation-step")&&!control.hasAttribute("data-op-tab")&&!control.hasAttribute("data-step")&&!control.hasAttribute("data-recording")&&!control.hasAttribute("data-recording-page")&&!control.hasAttribute("data-recording-route")) control.disabled=!writable();
+      if(!["opRoute","opReload","opGeometry","opApplyLimit"].includes(control.id)&&!control.hasAttribute("data-locate")&&!control.hasAttribute("data-validation-step")&&!control.hasAttribute("data-op-tab")&&!control.hasAttribute("data-step")&&!control.hasAttribute("data-recording")&&!control.hasAttribute("data-recording-page")&&!control.hasAttribute("data-recording-route")) control.disabled=!writable();
   }
   function load(id) {
     if(model.dirty&&!window.confirm("放弃当前未保存的路径修改？")){el("opRoute").value=model.draft.id;return;}
@@ -217,6 +284,7 @@ window.RailwayTimetable = (() => {
     };
     el("opLoop").min="1";el("opLoop").max=String(Math.max(1,ordinal));
     el("opLoop").disabled=s.action!=="LOOP";
+    el("opLimit").min="0";el("opLimit").max="400";el("opLimit").step="any";el("opLimit").required=true;
     el("opPosition").step="any";el("opPosition").min="0";el("opPosition").max="1";
     el("opStation").onchange=()=>{
       const selected=(state.live.stations||[]).find(t=>t.id===el("opStation").value);
@@ -240,10 +308,10 @@ window.RailwayTimetable = (() => {
       doorSide:el("opAction").value==="STOP"?el("opDoorSide").value:"NONE",
       minimumDwell:Number(el("opDwell").value),speedLimit:Number(el("opLimit").value),position:Number(el("opPosition").value),loopTo:controls[Number(el("opLoop").value)-1]??0,transit:false,
       vehicleEndId:el("opVehicleEnd").value||null,targetEndId:el("opTargetEnd").value||null});
-      for(let i=model.index-1;i>=0 && model.draft.steps[i].transit===true;i--)
-        model.draft.steps[i].speedLimit=s.speedLimit;
+      const previous=controls.findLast(i=>i<model.index)??-1;
+      setApproachLimit(model.draft.steps,previous+1,model.index,s.speedLimit);
       model.dirty=true;if(replan && !newTime)await estimateTimes();render();draw();};
-    el("opReverse").onclick=()=>{const segment=segmentFor(s);if(segment){s.fromNodeId=s.fromNodeId===segment.fromNodeId?segment.toNodeId:segment.fromNodeId;s.position=1-(s.position??.5);s.transit=false;model.dirty=true;draw();}};
+    el("opReverse").onclick=()=>{const segment=segmentFor(s);if(segment){s.fromNodeId=s.fromNodeId===segment.fromNodeId?segment.toNodeId:segment.fromNodeId;s.position=1-(s.position??.5);s.transit=false;model.dirty=true;render();draw();}};
     el("opRemove").onclick=()=>removePoint(s);permissions();
   }
   function segmentFor(s){return state.topology?.segments.find(e=>e.edgeId===s.edgeId);}
