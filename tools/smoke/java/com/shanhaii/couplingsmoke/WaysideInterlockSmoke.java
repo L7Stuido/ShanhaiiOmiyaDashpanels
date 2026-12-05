@@ -213,6 +213,62 @@ public class WaysideInterlockSmoke {
             h.succeed();
         } finally {Create.RAILWAYS.trackNetworks.remove(graph.id);}
     }
+    @GameTest(template="empty",timeoutTicks=100)
+    public static void station_approach_indications(GameTestHelper h) {
+        var graph=new TrackGraph();
+        var nodes=new TrackNode[4];
+        var edges=new String[3];
+        for(int i=0;i<nodes.length;i++){
+            nodes[i]=new TrackNode(new TrackNodeLocation(7800+40*i,80,3600).in(h.getLevel()),TrackGraph.nextNodeId(),new Vec3(0,1,0));
+            graph.addNode(nodes[i]);
+            if(i>0)edges[i-1]=connect(graph,nodes[i-1],nodes[i]);
+        }
+        Create.RAILWAYS.trackNetworks.put(graph.id,graph);
+        try {
+            var data=new DispatchSavedData();
+            var service=new SignalSectionService();
+            service.rebuildTopology();
+            var blocks=new SignalSection[3];
+            for(int i=0;i<3;i++)blocks[i]=service.configure(UUID.randomUUID(),"approach"+i,i==2?"both":"up",
+                    List.of(RailIds.node(nodes[i]),RailIds.node(nodes[i+1])),false,data);
+            service.refresh(data,List.of());
+            var cab=new PhysicalSignalSample("booked",DIM,edges[0],RailIds.node(nodes[1]),0,.5);
+            var first=blocks[1];var second=blocks[0];
+            String secondHead="s;"+second.id()+";"+edges[0]+";"+RailIds.node(nodes[1]);
+            check(service.power(first.id())==6 && service.power(second.id())==3,"closed station gives yellow then green-yellow");
+            var station=UUID.randomUUID();
+            var route=new ActiveStationRoute(UUID.randomUUID(),station,UUID.randomUUID(),UUID.randomUUID(),"manual","set",
+                    Map.of(),List.of(edges[1],edges[2]),Set.of(),Set.of(),Set.of(),0,0,"booked",Set.of(),"",
+                    List.of(RailIds.node(nodes[2]),RailIds.node(nodes[3])));
+            data.applyStationRoute(route);
+            int near=service.power(first.id()),far=service.power(second.id());
+            check(near==0 && far==0,"station route open, both upstream blocks must clear: near="+near+" far="+far);
+            var web=service.views().stream().filter(v->v.id().equals(second.id())).findFirst().orElseThrow();
+            check(web.aspect()==0 && web.spans().stream().allMatch(s->s.aspect()==0) && service.indication(secondHead).power()==0
+                    && service.signalForTrain(cab).power()==0,"WebUI strokes, wayside mast and owner's ATS agree");
+            var other=new PhysicalSignalSample("other",DIM,edges[0],RailIds.node(nodes[1]),0,.5);
+            check(service.signalForTrain(other).power()!=0,"different train cannot inherit the station authority");
+            service.refresh(data,List.of(car("intruder",edges[1],nodes[2],Set.of(edges[1]))));
+            check(service.power(second.id())==6 && service.signalForTrain(cab).power()==6,"occupied intervening block limits approach");
+            service.refresh(data,List.of());
+            data.releaseStationRoute(route.id());
+            check(service.power(first.id())==6 && service.power(second.id())==3 && service.indication(secondHead).power()==3,
+                    "release restores both approach aspects on the next reading");
+
+            // The route may start at the mast instead of extending into the first approach block.
+            var atStation=leg(station,edges[2],nodes[3],"booked",null);
+            data.applyStationRoute(atStation);
+            check(service.power(first.id())==0 && service.power(second.id())==0 && service.signalForTrain(cab).power()==0,
+                    "a booked authority propagates through two ordinary blocks");
+            check(service.signalForTrain(other).power()==3,"opposing owner still sees the approach to a stop");
+            data.replaceStationRoute(atStation.withReleaseAt(10,20));
+            check(service.power(first.id())==6 && service.power(second.id())==3,"delayed release withdraws authority immediately");
+            data.releaseStationRoute(atStation.id());
+            data.applyStationRoute(leg(station,edges[2],nodes[2],"booked",null));
+            check(service.power(first.id())==6 && service.power(second.id())==3,"opposite facing station route grants no clearance");
+            h.succeed();
+        } finally {Create.RAILWAYS.trackNetworks.remove(graph.id);}
+    }
     private static ActiveStationRoute leg(UUID station,String edge,TrackNode heading,String owner,SignalPoint terminal){
         return new ActiveStationRoute(UUID.randomUUID(),station,UUID.randomUUID(),UUID.randomUUID(),"manual","set",
                 Map.of(),List.of(edge),Set.of(),Set.of(),Set.of(),0,0,owner,Set.of(),"",List.of(RailIds.node(heading)),null,terminal);

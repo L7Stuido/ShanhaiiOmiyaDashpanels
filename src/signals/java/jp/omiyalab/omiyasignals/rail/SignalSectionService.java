@@ -65,7 +65,6 @@ public final class SignalSectionService {
                     && (at == 0 || at == 1 || at != position(to));
         }
     }
-    private static final UUID UNRESOLVED = new UUID(0, 0);
 
     public void rebuildTopology() {
         edges.clear(); adjacency.clear(); topologyChanged = true;
@@ -425,30 +424,32 @@ public final class SignalSectionService {
         return paths.get(id).stream().anyMatch(s -> data.isCrossingLocked(s.edge.id)) || paths.get(id).stream().flatMap(s -> groups(s).stream()).anyMatch(g -> data.isSectionClosed(g) || data.isRouteSectionLocked(g));
     }
 
-    private Set<UUID> successors(UUID id) {
-        List<Step> path = paths.get(id);
-        var section = sections.get(id);
-        Set<UUID> next = new LinkedHashSet<>();
-        if (path == null || section == null) return next;
-        for (Step last : path) {
-            if (!section.isExit(last.to)) continue;
-            String route = data.getSwitchRoute(last.to);
-            Set<UUID> atExit = new HashSet<>();
-            for (var candidate : sections.values()) {
-                if (candidate.id().equals(id) || !candidate.isEntry(last.to)) continue;
-                List<Step> candidatePath = paths.get(candidate.id());
-                if (candidatePath == null) { atExit.add(UNRESOLVED); continue; }
-                for (Step first : candidatePath) {
-                    if(candidate.bidirectional() && first.to.equals(last.to))first=new Step(first.edge,first.to,first.from);
-                    if (!compatible(last, first)) continue;
-                    if (route == null || route.equals(RailIds.route(last.edge.id, first.edge.id)))
-                        atExit.add(candidate.id());
-                }
+    private record Entry(UUID section, Step step) {}
+    private static final Set<Entry> UNRESOLVED=Set.of(new Entry(null,null));
+
+    /** Keep the actual joining span: two entrances to the same section can have different authorities. */
+    private Set<Entry> successors(SignalSection section, Step last) {
+        if (!section.isExit(last.to)) return Set.of();
+        String turnout = data.getSwitchRoute(last.to);
+        Set<Entry> entries = new LinkedHashSet<>();
+        UUID selected = null;
+        for (var candidate : sections.values()) {
+            if (candidate.id().equals(section.id()) || !candidate.isEntry(last.to)) continue;
+            var legs = paths.get(candidate.id());
+            if (legs == null) return UNRESOLVED;
+            for (Step leg : legs) {
+                Step first = candidate.bidirectional() && leg.to.equals(last.to)
+                        ? new Step(leg.edge, leg.to, leg.from) : leg;
+                if (!compatible(last, first)) continue;
+                if (turnout != null && !last.edge.id.equals(first.edge.id)
+                        && !turnout.equals(RailIds.route(last.edge.id, first.edge.id))) continue;
+                if (selected != null && !selected.equals(candidate.id())) return UNRESOLVED;
+                selected = candidate.id();
+                entries.add(new Entry(selected, first));
             }
-            if (atExit.size() > 1 || route != null && atExit.isEmpty()) next.add(UNRESOLVED);
-            else next.addAll(atExit);
         }
-        return next;
+        if (turnout != null && entries.isEmpty()) return UNRESOLVED;
+        return entries;
     }
 
     public int power(UUID sectionId) {
@@ -467,8 +468,8 @@ public final class SignalSectionService {
             if(route.phase().equals("delay") || !route.pathEdgeIds().contains(step.edge.id))continue;
             String towards=heading!=null?heading:route.headings().size()==route.pathEdgeIds().size()
                     ?route.headings().get(route.pathEdgeIds().indexOf(step.edge.id)):"";
-            if(route.phase().equals("occupied") && !traffic.getOrDefault(step.edge.id,Map.of()).isEmpty())return 9;
             if(!route.permits(step.edge.id,towards) || !section.bidirectional() && !step.heading().equals(towards))continue;
+            if(route.phase().equals("occupied") && !traffic.getOrDefault(step.edge.id,Map.of()).isEmpty())return 9;
             return routePower(route,step.edge.id,route.occupyingTrainId());
         }
         return null;
@@ -481,17 +482,11 @@ public final class SignalSectionService {
         var section=sections.get(id);
         if(section==null || section.bidirectional() || blocked(id,train) || !visited.add(id))return 9;
         int aspect=0;
-        if(remaining>0) for(UUID next:successors(id)){
-            var candidate=sections.get(next);
-            int forward=9;
-            if(candidate!=null && candidate.bidirectional()){
-                for(var last:paths.getOrDefault(id,List.of()))for(var leg:paths.getOrDefault(next,List.of())){
-                    if(!section.isExit(last.to) || !candidate.isEntry(last.to))continue;
-                    Step first=leg.to.equals(last.to)?new Step(leg.edge,leg.to,leg.from):leg;
-                    if(compatible(last,first))forward=Math.min(forward,directedAhead(first,train,remaining-1));
-                }
-            }else forward=power(next,train,visited,remaining-1);
-            aspect=Math.max(aspect,forward-3);
+        if(remaining>0) for(Step last:paths.get(id)){
+            for(Entry next:successors(section,last)){
+                int forward=entryPower(next,train,visited,remaining-1);
+                aspect=Math.max(aspect,forward-3);
+            }
         }
         visited.remove(id);
         return aspect;
@@ -674,34 +669,36 @@ public final class SignalSectionService {
             if (!step.edge.id.equals(end)) continue;
             Step last = step.heading().equals(heading) ? step : section.bidirectional() ? new Step(step.edge,step.to,step.from) : null;
             if (last == null || !section.isExit(last.to)) continue;
-            var next = new HashMap<UUID,Integer>();
-            String switchRoute = data.getSwitchRoute(last.to);
-            for (var candidate : sections.values()) {
-                if (candidate.id().equals(section.id()) || !candidate.isEntry(last.to)) continue;
-                for (var s : paths.getOrDefault(candidate.id(), List.of())) {
-                    Step first = candidate.bidirectional() && s.to.equals(last.to) ? new Step(s.edge,s.to,s.from) : s;
-                    if (!compatible(last,first) || switchRoute!=null && !last.edge.id.equals(first.edge.id)
-                            && !switchRoute.equals(RailIds.route(last.edge.id,first.edge.id))) continue;
-                    int ahead=candidate.bidirectional()?directedAhead(first,train,depth-1)
-                            :power(candidate.id(),train,new HashSet<>(),depth-1);
-                    next.merge(candidate.id(),ahead,Math::max);
-                }
-            }
-            if (next.size()>1) aspect=Math.max(aspect,6);
-            for (int ahead : next.values()) {
-                aspect=Math.max(aspect,Math.max(0,ahead-3));
+            for (Entry next : successors(section,last)) {
+                int ahead=entryPower(next,train,new HashSet<>(),depth-1);
+                aspect=Math.max(aspect,ahead-3);
             }
         }
         return aspect;
     }
 
-    private int directedAhead(Step step,String train,int depth){
+    /** Evaluate the signal a train would meet on this directed boundary. A public
+     * indication can advertise a booked route, while a cab needs that train's authority. */
+    private int entryPower(Entry entry,String train,Set<UUID> visited,int depth){
+        var section=sections.get(entry.section());
+        if(section==null || section.closed() || emergencySections.contains(section.id()) || visited.contains(section.id()))return 9;
+        Step first=entry.step();
+        boolean controlled=section.bidirectional();
         for(var route:data.activeStationRoutes().values()){
-            if(!route.permits(step.edge.id,step.heading()) || route.phase().equals("delay"))continue;
-            if(!route.occupyingTrainId().isEmpty() && !route.occupyingTrainId().equals(train))continue;
-            return routePower(route,step.edge.id,train,depth);
+            if(!route.pathEdgeIds().contains(first.edge.id))continue;
+            controlled=true;
+            if(!route.permits(first.edge.id,first.heading()) || route.phase().equals("delay"))continue;
+            if(train!=null && !route.occupyingTrainId().isEmpty() && !route.occupyingTrainId().equals(train))continue;
+            if(route.terminal()!=null && route.terminal().edge().equals(first.edge.id)
+                    && route.terminal().passed(first.position(first.from),first.heading()))continue;
+            if(train==null && route.phase().equals("occupied"))continue;
+            for(var contact:traffic.getOrDefault(first.edge.id,Map.of()).entrySet()){
+                if(!contact.getKey().equals(train) && !contact.getKey().equals(route.couplingTarget())
+                        && contact.getValue().intersects(first.low(),first.high()))return 9;
+            }
+            return routePower(route,first.edge.id,train,depth);
         }
-        return 9;
+        return controlled ? 9 : power(section.id(),train,visited,depth);
     }
 
     public SignalPoint locate(OmiyaSignalBlockEntity be){
@@ -910,8 +907,10 @@ public final class SignalSectionService {
         var section=matches.getFirst();
         if(section.bidirectional())return new SignalRuntimeAccess.SignalProblem("此方向没有可用进路，或经由轨段已封锁、占用",edge,section.id().toString(),false);
         if(!blocked(section.id(),sample.trainId())){
-            var next=successors(section.id()).stream().max(Comparator.comparingInt(id -> power(id, sample.trainId())))
-                    .map(sections::get).orElse(null);
+            var current=section;
+            var next=paths.get(current.id()).stream().flatMap(step->successors(current,step).stream())
+                    .max(Comparator.comparingInt(entry->entryPower(entry,sample.trainId(),new HashSet<>(),1)))
+                    .map(entry->sections.get(entry.section())).orElse(null);
             if(next==null)return new SignalRuntimeAccess.SignalProblem("无法确定前方信号区间，请核对出口道岔和相邻区间。",edge,section.id().toString(),false);
             section=next;
         }
