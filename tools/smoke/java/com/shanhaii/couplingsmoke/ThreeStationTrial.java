@@ -46,6 +46,7 @@ public class ThreeStationTrial {
     int firstTick,lastChange,previousStep=-1;
     final Map<String,UUID> stations=new HashMap<>();
     String last="";
+    boolean observedReservation;
     @GameTest(template="empty",timeoutTicks=9500)
     public static void two_reversals(GameTestHelper h){
         var trial=new ThreeStationTrial();
@@ -54,7 +55,26 @@ public class ThreeStationTrial {
         h.runAfterDelay(30,()->{
             trial.publish();
             trial.assemble();
-            h.runAfterDelay(40,()->{trial.enableAutomatic();trial.monitor(h);});
+            h.runAfterDelay(40,()->{
+                if(Boolean.getBoolean("stationAuthorityTrial"))trial.startProtected(h);
+                else {trial.enableAutomatic();trial.monitor(h);}
+            });
+        });
+    }
+    void startProtected(GameTestHelper h){
+        var settings=cab.vehicleParameters().save();settings.putBoolean("internal_ats",true);
+        PhysicalTraction.saveSharedConfiguration(cab,cab.traction(),TrainControlModule.VehicleParameters.load(settings));
+        signalChannel(cab.getParentPos().north(4),TrainControlModule.ATS_ENABLE);
+        var brake=PhysicalTraction.cabModules(cab).stream().filter(AutomaticDriving::isBrake).findFirst().orElseThrow();
+        h.runAfterDelay(4,()->{
+            CouplingControls.command(brake,7);
+            h.runAfterDelay(4,()->{
+                signalChannel(cab.getParentPos().north(5),TrainControlModule.ATS_CONFIRM);
+                h.runAfterDelay(4,()->{
+                    h.assertTrue(cab.atsEnabled() && !cab.protection.needsStartupBrake(),"ATS startup check completed");
+                    CouplingControls.command(brake,8);enableAutomatic();monitor(h);
+                });
+            });
         });
     }
     static BlockState block(String id){return BuiltInRegistries.BLOCK.get(ResourceLocation.parse(id)).defaultBlockState();}
@@ -262,11 +282,25 @@ public class ThreeStationTrial {
             }
             last=state;
         }
+        if(!observedReservation && Boolean.getBoolean("stationAuthorityTrial")){
+            var routes=DispatchSavedData.get(level.getServer()).activeStationRoutes().values();
+            var sample=AutomaticDriving.atsSample(level,cab);
+            var route=routes.stream().filter(r->r.source().equals("run:"+run.id) && sample!=null
+                    && r.occupyingTrainId().equals(sample.trainId()) && r.permits(sample.edgeId(),sample.headingNodeId())).findFirst();
+            if(route.isPresent() && cab.automatic() && cab.atsEnabled()){
+                var aspect=jp.omiyalab.omiyasignals.SignalRuntimeAccess.provider().signalForTrain(sample);
+                observedReservation=aspect!=null && aspect.power()==0;
+                if(observedReservation)System.out.println("AUTOMATIC_AUTHORITY train="+number+" movement="+route.get().movement()+" rails="+route.get().pathEdgeIds().size()+" ATS="+aspect.power());
+            }
+        }
         if(previousStep!=run.step){previousStep=run.step;lastChange=now;}
         if(run.state.equals("COMPLETE")|| now-lastChange>650 || now-firstTick>8900){
             System.out.println("TRIAL_FINISH "+state+" records="+new Gson().toJson(run.actual));
             level.getServer().saveEverything(true,true,true);
-            if(run.state.equals("COMPLETE"))h.succeed();else h.fail("Three-station run stalled: "+state);
+            if(run.state.equals("COMPLETE")){
+                if(Boolean.getBoolean("stationAuthorityTrial"))h.assertTrue(observedReservation,"green cab authority on this automatic reservation");
+                h.succeed();
+            }else h.fail("Three-station run stalled: "+state);
             return;
         }
         h.runAfterDelay(5,()->monitor(h));

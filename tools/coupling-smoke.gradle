@@ -7,6 +7,7 @@ sourceSets {
                     '**/DrivingExecutionSmoke.java', '**/SignalIntervalSmoke.java', '**/GameWebTransportSmoke.java', '**/ModuleGizmoPreview.java', '**/WaysideNightTrial.java', '**/WaysideInterlockSmoke.java'
         }
         if (providers.gradleProperty('deskDisplayTrial').isPresent()) java.include '**/DeskDisplayTrial.java'
+        if (providers.gradleProperty('threeStationTrial').isPresent()) java.include '**/ThreeStationTrial.java'
         if (providers.gradleProperty('atsCouplingTrial').isPresent()) java.include '**/AtsCouplingTrial.java','**/ThreeStationTrial.java'
         if (providers.gradleProperty('yardBrowserTrial').isPresent()) java.include '**/YardBrowserTrial.java'
         if (providers.gradleProperty('yardSignalsTrial').isPresent()) java.include '**/YardCabTrial.java', '**/ThreeStationTrial.java','**/YardSignalsTrial.java'
@@ -63,6 +64,7 @@ neoForge {
             gameDirectory = project.file(providers.gradleProperty('smokeRunDirectory').getOrElse('build/coupling-smoke-run'))
             systemProperty 'neoforge.enabledGameTestNamespaces', providers.gradleProperty('atsCouplingTrial').isPresent() ? 'ats_coupling_trial' : providers.gradleProperty('yardBrowserTrial').isPresent() ? 'yard_browser_trial' : providers.gradleProperty('yardSignalsTrial').isPresent() ? 'yard_signals_trial' : providers.gradleProperty('driveValidationSmoke').isPresent() ? 'drive_validation_smoke' : providers.gradleProperty('nov8Smoke').isPresent() ? 'railbrakes_nov8_smoke' : providers.gradleProperty('threeStationTrial').isPresent() ? (providers.gradleProperty('yardTrial').isPresent()?'yard_trial':'three_station_trial') : providers.gradleProperty('pantographSmoke').isPresent() ? 'pantograph_smoke' : providers.gradleProperty('bpOffsetAudit').isPresent() ? 'bp_offset_audit' : providers.gradleProperty('cabScopeSmoke').isPresent() ? 'cab_scope_smoke' : providers.gradleProperty('receiverTractionSmoke').isPresent() ? 'traction_receiver_smoke' : providers.gradleProperty('dbsSampleOnly').isPresent() ? 'dbs_samples' : 'coupling_smoke'
             if (providers.gradleProperty('nov8Smoke').isPresent()) systemProperty 'railbrakes.nov8Fixtures', providers.gradleProperty('nov8Fixtures').get()
+            if (providers.gradleProperty('stationAuthorityTrial').isPresent()) systemProperty 'stationAuthorityTrial','true'
             if (providers.gradleProperty('atsAutomaticTrial').isPresent()) systemProperty 'atsAutomaticTrial','true'
             if (providers.gradleProperty('yardReload').isPresent()) systemProperty 'yardReload','true'
             if (providers.gradleProperty('yardStartSave').isPresent()) systemProperty 'yardStartSave','true'

@@ -501,11 +501,17 @@ window.RailwayTimetable = (() => {
     const where=[station?.name,loc.section?.name,owner?"冲突车次 "+owner:""].filter(Boolean).map(esc).join(" · ");
     const located=loc.node||loc.segments.length, observed=r.lastObserved>=0;
     const pending=model.snapshot?.pendingMatches?.[r.id];
+    const routes=(state.live.activeStationRoutes||[]).filter(route=>route.source==="run:"+r.id);
+    const reservations=routes.map(route=>{
+      const yard=(state.live.stations||[]).find(s=>s.id===route.stationId);
+      return `<p>${esc(yard?.name||"站场")} · ${esc(stationRouteDescription(yard,route))}</p>`;
+    }).join("");
     const shownReason=r.reason||"";
     const metric=(label,value)=>`<div><dt>${label}</dt><dd>${esc(String(value))}</dd></div>`;
     const act=(action,title)=>`<button class="secondary" data-run="${attr(r.id)}" data-action="${action}">${title}</button>`;
     return `<article class="op-run" data-tone="${tone}"><header><strong>${esc(r.trainNumber)}</strong><span>${esc(status)}</span></header>
       <p>${esc(r.route.name)} v${r.route.revision} · 第 ${(r.cycle||0)+1} 轮 · ${r.pathOnly?"通达测试":"按图运行"}</p>
+      ${reservations}
       ${shownReason?`<div class="op-cause"><b>${esc(issue?.group||"运行反馈")}</b> ${esc(shownReason)} ${where?`<small>${where}</small>`:""}${located?`<button class="secondary" data-locate="${attr(r.id)}">地图定位</button>`:""}</div>`:""}
       ${r.ignoreMissingSignal?`<div class="op-cause"><b>信号保护</b> 已允许本运行实例通过未配置信号的区间，遇到实际停车信号仍会停车。</div>`:""}
       ${r.controller && !observed && !ended(r)?`<div class="op-cause"><b>车辆反馈</b> 本次读档后，已绑定的总控尚未回报。请加载车辆所在区块。若车体仍未出现，请检查服务端日志里的 Sable 车体读取错误（Failed to load sub-level）。</div>`:""}

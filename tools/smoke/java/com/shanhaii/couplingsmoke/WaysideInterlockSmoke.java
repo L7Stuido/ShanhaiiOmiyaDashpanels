@@ -52,10 +52,34 @@ public class WaysideInterlockSmoke {
             routes.tick(server,data,traffic);service.refresh(data,traffic);
             var arrival="r;"+id+";"+e0+";"+b0;
             check(service.power(area.id())==9 && service.indication(arrival).power()==9,"idle bidirectional station shows stop");
+            var entryEdge=edges[0][0];
+            var heading=RailIds.node(n[0][1]);
+            var mast=new SignalPoint("entry",entryEdge,.5,heading);
+            boolean increasing=entryEdge.endsWith("~"+heading);
+            var behind=increasing?new TrainOccupancy.Extent(.1,.4):new TrainOccupancy.Extent(.6,.9);
+            var beyond=increasing?new TrainOccupancy.Extent(.4,.7):new TrainOccupancy.Extent(.3,.6);
+            var wrongBearing=RailIds.node(n[0][0]);
+            var stopped=entryTrain(entryEdge,wrongBearing,0,behind);
+            routes.tick(server,data,List.of(stopped,parked));
+            var waitingRoute=routes.prepareRoute(data,id,e0,b0,"manual",1,null,true,mast,null);
+            check(waitingRoute.occupyingTrainId().equals(stopped.id()),"stopped before the mast despite an undefined velocity bearing");
+            routes.tick(server,data,List.of(stopped));
+            check(data.getActiveRoute(waitingRoute.id()).phase().equals("approach"),"waiting train leaves entry open");
+            var inThroat=car(stopped.id(),edges[0][1],n[0][2],Set.of(entryEdge,edges[0][1]));
+            routes.tick(server,data,List.of(inThroat));
+            check(data.getActiveRoute(waitingRoute.id()).phase().equals("occupied"),"stopped but still fouling throat");
+            var inBerth=car(stopped.id(),edges[0][2],n[0][3],Set.of(edges[0][2]));
+            routes.tick(server,data,List.of(inBerth));
+            check(data.getActiveRoute(waitingRoute.id())==null,"stopped owner clears reception automatically without a cancel request");
+            for(var invalid:List.of(entryTrain(entryEdge,heading,0,beyond),entryTrain(entryEdge,wrongBearing,.2,behind))){
+                routes.tick(server,data,List.of(invalid));
+                blocked(()->routes.prepareRoute(data,id,e0,b0,"manual",1,null,true,mast,null),"passed mast or moving away from it");
+            }
+            routes.tick(server,data,traffic);
             var preview=routes.prepareRoute(data,id,e0,b0,"manual",1,null,false);
             check(data.activeStationRoutes().isEmpty(),"preview must not reserve track");
             var first=routes.prepareRoute(data,id,e0,b0,"manual",1,preview.pathEdgeIds(),true);
-            check(service.indication(arrival).power()==6 && power(service,approach)==6,"downstream stop propagates caution to signal and ATS while waiting");
+            check(service.indication(arrival).power()==0 && power(service,approach)==0 && service.power(area.id())==0,"reserved reception is green with adjacent occupied berth and closed downstream block");
             check(power(service,car("opposing",edges[0][0],n[0][0],Set.of()))==9,"opposing traffic receives stop");
             blocked(()->routes.openRoute(data,id,e1,b1,"manual"),"normal arrival into occupied berth");
             var parallel=routes.openRoute(data,id,e1,b1,"coupling");
@@ -80,16 +104,22 @@ public class WaysideInterlockSmoke {
             routes.tick(server,data,List.of(inside));service.refresh(data,List.of(inside));
             check(service.indication(arrival).power()==9 && power(service,inside)==0,"passed signal is red while owner keeps forward authority");
             check(data.getActiveRoute(first.id()).pathEdgeIds().contains(edges[0][0]),"rear still protects entry");
-            inside=car("test",edges[0][2],n[0][3],Set.of(edges[0][2]));
+            inside=car("test",edges[0][2],n[0][3],Set.of(edges[0][2]),.2);
             routes.tick(server,data,List.of(inside));
             check(data.getActiveRoute(first.id()).pathEdgeIds().equals(List.of(edges[0][2])) && data.getActiveRoute(first.id()).switches().isEmpty(),"tail cleared turnout and entry");
-            routes.requestRelease(data,first.id(),20,false);routes.requestRelease(data,first.id(),21,false);
+            routes.requestRelease(data,first.id(),server.overworld().getGameTime()-RouteInterlock.RELEASE_DELAY_TICKS,false);routes.requestRelease(data,first.id(),21,false);
             routes.tick(server,data,List.of(inside));
             check(data.getActiveRoute(first.id()).phase().equals("delay") && power(service,inside)==9,"repeated cancellation preserves delay and stops the owner");
-            data.releaseStationRoute(first.id());
+            inside=car("test",edges[0][2],n[0][3],Set.of(edges[0][2]));
+            routes.tick(server,data,List.of(inside));
+            check(data.getActiveRoute(first.id())==null,"normal delay expires and releases a fully berthed stopped owner");
+            service.refresh(data,List.of(inside));
+            check(service.views().stream().anyMatch(v->v.id().equals(area.id()) && v.trains().contains("test")),"berth occupancy survives route release");
+            blocked(()->routes.openRoute(data,id,e0,b0,"manual"),"occupied berth still blocks ordinary reception");
             routes.tick(server,data,List.of());service.refresh(data,List.of());
             var longBerth=new StationTrack(b0,"1道",List.of(edges[0][2],edges[0][3]),"");
             station=data.putStation(new StationZone(id,station.name(),"#008080","",DIM,List.of(),0,0,4000,4000,entries,List.of(longBerth,berths.get(1))));
+            service.configure(ahead.id(),"长股道","both",List.of(ends.get(2),RailIds.node(n[0][4])),false,data);
             var waiting=car("departing",edges[0][3],n[0][3],Set.of(edges[0][2],edges[0][3]));
             var second=car("second",edges[0][3],n[0][3],Set.of(edges[0][3]));
             routes.tick(server,data,List.of(waiting,second));
@@ -102,7 +132,7 @@ public class WaysideInterlockSmoke {
             blocked(()->routes.openRoute(data,id,e0,b0,"departure"),"waiting owner's clearance never includes another train on exit");
             routes.tick(server,data,List.of(waiting));service.refresh(data,List.of(waiting));
             var outgoing=routes.openRoute(data,id,e0,b0,"departure");
-            check(outgoing.pathEdgeIds().getFirst().equals(edges[0][2]) && service.indication("d;"+id+";"+b0+";"+e0).power()==0,"departure uses reverse traversal and dedicated source");
+            check(outgoing.pathEdgeIds().getFirst().equals(edges[0][3]) && service.indication("d;"+id+";"+b0+";"+e0).power()==0,"departure uses reverse traversal and dedicated source");
             String berthEdge=outgoing.pathEdgeIds().getFirst(),permitted=outgoing.headings().getFirst();
             var along=new PhysicalSignalSample(waiting.id(),DIM,berthEdge,permitted,0,.5);
             String opposite=Arrays.stream(berthEdge.split("~")).filter(nid->!nid.equals(permitted)).findFirst().orElseThrow();
@@ -244,7 +274,14 @@ public class WaysideInterlockSmoke {
         g.putConnection(b,a,new TrackEdge(b,a,null,TrackMaterial.ANDESITE));
         return RailIds.edge(a,b);
     }
+    private static PhysicalTrainView entryTrain(String edge,String heading,double speed,TrainOccupancy.Extent extent){
+        return new PhysicalTrainView("waiting",null,"","","","",false,DIM,0,0,0,speed,edge,heading,edge,
+                0,0,0,0,0,0,List.of(),Set.of(),Set.of(edge),Map.of(edge,extent));
+    }
     private static PhysicalTrainView car(String id,String edge,TrackNode head,Set<String> occupied){
-        return new PhysicalTrainView(id,null,"","","","",false,DIM,0,0,0,0,edge,RailIds.node(head),edge,0,0,0,0,0,0,List.of(),Set.of(),occupied,Map.of());
+        return car(id,edge,head,occupied,0);
+    }
+    private static PhysicalTrainView car(String id,String edge,TrackNode head,Set<String> occupied,double speed){
+        return new PhysicalTrainView(id,null,"","","","",false,DIM,0,0,0,speed,edge,RailIds.node(head),edge,0,0,0,0,0,0,List.of(),Set.of(),occupied,Map.of());
     }
 }

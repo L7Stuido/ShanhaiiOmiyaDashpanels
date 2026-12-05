@@ -17,7 +17,7 @@ class GogglesSceneTest {
         var route=new ActiveStationRoute(UUID.randomUUID(),UUID.randomUUID(),UUID.randomUUID(),UUID.randomUUID(),"manual","set",
                 Map.of("b","straight"),List.of("a~b","b~c"),Set.of(),Set.of(),Set.of(),0,0,"",Set.of(),"",List.of("b","c"));
         var state=new StateSnapshot(1,1,1,List.of(),List.of(),List.of(),List.of(),List.of(),Map.of("b","straight"),
-                List.of(route),null,List.of(),List.of(),List.of(),List.of(),Map.of(),List.of());
+                List.of(route),Map.of(),null,List.of(),List.of(),List.of(),List.of(),Map.of(),List.of());
         var legs=new GogglesScene(List.of(a,b),List.of(junction),state).nearby(dim,Vec3.ZERO,128)
                 .stream().filter(mark->mark.kind()==TURNOUT).toList();
         assertEquals(2,legs.size());
@@ -32,7 +32,7 @@ class GogglesSceneTest {
         var section=new SignalSectionService.View(UUID.randomUUID(),"上行","both","a","b",List.of(edge),List.of("a","b"),
                 List.of(new SignalSectionService.Span(edge,0,1)),true,true,false,true,9,Set.of("T023"),"","#12ab34",station.id());
         var state=new StateSnapshot(1,1,1,List.of(),List.of(),List.of(),List.of(station),List.of(),Map.of(),
-                List.of(),null,List.of(section),List.of(),List.of(),List.of(),Map.of(),List.of());
+                List.of(),Map.of(),null,List.of(section),List.of(),List.of(),List.of(),Map.of(),List.of());
         var scene=new GogglesScene(List.of(segment),List.of(),state);
         var marks=scene.nearby(dim,new Vec3(30,66,12),200);
         var label=marks.stream().filter(m->m.kind()==BERTH_NAME).findFirst().orElseThrow();

@@ -11,6 +11,10 @@ public final class PhysicalSignalBridge {
     private PhysicalSignalBridge() {}
     public interface Sampler {
         PhysicalSignalSample sample(ServerLevel level, BlockPos pos);
+        default String trainId(ServerLevel level,BlockPos pos){
+            var observation=sample(level,pos);
+            return observation==null?null:observation.trainId();
+        }
         default String unavailable(ServerLevel level, BlockPos pos){return "车载信号定位未取得轨段";}
     }
     public static String unavailable(ServerLevel level,BlockPos pos){
@@ -19,6 +23,14 @@ public final class PhysicalSignalBridge {
         return sampler==null?"车载信号接口未就绪，请检查服务端 Simurail 接入日志":sampler.unavailable(level,pos);
     }
     public static PhysicalSignalSample sample(ServerLevel level, BlockPos pos) {
+        initialize();
+        return sampler == null ? null : sampler.sample(level, pos);
+    }
+    public static String trainId(ServerLevel level,BlockPos pos){
+        initialize();
+        return sampler==null?null:sampler.trainId(level,pos);
+    }
+    private static void initialize(){
         if (!initialized) {
             initialized = true;
             if (ModList.get().isLoaded("simurail") && ModList.get().isLoaded("sable")) {
@@ -27,6 +39,5 @@ public final class PhysicalSignalBridge {
                 } catch (ReflectiveOperationException | LinkageError error) { OmiyaSignals.LOGGER.error("Unable to initialize ATS-S physical train integration", error); }
             }
         }
-        return sampler == null ? null : sampler.sample(level, pos);
     }
 }

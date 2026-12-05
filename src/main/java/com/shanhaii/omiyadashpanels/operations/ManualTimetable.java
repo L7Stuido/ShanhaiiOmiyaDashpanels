@@ -34,6 +34,11 @@ public final class ManualTimetable {
         if(p==null){forget(run);return;}
         var step=run.route.steps().get(run.step);
         var data=DispatchSavedData.get(level.getServer());
+        var platform=platform(data,step);
+        if(observePlatformStop(ops,run,p,platform,false)){
+            forget(run);
+            return;
+        }
         double speed=Math.abs(p.speed());
         boolean reverseDeparture=run.arrived>=0 && step.action()==RailwayOperations.Action.REVERSE;
         // On departure from a reversing stop, measure the axle in its original arrival orientation.
@@ -54,7 +59,7 @@ public final class ManualTimetable {
         approaches.put(run,new Approach(run.actionId(),desk,tick,distance));
         long now=(long)ops.seconds();
         boolean moving=speed>=.05;
-        boolean atTarget=Math.abs(distance)<=.75&&onPlatform(data,step,p.edge());
+        boolean atTarget=platform==null && Math.abs(distance)<=.75&&onPlatform(data,step,p.edge());
         boolean ready=false;
         if(step.action()==RailwayOperations.Action.PASS){
             ready=continuous&&crossed(previous.distance,distance,speed);
@@ -112,6 +117,35 @@ public final class ManualTimetable {
     }
     private static boolean crossed(double before,double after,double speed){
         return before>=0 && after<=0 && before>after && speed>=.05 && before-after<=Math.max(2,speed*.1+1);
+    }
+    static jp.omiyalab.omiyasignals.model.StationTrack platform(DispatchSavedData data,RailwayOperations.Step step){
+        if(step.action()!=RailwayOperations.Action.STOP && step.action()!=RailwayOperations.Action.ORIGIN)return null;
+        var station=step.stationId()==null?null:data.getStation(step.stationId());
+        if(station==null)return null;
+        if(step.trackId()!=null)return station.tracks().stream().filter(t->t.id().equals(step.trackId())).findFirst().orElse(null);
+        // Older itineraries may store the surveyed point but no platform UUID.
+        if(step.edgeId().isEmpty() || step.fromNodeId().isEmpty())return null;
+        double fraction=step.edgeId().startsWith(step.fromNodeId()+"~")?step.position():1-step.position();
+        var matches=station.tracks().stream().filter(t->t.contains(step.edgeId(),fraction,fraction)).toList();
+        return matches.size()==1?matches.getFirst():null;
+    }
+
+    static boolean atPlatform(RailPosition position,jp.omiyalab.omiyasignals.model.StationTrack track){
+        if(track==null)return false;
+        double fraction=RailIds.fraction(position.edge(),position.position());
+        return track.contains(RailIds.edge(position.edge()),fraction,fraction);
+    }
+
+    static boolean observePlatformStop(RailwayOperations ops,RailwayOperations.Run run,RailPosition position,
+                                       jp.omiyalab.omiyasignals.model.StationTrack track,boolean automatic){
+        if(!atPlatform(position,track) || Math.abs(position.speed())>=.05)return false;
+        long now=(long)ops.seconds();
+        if(run.arrived<0){run.arrived=now;ops.setDirty();}
+        run.remaining=0;run.lastSpeed=Math.abs(position.speed());run.lastObserved=now;
+        run.distanceStep=run.step;run.distanceCycle=run.cycle;run.distanceKnown=true;
+        AutomaticDriving.state(ops,run,automatic?"DWELL":"MANUAL","已在 "+track.name()+" 停妥，等待发车条件");
+        if(run.departureDue(now))ops.completeAction(run.id,run.actionId(),run.step);
+        return true;
     }
     private static boolean onPlatform(DispatchSavedData signals,RailwayOperations.Step step,TrackEdge current){
         if(step.trackId()==null)return true;

@@ -14,6 +14,14 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 
 public final class SimurailAtsSampler implements PhysicalSignalBridge.Sampler {
+    @Override public String trainId(ServerLevel level,BlockPos pos){
+        var body=Sable.HELPER.getContaining(level,pos);
+        if(body==null)return null;
+        var responder=SimurailResponderLookup.find(body);
+        if(responder==null)return null;
+        var consist=SimurailConsist.of(body,responder);
+        return consist.identity()==null?null:consist.id();
+    }
     @Override
     public String unavailable(ServerLevel level,BlockPos pos){
         var body=Sable.HELPER.getContaining(level,pos);

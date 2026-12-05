@@ -207,7 +207,7 @@ public class SignalIntervalSmoke {
             service.rebuildTopology();
             service.refresh(saved,List.of());
             var reverse = service.views().stream().filter(v -> v.id().equals(down.id())).findFirst().orElseThrow().spans();
-            check(preview.spans().stream().allMatch(s -> reverse.contains(new SignalSectionService.Span(s.edgeId(), s.end(), s.start()))),
+            check(preview.spans().stream().allMatch(s -> reverse.stream().anyMatch(r -> r.edgeId().equals(s.edgeId()) && r.start()==s.end() && r.end()==s.start())),
                     "down direction reverses every local span on reload");
             var pair = service.configure(UUID.randomUUID(), "two nodes", "up", ends.get(0), ends.get(1),
                     List.of(), false, new DispatchSavedData());

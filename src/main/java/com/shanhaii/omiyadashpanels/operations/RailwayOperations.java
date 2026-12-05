@@ -53,6 +53,7 @@ public final class RailwayOperations extends SavedData {
         public UUID requiredVehicle;
         public Set<Long> loadingChunks=new HashSet<>();
         public Integer reversalTarget;
+        public int automaticDirection;
         public String operationStage="";
         public boolean endsSecured;
         public double lastSpeed,remaining;

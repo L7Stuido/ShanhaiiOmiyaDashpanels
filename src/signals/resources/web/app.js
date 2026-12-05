@@ -507,6 +507,28 @@ function stationRoutes(stationId) {
   return (state.live.activeStationRoutes || []).filter(route => route.stationId === stationId);
 }
 
+function stationRouteDescription(station, route) {
+  const approach = station?.approaches?.find(a => a.id === route.approachId);
+  const track = station?.tracks?.find(t => t.id === route.trackId);
+  const departure = route.movement === "departure" || route.source === "departure";
+  const ends = route.movement === "through" ? [approach?.name || "站界", "通过"] :
+    departure ? [track?.name || "股道", approach?.name || "出口"] : [approach?.name || "入口", track?.name || "股道"];
+  const source = route.source?.startsWith("run:") ? ["自动驾驶",state.live.automaticTrains?.[route.source]].filter(Boolean).join(" ") : "";
+  return [source, ends.join(" → "), routePhaseName(route.phase)].filter(Boolean).join(" · ");
+}
+
+function updateStationReservations(station) {
+  const box = document.getElementById("stationReservations");
+  if (!box || box.dataset.station !== station.id) return;
+  const routes = stationRoutes(station.id);
+  const rows = routes.map(route => `<div class="station-config-row"><span>${escapeHtml(stationRouteDescription(station,route))}</span><button type="button" data-release-route="${route.id}">解锁</button>${route.phase !== "set" ? `<button type="button" class="danger-text" data-force-release="${route.id}">强制</button>` : ""}</div>`).join("");
+  if (box.dataset.rows === rows) return;
+  box.dataset.rows = rows;
+  box.innerHTML = rows || '<div class="list-empty">尚未办理进路</div>';
+  document.getElementById("stationReservationCount").textContent = routes.length ? `${routes.length} 条锁定` : "未锁定";
+  document.getElementById("releaseStationRoute").hidden = !routes.length;
+}
+
 function routePhaseName(phase) {
   return { set: "锁闭", approach: "接近锁闭", occupied: "占用", delay: "延时解锁" }[phase] || phase || "锁闭";
 }
@@ -666,10 +688,11 @@ function drawSignalIntervals() {
     });
   }
   function paint(section, focused) {
-    const aspect = aspectColor(signalAspect(section));
+    const summary = signalAspect(section);
     const color = (focused && draft ? draft.color : section.color) || defaultSignalColor;
     const dash = section.closed || section.emergency || section.valid === false ? [7,5] : [];
     for (const span of section.spans || []) for (const segment of state.segmentsByEdge.get(span.edgeId) || []) {
+      const aspect = aspectColor(section.closed || section.emergency || section.valid === false ? 9 : span.aspect ?? summary);
       const points = signalSpanPoints(segment, span);
       strokePoints(points, color, focused ? 9 : 7);
       strokePoints(points, aspect, focused ? 4 : 3, dash);
@@ -1256,6 +1279,11 @@ function drawStationSchematic() {
   const approachEdges = new Set((station.approaches || []).map(item => item.edgeId));
   const trackEdges = new Set((station.tracks || []).flatMap(trackEdgeIds));
   const routes = stationRoutes(station.id);
+  for (const route of routes.filter(r => r.source?.startsWith("run:"))) {
+    const segment = segments.find(s => s.edgeId === route.pathEdgeIds?.[0]);
+    const anchor = segment && yardPosition(layout,segment,.5);
+    if(anchor) addLabel(stationRouteDescription(station,route),anchor,0,-16,"#81e8a1","12px Segoe UI");
+  }
   const routeEdges = new Set(routes.flatMap(route => route.pathEdgeIds || []));
   const editingEdges = new Set(state.stationEdgeAssignment?.kind === "track" ? state.stationEdgeAssignment.edgeIds || [] : []);
 
@@ -1649,6 +1677,7 @@ function updateInspector(force) {
   }
   const { kind } = state.selected;
   let item = state.selected.item;
+  if (!force && kind === "station") updateStationReservations((state.live.stations || []).find(s => s.id === item.id) || item);
   if (!force && inspector.querySelector("form")) return;
   if (!force && (kind === "station" || kind === "line" || kind === "stationDraft")) return;
   if (!force) {
@@ -2108,24 +2137,15 @@ function showStationEditor(station, draft = false) {
     </form>
     ${draft ? "" : `
       <div class="station-panel">
-        <div class="station-section-title"><b>进路操作</b><span>${routes.length ? `${routes.length} 条锁定` : "未锁定"}</span></div>
-        <div class="station-config-list">
-          ${routes.map(route => {
-            const approach = approaches.find(item => item.id === route.approachId);
-            const track = tracks.find(item => item.id === route.trackId);
-            const endpoints = route.source === "departure"
-              ? [track?.name || "股道", approach?.name || "出口"]
-              : [approach?.name || "入口", track?.name || "股道"];
-            return `<div class="station-config-row"><span>${endpoints.map(escapeHtml).join(" → ")} · ${routePhaseName(route.phase)}</span><button data-release-route="${route.id}">解锁</button>${route.phase && route.phase !== "set" ? `<button class="danger-text" data-force-release="${route.id}">强制</button>` : ""}</div>`;
-          }).join("") || `<div class="list-empty">尚未办理进路</div>`}
-        </div>
+        <div class="station-section-title"><b>进路操作</b><span id="stationReservationCount"></span></div>
+        <div class="station-config-list" id="stationReservations" data-station="${station.id}"></div>
         <div class="station-route-options" id="stationApproachRoutes">
           ${approaches.map(item => `<button class="route-chip ${state.stationRouteApproach === item.id ? "selected" : ""}" data-approach-route="${item.id}">${item.direction === "up" ? "上行" : "下行"} · ${escapeHtml(item.name)}</button>`).join("") || `<div class="list-empty">尚未配置上/下行线路</div>`}
         </div>
         <label><input type="checkbox" id="couplingRoute"> 连挂进路（允许目标车辆占用股道）</label><div class="station-route-options" id="stationTrackRoutes">
           ${tracks.map(item => `<button class="route-chip track" data-track-route="${item.id}">${escapeHtml(item.name)}</button>`).join("") || `<div class="list-empty">尚未配置股道</div>`}
         </div>
-        ${routes.length ? `<button class="danger wide-action" id="releaseStationRoute" type="button">取消全部进路</button>` : ""}
+        <button class="danger wide-action" id="releaseStationRoute" type="button" hidden>取消全部进路</button>
       </div>
       <div class="station-panel">
         <div class="station-section-title"><b>运行图</b><span>${(state.live.timetable || []).filter(entry => entry.stationId === station.id).length}</span></div>
@@ -2197,12 +2217,14 @@ function bindStationRouting(station) {
       showDiagram();selectYardChip(station,kind,button.getAttribute(`data-${kind}-route`));
     });
   }
-  document.querySelectorAll("[data-release-route]").forEach(button => button.addEventListener("click", () => mutate(
-    "/api/v1/station-routes/release", { routeId: button.dataset.releaseRoute }, "车站进路已取消", () => refreshStationEditor(station.id)
-  )));
-  document.querySelectorAll("[data-force-release]").forEach(button => button.addEventListener("click", () => mutate(
-    "/api/v1/station-routes/release", { routeId: button.dataset.forceRelease, force: true }, "已强制解锁进路", () => refreshStationEditor(station.id)
-  )));
+  updateStationReservations(station);
+  document.getElementById("stationReservations")?.addEventListener("click", event => {
+    const button = event.target.closest("[data-release-route],[data-force-release]");
+    if (!button) return;
+    const force = !!button.dataset.forceRelease;
+    mutate("/api/v1/station-routes/release", {routeId: button.dataset.forceRelease || button.dataset.releaseRoute, force},
+      force ? "已强制解锁进路" : "已申请解锁", () => refreshStationEditor(station.id));
+  });
   document.getElementById("releaseStationRoute")?.addEventListener("click", () => mutate(
     "/api/v1/station-routes/release", { stationId: station.id }, "车站进路已取消", () => refreshStationEditor(station.id)
   ));

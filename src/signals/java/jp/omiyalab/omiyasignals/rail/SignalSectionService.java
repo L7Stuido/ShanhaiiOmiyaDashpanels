@@ -452,18 +452,26 @@ public final class SignalSectionService {
     }
 
     public int power(UUID sectionId) {
-        var section = sections.get(sectionId);
-        if (section == null || !section.bidirectional()) return power(sectionId, null);
-        // A bidirectional block has authority only along a reserved traversal.
-        int best = 9;
-        for (var route : data.activeStationRoutes().values()) {
-            if (!route.phase().equals("set") && !route.phase().equals("approach")) continue;
-            for (String edge : route.pathEdgeIds()) if (section.edgeIds().contains(edge)) {
-                best = Math.min(best, routePower(route, edge, route.occupyingTrainId()));
-                break;
-            }
+        var section=sections.get(sectionId);
+        if(section==null || section.closed() || emergencySections.contains(sectionId) || !paths.containsKey(sectionId))return 9;
+        Integer best=null;
+        for(var step:paths.get(sectionId)){
+            var aspect=reservedAspect(section,step,null);
+            if(aspect!=null)best=best==null?aspect:Math.min(best,aspect);
         }
-        return best;
+        return best!=null?best:power(sectionId,null);
+    }
+
+    private Integer reservedAspect(SignalSection section,Step step,String heading){
+        for(var route:data.activeStationRoutes().values()){
+            if(route.phase().equals("delay") || !route.pathEdgeIds().contains(step.edge.id))continue;
+            String towards=heading!=null?heading:route.headings().size()==route.pathEdgeIds().size()
+                    ?route.headings().get(route.pathEdgeIds().indexOf(step.edge.id)):"";
+            if(route.phase().equals("occupied") && !traffic.getOrDefault(step.edge.id,Map.of()).isEmpty())return 9;
+            if(!route.permits(step.edge.id,towards) || !section.bidirectional() && !step.heading().equals(towards))continue;
+            return routePower(route,step.edge.id,route.occupyingTrainId());
+        }
+        return null;
     }
     private int power(UUID sectionId, String excludedTrain) {
         return power(sectionId, excludedTrain, new HashSet<>(), 2);
@@ -633,8 +641,17 @@ public final class SignalSectionService {
         }
         for(var lock:route.switches().entrySet()) if(!lock.getValue().equals(data.getSwitchRoute(lock.getKey()))) return 9;
         var station=data.getStation(route.stationId());
-        var berth=station==null?List.<String>of():station.tracks().stream().filter(t->t.id().equals(route.trackId()))
-                .findFirst().map(jp.omiyalab.omiyasignals.model.StationTrack::edgeIds).orElse(List.of());
+        var track=station==null?null:station.tracks().stream().filter(t->t.id().equals(route.trackId())).findFirst().orElse(null);
+        var berth=track==null?List.<String>of():track.edgeIds();
+        if(track!=null && !route.departing(station) && berth.contains(route.pathEdgeIds().getLast())){
+            for(String id:berth)for(var contact:traffic.getOrDefault(id,Map.of()).entrySet()){
+                if(contact.getKey().equals(train) || contact.getKey().equals(route.occupyingTrainId())
+                        || contact.getKey().equals(route.couplingTarget()))continue;
+                var extent=contact.getValue();
+                if(track.spans().isEmpty() || track.spans().stream().anyMatch(s->s.edgeId().equals(id)
+                        && extent.intersects(Math.min(s.start(),s.end()),Math.max(s.start(),s.end()))))return 9;
+            }
+        }
         for(int i=index;i<route.pathEdgeIds().size();i++){
             String id=route.pathEdgeIds().get(i);
             Edge edge=edges.get(id); if(edge==null || data.isCrossingLocked(id)) return 9;
@@ -648,7 +665,10 @@ public final class SignalSectionService {
         }
         int aspect = route.source().equals("coupling") || !route.couplingTarget().isEmpty() ? 6 : 0;
         if (route.headings().size() != route.pathEdgeIds().size()) return 9;
-        if(depth==0)return aspect;
+        // A reception ends at its booked berth. Only occupancy on the reserved
+        // traversal or a conflicting crossing restricts it; downstream tracks
+        // beyond the stopping berth carry their own indications.
+        if(depth==0 || !route.departing(station) && berth.contains(route.pathEdgeIds().getLast()))return aspect;
         String end = route.pathEdgeIds().getLast(), heading = route.headings().getLast();
         for (var section : sections.values()) for (var step : paths.getOrDefault(section.id(),List.of())) {
             if (!step.edge.id.equals(end)) continue;
@@ -780,7 +800,13 @@ public final class SignalSectionService {
             if(fields[0].equals("s")){
                 var section=sections.get(UUID.fromString(fields[1]));
                 if(section==null || !section.edgeIds().contains(fields[2]))return STOP;
-                if(!section.bidirectional())return new SignalRuntimeAccess.Indication(power(section.id()),"");
+                if(!section.bidirectional()){
+                    for(var step:paths.getOrDefault(section.id(),List.of()))if(step.edge.id.equals(fields[2])){
+                        var authority=reservedAspect(section,step,fields[3]);
+                        if(authority!=null)return new SignalRuntimeAccess.Indication(authority,"");
+                    }
+                    return new SignalRuntimeAccess.Indication(power(section.id(),null),"");
+                }
             }
             for(var r:data.activeStationRoutes().values()){
                 boolean occupied=r.phase().equals("occupied");
@@ -793,9 +819,7 @@ public final class SignalSectionService {
                     if(occupied && !traffic.getOrDefault(fields[2],Map.of()).isEmpty())continue;
                     edge=fields[2];
                 } else {
-                    String entryEdge = edge;
-                    boolean departing = r.source().equals("departure") || data.getStation(r.stationId()).tracks().stream()
-                            .anyMatch(t -> t.id().equals(r.trackId()) && t.edgeIds().contains(entryEdge) && !r.pathEdgeIds().getLast().equals(entryEdge));
+                    boolean departing = r.departing(data.getStation(r.stationId()));
                     String origin = (departing?r.trackId():r.approachId()).toString();
                     String destination = (departing?r.approachId():r.trackId()).toString();
                     if (!fields[0].equals(departing?"d":"r") || !r.stationId().toString().equals(fields[1]) || !origin.equals(fields[2])
@@ -899,12 +923,25 @@ public final class SignalSectionService {
     }
 
     public List<View> views() {
-        return sections.values().stream().map(s -> new View(s.id(), s.name(), s.direction(), s.startNodeId(), s.endNodeId(), s.edgeIds(),
-            s.boundaries(), paths.getOrDefault(s.id(), List.of()).stream().map(Step::span).toList(),
-            s.closed(), !occupants.getOrDefault(s.id(), Set.of()).isEmpty(), emergencySections.contains(s.id()), paths.containsKey(s.id()),
-            power(s.id()), occupants.getOrDefault(s.id(), Set.of()), s.group(), s.color(), stationOwners.get(s.id()))).toList();
+        return sections.values().stream().map(s -> {
+            int fallback=power(s.id(),null);
+            var spans=new ArrayList<Span>();
+            Integer best=null;
+            for(var step:paths.getOrDefault(s.id(),List.of())){
+                var span=step.span();
+                var granted=reservedAspect(s,step,null);
+                if(granted!=null)best=best==null?granted:Math.min(best,granted);
+                spans.add(new Span(span.edgeId(),span.start(),span.end(),granted==null?fallback:granted));
+            }
+            var trains=occupants.getOrDefault(s.id(),Set.of());
+            return new View(s.id(),s.name(),s.direction(),s.startNodeId(),s.endNodeId(),s.edgeIds(),s.boundaries(),
+                    spans,s.closed(),!trains.isEmpty(),emergencySections.contains(s.id()),paths.containsKey(s.id()),
+                    best==null?fallback:best,trains,s.group(),s.color(),stationOwners.get(s.id()));
+        }).toList();
     }
-    public record Span(String edgeId, double start, double end) {}
+    public record Span(String edgeId,double start,double end,Integer aspect) {
+        public Span(String edgeId,double start,double end){this(edgeId,start,end,null);}
+    }
     public record View(UUID id, String name, String direction, String startNodeId, String endNodeId, List<String> edgeIds,
                        List<String> endpointIds, List<Span> spans, boolean closed, boolean occupied, boolean emergency, boolean valid, int aspect, Set<String> trains, String group, String color, UUID stationId) {}
 }

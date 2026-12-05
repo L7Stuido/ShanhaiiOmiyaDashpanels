@@ -142,7 +142,7 @@ public class DispatchSavedData extends SavedData {
         replaceStationRoute(new ActiveStationRoute(route.id(), route.stationId(), route.approachId(),
                 route.trackId(), route.source(), route.phase(), route.switches(), route.pathEdgeIds(),
                 route.pathSections(), Set.of(), Set.of(), route.changedTick(), route.releaseAtTick(),
-                route.occupyingTrainId(), crossings));
+                route.occupyingTrainId(), crossings,route.couplingTarget(),route.headings(),route.origin(),route.terminal(),route.movement()));
     }
 
     public boolean isCrossingLocked(String edgeId) {
@@ -352,6 +352,7 @@ public class DispatchSavedData extends SavedData {
             tag.putUUID("Approach", route.approachId());
             tag.putUUID("Track", route.trackId());
             tag.putString("Source", route.source());
+            tag.putString("Movement",route.movement());
             tag.putString("Phase", route.phase());
             tag.putLong("Tick", route.changedTick());
             tag.putLong("ReleaseAt", route.releaseAtTick());
@@ -562,7 +563,7 @@ public class DispatchSavedData extends SavedData {
                 tag.getLong("Tick"),
                 tag.getLong("ReleaseAt"),
                 tag.getString("Train"), Set.copyOf(stringList(tag.getList("CrossingEdges", Tag.TAG_STRING))),
-                tag.getString("CouplingTarget"), stringList(tag.getList("Headings", Tag.TAG_STRING)),jp.omiyalab.omiyasignals.model.SignalPoint.read(tag.getCompound("OriginHead")),jp.omiyalab.omiyasignals.model.SignalPoint.read(tag.getCompound("TerminalHead"))
+                tag.getString("CouplingTarget"), stringList(tag.getList("Headings", Tag.TAG_STRING)),jp.omiyalab.omiyasignals.model.SignalPoint.read(tag.getCompound("OriginHead")),jp.omiyalab.omiyasignals.model.SignalPoint.read(tag.getCompound("TerminalHead")),tag.getString("Movement")
             ));
         }
 

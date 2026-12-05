@@ -349,10 +349,17 @@ public class RailSnapshotService {
 
         Collection<StationZone> stations = data.stations();
         Collection<RailLine> lines = data.lines();
+        Map<String,String> automaticTrains=new HashMap<>();
+        var activeRoutes=List.copyOf(data.activeStationRoutes().values());
+        var sources=activeRoutes.stream().map(r->r.source()).collect(java.util.stream.Collectors.toSet());
+        if(!sources.isEmpty())for(var run:com.shanhaii.omiyadashpanels.operations.RailwayOperations.get(server).runs()){
+            String source="run:"+run.id;
+            if(sources.contains(source))automaticTrains.put(source,run.trainNumber);
+        }
         latestState = new StateSnapshot(
             topologyRevision, server.getTickCount(), System.currentTimeMillis(),
             sections, trains, players, stations, lines, data.switchRoutes(),
-            List.copyOf(data.activeStationRoutes().values()),
+            activeRoutes,Map.copyOf(automaticTrains),
             new CountView(topologyCount(), sections.size(), trains.size(), players.size(), stations.size(), lines.size()),
             signalSections.views(), data.emergencyStops(), data.timetable(), data.logs(),data.layouts(),
             jp.omiyalab.omiyasignals.block.OmiyaSignalBlockEntity.LOADED.stream().filter(be->be.getLevel()!=null && be.getLevel().getServer()==server).map(be->new HeadView(be.getLevel().dimension().location().toString(),be.getBlockPos().getX(),be.getBlockPos().getY(),be.getBlockPos().getZ(),be.diagramSource(),be.settings().head(),be.power(),be.destination(),be.settings().number(),be.getBlockState().getValue(jp.omiyalab.omiyasignals.block.OmiyaSignalBlock.FACING).toYRot()+be.settings().yaw(),signalSections.locate(be),be.effectiveSource().startsWith("m;"))).toList()
@@ -550,7 +557,7 @@ public class RailSnapshotService {
         Collection<StationZone> stations,
         Collection<RailLine> lines,
         Map<String, String> switches,
-        Collection<jp.omiyalab.omiyasignals.model.ActiveStationRoute> activeStationRoutes,
+        Collection<jp.omiyalab.omiyasignals.model.ActiveStationRoute> activeStationRoutes, Map<String,String> automaticTrains,
         CountView counts,
         List<SignalSectionService.View> signalSections,
         Collection<DispatchSavedData.EmergencyStop> emergencyStops,
