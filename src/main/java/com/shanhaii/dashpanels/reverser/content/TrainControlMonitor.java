@@ -206,6 +206,8 @@ public final class TrainControlMonitor {
                     peer = text("different_states", peers.size());
                 else if (peers.size() > 1) peer = text("same_states", peer, peers.size());
             }
+            if(!sourceTab && view.doorAlignment()==0 && DoorControls.key(module)!=null && !peers.isEmpty())
+                peer=text("door_peer_pending");
             var item = ModuleType.getItemFromType(module.type);
             Component type = item == null ? Component.literal(String.valueOf(ModuleType.getKey(module.type)))
                     : Component.translatable(item.getDescriptionId());

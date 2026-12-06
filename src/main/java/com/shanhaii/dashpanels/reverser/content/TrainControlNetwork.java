@@ -1,5 +1,7 @@
 package com.shanhaii.dashpanels.reverser.content;
 
+import edn.lakeopossmc.drivebysable.cable.CableNetworkManager;
+import edn.lakeopossmc.drivebysable.cable.graph.CableNetworkNode.CableNetworkSink;
 import moth.boxxed.panels.api.module.Module;
 import moth.boxxed.panels.content.modules.PushButtonModule;
 import moth.boxxed.panels.content.modules.SwitchModule;
@@ -117,7 +119,8 @@ public final class TrainControlNetwork {
 
     /** Carry the heading around curves one trainline connection at a time. */
     private static Map<String, Vector3d> doorHeadings(Map<String, Set<String>> graph, Map<String, Vehicle> vehicles,
-                                                      String source, Vector3d forward, boolean automaticDoors) {
+                                                      String source, Vector3d forward, Map<TrainControlModule,Vector3d> doorAxes,
+                                                      Map<Module,Vector3d> trailerAxes) {
         Map<String, Vector3d> headings = new HashMap<>();
         headings.put(source, forward);
         var pending = new ArrayDeque<String>();
@@ -129,14 +132,13 @@ public final class TrainControlNetwork {
                 Vector3d direction = headings.get(from);
                 Vehicle vehicle = vehicles.get(to);
                 if (vehicle != null) {
-                    var axis = vehicle.controllers.stream().map(PhysicalTraction::worldForward)
+                    var axis = vehicle.controllers.stream().map(doorAxes::get)
                             .filter(Objects::nonNull).findFirst().orElse(null);
-                    if(axis==null && automaticDoors)axis=vehicle.modules.stream().filter(m->DoorControls.handle(m)!=null)
-                            .map(TrainControlNetwork::doorForward).filter(Objects::nonNull).findFirst().orElse(null);
+                    if(axis==null)axis=vehicle.modules.stream().map(trailerAxes::get).filter(Objects::nonNull).findFirst().orElse(null);
                     if (axis != null) {
                         int alignment = DoorControls.alignment(direction, axis);
-                        if (alignment == 0) continue;
-                        direction = axis.mul(alignment);
+                        // An unresolved local door must not interrupt the rest of the trainline.
+                        if (alignment != 0) direction = new Vector3d(axis).mul(alignment);
                     }
                 }
                 headings.put(to, direction);
@@ -204,7 +206,9 @@ public final class TrainControlNetwork {
                 vehicles.values().stream().flatMap(v->v.controllers.stream()).toList());
         Set<Module> nextDriven = Collections.newSetFromMap(new IdentityHashMap<>());
         Map<TrainControlModule, View> nextViews = new IdentityHashMap<>();
-        Set<Module> modeSelectors = modeSelectors(level, vehicles.values());
+        var cables=CableNetworkManager.get(level).getNetwork();
+        var doorAxes=new IdentityHashMap<TrainControlModule,Vector3d>();
+        Set<Module> modeSelectors = modeSelectors(cables, vehicles.values());
         Map<Module, CabOutputAuthority.Access> permissions = new IdentityHashMap<>();
         Map<Module, Module> localDoorOutputs = new IdentityHashMap<>();
         Set<ModuleInstanceKey> activeTransmitters = new HashSet<>();
@@ -294,8 +298,29 @@ public final class TrainControlNetwork {
             int travelSign = sign == null ? 0 : sourceController.rememberTravelSign(sign);
             var travelForward = armed ? PhysicalTraction.worldForward(sourceController) : null;
             if (travelForward != null && travelSign != 0) travelForward.mul(travelSign);
-            var headings = travelForward != null && travelSign != 0 && sources.keySet().stream().anyMatch(k -> k.startsWith("door:"))
-                    ? doorHeadings(graph, vehicles, CouplingPanels.vehicle(sourceController), travelForward,doorCommand!=null) : Map.<String, Vector3d>of();
+            var trailerAxes=new IdentityHashMap<Module,Vector3d>();
+            Map<String,Vector3d> headings=Map.of();
+            if(travelSign!=0 && sources.keySet().stream().anyMatch(k->k.startsWith("door:"))){
+                for(var car:allCars)for(var desk:car.controllers){
+                    var scope=PhysicalTraction.receiverModules(desk,car.modules);
+                    var axis=DoorControls.wiredForward(level,desk,scope,cables,modeSelectors);
+                    if(axis==null)axis=PhysicalTraction.worldForward(desk);
+                    if(axis==null && doorCommand!=null)axis=doorForward(desk);
+                    doorAxes.put(desk,axis);
+                }
+                if(doorCommand!=null)for(var car:allCars)if(car.controllers.isEmpty()){
+                    var panels=car.modules.stream().filter(m->!modeSelectors.contains(m) && DoorControls.handle(m)!=null)
+                            .collect(java.util.stream.Collectors.groupingBy(m->m.parentBlockEntity));
+                    for(var doors:panels.values()){
+                        var axis=DoorControls.wiredForward(level,doors.getFirst(),doors,cables,modeSelectors);
+                        if(axis==null)axis=doorForward(doors.getFirst());
+                        for(var door:doors)trailerAxes.put(door,axis);
+                    }
+                }
+                var forward=doorAxes.get(sourceController);
+                if(forward!=null)headings=doorHeadings(graph,vehicles,CouplingPanels.vehicle(sourceController),
+                        new Vector3d(forward).mul(travelSign),doorAxes,trailerAxes);
+            }
             if (armed) {
                 for (var entry : sources.entrySet()) {
                     if (!entry.getKey().startsWith("door:")) continue;
@@ -319,7 +344,7 @@ public final class TrainControlNetwork {
                     var panels=vehicle.modules.stream().filter(m->!modeSelectors.contains(m) && DoorControls.handle(m)!=null)
                             .collect(java.util.stream.Collectors.groupingBy(m->m.parentBlockEntity));
                     for(var doors:panels.values()){
-                        int alignment=DoorControls.alignment(headings.get(id),doorForward(doors.getFirst()));
+                        int alignment=DoorControls.alignment(headings.get(id),trailerAxes.get(doors.getFirst()));
                         var roles=doors.stream().map(DoorControls::handle).collect(java.util.stream.Collectors.toSet());
                         for(var module:doors)applyAutomaticDoor(doorCommand,module,alignment,roles,permissions,nextDriven);
                     }
@@ -338,8 +363,7 @@ public final class TrainControlNetwork {
                             : com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.cabModules(controller, vehicle.modules);
                     boolean isolated = vehicle.isolated.size() == 1 && vehicle.isolated.contains(controller);
                     boolean receiving = receivingBody && controller == receiver;
-                    var receiverForward=receiving?PhysicalTraction.worldForward(controller):null;
-                    if(receiving && receiverForward==null && doorCommand!=null)receiverForward=doorForward(controller);
+                    var receiverForward=doorAxes.get(controller);
                     int doorAlignment=receiving?DoorControls.alignment(headings.get(id),receiverForward):0;
                     int matched = 0, rejected = 0;
                     if (receiving) {
@@ -519,7 +543,7 @@ public final class TrainControlNetwork {
     }
 
     /** A mode switch must remain local; forwarding it would turn receivers into transmitters. */
-    private static Set<Module> modeSelectors(ServerLevel level, Collection<Vehicle> vehicles) {
+    private static Set<Module> modeSelectors(Map<Long,Map<String,Set<CableNetworkSink>>> cables, Collection<Vehicle> vehicles) {
         record Channel(long position, String name) { }
         Set<Channel> modeInputs = new HashSet<>();
         for (Vehicle vehicle : vehicles) for (TrainControlModule controller : vehicle.controllers) {
@@ -530,7 +554,7 @@ public final class TrainControlNetwork {
                             .channelName(controller.getName(), TrainControlModule.SWITCH)));
         }
         Set<Channel> sources = new HashSet<>();
-        edn.lakeopossmc.drivebysable.cable.CableNetworkManager.get(level).getNetwork().forEach((position, channels) ->
+        cables.forEach((position, channels) ->
                 channels.forEach((name, sinks) -> {
                     if (sinks.stream().anyMatch(sink -> sink.isModule()
                             && modeInputs.contains(new Channel(sink.position(), sink.sinkChannel())))) {

@@ -165,6 +165,7 @@
   "screen.reverser_addon.train.isolated": "Isolated · local control",
   "screen.reverser_addon.train.no_transmitter": "No active transmitter",
   "screen.reverser_addon.train.unmatched": "No matching source name",
+  "screen.reverser_addon.train.door_peer_pending": "Awaiting left/right pairing",
   "screen.reverser_addon.train.door_direction_unknown": "Door direction pending",
   "screen.reverser_addon.train.not_ready": "Key / handle not ready",
   "screen.reverser_addon.train.name_conflict": "Conflicting source states",

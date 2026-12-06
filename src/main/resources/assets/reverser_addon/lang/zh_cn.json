@@ -165,6 +165,7 @@
   "screen.reverser_addon.train.isolated": "隔离 · 本地操作",
   "screen.reverser_addon.train.no_transmitter": "无有效发射节",
   "screen.reverser_addon.train.unmatched": "发射节无同名控制",
+  "screen.reverser_addon.train.door_peer_pending": "左右门尚待配对",
   "screen.reverser_addon.train.door_direction_unknown": "车门方向待同步",
   "screen.reverser_addon.train.not_ready": "钥匙/手柄未就绪",
   "screen.reverser_addon.train.name_conflict": "发射节同名状态冲突",

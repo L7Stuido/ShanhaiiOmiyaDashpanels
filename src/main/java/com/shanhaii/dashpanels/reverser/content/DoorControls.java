@@ -8,6 +8,17 @@ import moth.boxxed.panels.content.modules.momentary_switch.MomentarySwitchModule
 import org.joml.Vector3d;
 
 import java.util.regex.Pattern;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import dev.ryanhcode.sable.Sable;
+import edn.lakeopossmc.drivebysable.cable.graph.CableNetworkNode.CableNetworkSink;
 
 public final class DoorControls {
     private static final Pattern SIDE = Pattern.compile("[左右](?=[侧側]?(?:[开開][关關]|[开開][启啟]|[关關][闭閉]|[开開关關])?[车車]?[门門])");
@@ -103,6 +114,53 @@ public final class DoorControls {
         // “左右车门” is a combined door command and remains name-addressed.
         if (index > 0 && "左右".indexOf(name.charAt(index - 1)) >= 0) return null;
         return new NamedSide(name, index);
+    }
+
+    private static final ResourceLocation DOOR_BLOCK=ResourceLocation.fromNamespaceAndPath("omiyadoors","configurable_door");
+
+    /** Recover local left/right from the two physical door banks on a side-mounted desk. */
+    static Vector3d wiredForward(ServerLevel level,Module desk,List<Module> scope,
+                                 Map<Long,Map<String,Set<CableNetworkSink>>> cables,Set<Module> selectors) {
+        var body=CouplingPanels.body(desk);
+        if(body==null)return null;
+        Set<BlockPos> left=new HashSet<>(),right=new HashSet<>();
+        for(var module:scope){
+            var handle=handle(module);
+            if(handle==null || selectors.contains(module))continue;
+            var side=handle==DoorHandle.LEFT_OPEN || handle==DoorHandle.LEFT_CLOSE?left:right;
+            var channels=cables.getOrDefault(module.getParentPos().asLong(),Map.of());
+            for(var channel:channels.entrySet()){
+                String name=channel.getKey();
+                if(!name.equals(module.getName()) && !name.startsWith(module.getName()+" - "))continue;
+                for(var sink:channel.getValue()){
+                    if(sink.isModule())continue;
+                    var pos=BlockPos.of(sink.position());
+                    if(Sable.HELPER.getContaining(level,pos)!=body || !level.hasChunkAt(pos))continue;
+                    if(DOOR_BLOCK.equals(BuiltInRegistries.BLOCK.getKey(level.getBlockState(pos).getBlock())))side.add(pos);
+                }
+            }
+        }
+        Direction forward=bankDirection(left,right);
+        if(forward==null)return null;
+        var axis=body.logicalPose().transformNormal(new Vector3d(forward.getStepX(),0,forward.getStepZ()));
+        axis.y=0;
+        return axis.lengthSquared()<1e-8?null:axis.normalize();
+    }
+
+    /** Only accept opposite banks sharing a longitudinal station, with all doors on consistent sides. */
+    static Direction bankDirection(Set<BlockPos> left,Set<BlockPos> right){
+        if(left.isEmpty() || right.isEmpty())return null;
+        var lx=left.stream().mapToInt(BlockPos::getX).summaryStatistics();
+        var rx=right.stream().mapToInt(BlockPos::getX).summaryStatistics();
+        var lz=left.stream().mapToInt(BlockPos::getZ).summaryStatistics();
+        var rz=right.stream().mapToInt(BlockPos::getZ).summaryStatistics();
+        boolean acrossX=left.stream().anyMatch(l->right.stream().anyMatch(r->l.getZ()==r.getZ()));
+        boolean acrossZ=left.stream().anyMatch(l->right.stream().anyMatch(r->l.getX()==r.getX()));
+        if(acrossX && lx.getMax()<rx.getMin())return Direction.NORTH;
+        if(acrossX && rx.getMax()<lx.getMin())return Direction.SOUTH;
+        if(acrossZ && lz.getMax()<rz.getMin())return Direction.EAST;
+        if(acrossZ && rz.getMax()<lz.getMin())return Direction.WEST;
+        return null;
     }
 
     /** Zero is an unresolved heading. An empty key cannot match an indexed control. */

@@ -7,6 +7,7 @@ sourceSets {
                     '**/DrivingExecutionSmoke.java', '**/SignalIntervalSmoke.java', '**/GameWebTransportSmoke.java', '**/ModuleGizmoPreview.java', '**/WaysideNightTrial.java', '**/WaysideInterlockSmoke.java'
         }
         if (providers.gradleProperty('simurailPortTrial').isPresent()) java.include '**/PrecisionTimetableTrial.java', '**/SimurailPortTrial.java', '**/AtsCouplingTrial.java', '**/ThreeStationTrial.java', '**/PlatformDoorTrial.java'
+        if (providers.gradleProperty('doorBlueprints').isPresent()) java.include '**/DoorConsistTrial.java'
         if (providers.gradleProperty('deskDisplayTrial').isPresent()) java.include '**/DeskDisplayTrial.java'
         if (providers.gradleProperty('threeStationTrial').isPresent()) java.include '**/ThreeStationTrial.java', '**/PlatformDoorTrial.java'
         if (providers.gradleProperty('atsCouplingTrial').isPresent()) java.include '**/AtsCouplingTrial.java','**/ThreeStationTrial.java','**/PlatformDoorTrial.java'
@@ -85,6 +86,7 @@ neoForge {
             if (providers.gradleProperty('atsAutomaticTrial').isPresent()) systemProperty 'atsAutomaticTrial','true'
             if (providers.gradleProperty('yardReload').isPresent()) systemProperty 'yardReload','true'
             if (providers.gradleProperty('yardStartSave').isPresent()) systemProperty 'yardStartSave','true'
+            if (providers.gradleProperty('doorBlueprints').isPresent()) systemProperty 'doorBlueprints',providers.gradleProperty('doorBlueprints').get()
             if (providers.gradleProperty('blueprintFixtures').isPresent()) systemProperty 'railbrakes.blueprintFixtures', providers.gradleProperty('blueprintFixtures').get()
             if (providers.gradleProperty('dbsFixtures').isPresent()) systemProperty 'dbs.fixtures', providers.gradleProperty('dbsFixtures').get()
             jvmArgument '-Xmx2G'
