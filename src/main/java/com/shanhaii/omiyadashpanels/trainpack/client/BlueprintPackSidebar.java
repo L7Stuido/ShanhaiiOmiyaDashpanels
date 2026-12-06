@@ -36,11 +36,12 @@ public final class BlueprintPackSidebar {
             catch(Exception e){VehiclePackClient.status=e.getMessage();}
         }));
         buttons.add(button("选择车包 ZIP…",x+10,y+139,width-20,BlueprintPackSidebar::choose));
-        buttons.add(button("导入此车包",x+10,y+163,width-20,VehiclePackClient::startImport));
+        buttons.add(button("导入此车包",x+10,y+163,width-20,()->{if(VehiclePackClient.needsPassword())VehiclePackClient.promptPassword();else VehiclePackClient.startImport();}));
     }
     private static Button button(String title,int bx,int by,int w,Runnable action){return Button.builder(Component.literal(title),b->action.run()).bounds(bx,by,w,20).build();}
     @SubscribeEvent public static void initialized(ScreenEvent.Init.Post event){if(supports(event.getScreen()))init(event.getScreen());}
     @SubscribeEvent public static void tick(ClientTickEvent.Post event){VehiclePackClient.tick();}
+    @SubscribeEvent public static void disconnected(ClientPlayerNetworkEvent.LoggingOut event){VehiclePackClient.disconnected();}
     @SubscribeEvent public static void beforeDraw(ScreenEvent.Render.Pre event){
         if(!supports(event.getScreen()))return;if(owner!=event.getScreen())init(event.getScreen());
         if(nativeRoot==null)return;
@@ -63,7 +64,8 @@ public final class BlueprintPackSidebar {
             g.drawString(font,"导出",x+10,y+38,0xff9edccc,false);
             g.drawString(font,font.plainSubstrByWidth(name,width-20),x+10,y+51,0xffd4dce5,false);
             g.drawString(font,"导入 · 可直接拖入 ZIP",x+10,y+122,0xff9edccc,false);
-            for(int i=0;i<buttons.size();i++){Button b=buttons.get(i);b.active=i==0||(!VehiclePackClient.busy&&(i!=4||VehiclePackClient.incoming!=null));b.render(g,event.getMouseX(),event.getMouseY(),event.getPartialTick());}
+            buttons.get(4).setMessage(Component.literal(VehiclePackClient.needsPassword()?"输入车包密码":"导入此车包"));
+            for(int i=0;i<buttons.size();i++){Button b=buttons.get(i);b.active=i==0||(!VehiclePackClient.busy&&(i!=4||VehiclePackClient.incoming!=null||VehiclePackClient.needsPassword()));b.render(g,event.getMouseX(),event.getMouseY(),event.getPartialTick());}
             int textY=y+193;g.enableScissor(x+8,textY,x+width-8,y+height-8);textY-=statusScroll;
             for(var line:font.split(Component.literal(VehiclePackClient.status),width-20)){g.drawString(font,line,x+10,textY,0xffd4dce5,false);textY+=11;}
             g.disableScissor();

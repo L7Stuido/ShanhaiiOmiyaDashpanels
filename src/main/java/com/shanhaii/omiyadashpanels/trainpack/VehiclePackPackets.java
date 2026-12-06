@@ -23,6 +23,7 @@ public final class VehiclePackPackets {
         Upload(UUID id,int size){this.id=id;this.size=size;}
     }
     public static void register(RegisterPayloadHandlersEvent event){
+        VehiclePackExport.register(event);
         var r=event.registrar("vehicle_pack_1").optional();
         r.playToServer(Chunk.TYPE,Chunk.CODEC,(p,c)->c.enqueueWork(()->receive((ServerPlayer)c.player(),p)));
         r.playToClient(Result.TYPE,Result.CODEC,(p,c)->c.enqueueWork(()->com.shanhaii.omiyadashpanels.trainpack.client.VehiclePackClient.reply(p)));
@@ -69,8 +70,8 @@ public final class VehiclePackPackets {
             server.execute(()->{if(BUSY.remove(user,job)&&server.getPlayerList().getPlayer(user)==player)send(player,job,true,"服务器资源已就绪",mapping);});
         },100,TimeUnit.MILLISECONDS);
     }
-    public static void logout(UUID id){UPLOADS.remove(id);BUSY.remove(id);}
-    public static void clear(){UPLOADS.clear();BUSY.clear();}
+    public static void logout(UUID id){VehiclePackExport.logout(id);UPLOADS.remove(id);BUSY.remove(id);}
+    public static void clear(){VehiclePackExport.clear();UPLOADS.clear();BUSY.clear();}
     private static String message(Exception e){String s=e.getMessage();return s==null?e.getClass().getSimpleName():s.substring(0,Math.min(s.length(),1000));}
     private static void send(ServerPlayer player,UUID id,boolean ok,String message,Map<String,String> map){PacketDistributor.sendToPlayer(player,new Result(id,ok,message,map));}
     public record Chunk(UUID id,int total,int offset,byte[] bytes)implements CustomPacketPayload {

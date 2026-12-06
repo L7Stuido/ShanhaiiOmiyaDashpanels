@@ -7,6 +7,8 @@ sourceSets {
                     '**/DrivingExecutionSmoke.java', '**/SignalIntervalSmoke.java', '**/GameWebTransportSmoke.java', '**/ModuleGizmoPreview.java', '**/WaysideNightTrial.java', '**/WaysideInterlockSmoke.java'
         }
         if (providers.gradleProperty('simurailPortTrial').isPresent()) java.include '**/PrecisionTimetableTrial.java', '**/SimurailPortTrial.java', '**/AtsCouplingTrial.java', '**/ThreeStationTrial.java', '**/PlatformDoorTrial.java'
+        if (providers.gradleProperty('vehiclePackConsoleTrial').isPresent()) java.include '**/VehiclePackConsoleTrial.java'
+        if (providers.gradleProperty('vehiclePackPreview').isPresent()) java.include '**/VehiclePackPreview.java'
         if (providers.gradleProperty('doorBlueprints').isPresent()) java.include '**/DoorConsistTrial.java'
         if (providers.gradleProperty('deskDisplayTrial').isPresent()) java.include '**/DeskDisplayTrial.java'
         if (providers.gradleProperty('threeStationTrial').isPresent()) java.include '**/ThreeStationTrial.java', '**/PlatformDoorTrial.java'
@@ -192,7 +194,7 @@ if (providers.gradleProperty('tractionPlusSmoke').isPresent()) {
 }
 
 if (providers.gradleProperty('vehiclePackPreview').isPresent()) {
-    dependencies { couplingSmokeRuntimeOnly files(
-        'C:/Minecraft/.minecraft/versions/1.21.1SS43/mods/omiyadoors-1.21.1-0.3.7.jar',
-        'C:/Minecraft/.minecraft/versions/1.21.1SS43/mods/armourersworkshop-forge-1.21.1-3.4.0-astrabeta8.jar') }
+    dependencies { couplingSmokeRuntimeOnly fileTree('C:/Minecraft/.minecraft/versions/1.21.1SS43/mods') {
+        include 'omiyadoors-*.jar', 'armourersworkshop-*.jar'
+    } }
 }

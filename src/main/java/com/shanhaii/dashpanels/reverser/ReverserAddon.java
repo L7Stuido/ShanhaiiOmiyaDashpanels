@@ -50,6 +50,8 @@ public class ReverserAddon {
         modEventBus.addListener(cn.wanggong.railbrakes.menu.BpConnectorPositionPacket::register);
         modEventBus.addListener(cn.wanggong.railbrakes.menu.BpConnectorUsePacket::register);
         modEventBus.addListener(com.shanhaii.omiyadashpanels.trainpack.VehiclePackPackets::register);
+        NeoForge.EVENT_BUS.addListener(com.shanhaii.omiyadashpanels.trainpack.VehiclePackPolicy::commands);
+        NeoForge.EVENT_BUS.addListener(com.shanhaii.omiyadashpanels.trainpack.VehiclePackExport::tick);
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.server.ServerStoppedEvent event) -> com.shanhaii.omiyadashpanels.trainpack.VehiclePackPackets.clear());
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedOutEvent event) -> com.shanhaii.omiyadashpanels.trainpack.VehiclePackPackets.logout(event.getEntity().getUUID()));
         modEventBus.addListener(com.shanhaii.dashpanels.reverser.content.PanelNamePackets::register);

@@ -48,6 +48,63 @@ class VehiclePackTest {
         assertThrows(IOException.class,()->VehiclePack.collect(file,dir,null));
         assertArrayEquals(new byte[]{2},VehiclePack.collect(file,dir,dir.resolve("saves/b")).assets().getFirst().files().get("skin.armour"));
     }
+    @Test void remoteDraftUsesOnlySourceServerSkinAndCannotBeImported() throws Exception {
+        var block=new CompoundTag();
+        var skin=new CompoundTag();skin.putString("Identifier","db:skinA");block.put("Skin",skin);
+        var file=write("client/Sable-Schematics/train.nbt",VehiclePack.writeBlueprint(blueprint(block)));
+        write("client/saves/local/skin-database/objects/skinA/1",new byte[]{2});
+        var draft=VehiclePack.collect(file,dir.resolve("client"),null,true);
+        assertTrue(draft.assets().isEmpty());
+        byte[] sent=VehiclePack.encode(draft,true);
+        assertThrows(IOException.class,()->VehiclePack.decode(sent));
+        assertThrows(IOException.class,()->VehiclePack.completeExport(draft,dir.resolve("server")));
+        byte[] source={4,5,6};write("server/skin-database/objects/skinA/1",source);
+        var complete=VehiclePack.completeExport(VehiclePack.decode(sent,true),dir.resolve("server"));
+        assertArrayEquals(source,VehiclePack.decode(VehiclePack.encode(complete)).assets().getFirst().files().get("skin.armour"));
+        assertThrows(IOException.class,()->VehiclePack.encode(complete,true));
+    }
+    @Test void passwordRecordsAndExemptionsSurviveRestartAndAreScopedPerExport() throws Exception {
+        Path config=dir.resolve("source/config/omiya-vehicle-packs");UUID player=UUID.randomUUID();
+        var policy=new VehiclePackPolicy(config);
+        byte[] plain=VehiclePack.encode(new VehiclePack.Contents("客车",VehiclePack.writeBlueprint(blueprint(new CompoundTag())),List.of()));
+        var locked=policy.protect(plain,player,"Driver","客车");var id=LockedVehiclePack.id(locked);assertNotNull(id);
+        var reloaded=new VehiclePackPolicy(config);var record=reloaded.lookup(id);
+        assertEquals("客车",record.getProperty("name"));assertEquals("Driver",record.getProperty("player"));
+        char[] password=record.getProperty("password").toCharArray();
+        assertFalse(new String(locked,java.nio.charset.StandardCharsets.ISO_8859_1).contains(record.getProperty("password")));
+        try(var in=new ZipInputStream(new ByteArrayInputStream(locked))){
+            assertEquals("omiya-locked-v1/"+id,in.getNextEntry().getName());assertNull(in.getNextEntry());
+        }
+        assertThrows(IOException.class,()->VehiclePack.decode(locked));
+        assertThrows(IOException.class,()->LockedVehiclePack.unlock(locked,new char[0]));
+        assertThrows(IOException.class,()->LockedVehiclePack.unlock(locked,"wrong".toCharArray()));
+        policy.grant(player,"Driver");assertArrayEquals(plain,reloaded.protect(plain,player,"Driver","客车"));
+        assertFalse(reloaded.plain(UUID.randomUUID()));
+        policy.revoke(player);var second=policy.protect(plain,player,"Driver","客车");
+        assertNotEquals(id,LockedVehiclePack.id(second));
+        assertNotEquals(record.getProperty("password"),policy.lookup(LockedVehiclePack.id(second)).getProperty("password"));
+        assertThrows(IOException.class,()->LockedVehiclePack.unlock(second,password));
+        byte[] restored=LockedVehiclePack.unlock(locked,password);
+        assertArrayEquals(plain,restored);
+        var imported=VehiclePack.decode(restored);
+        assertTrue(Files.exists(VehiclePackInstaller.saveBlueprint(imported,Map.of(),dir.resolve("destination"))));
+    }
+    @Test void ciphertextAndPackIdAreAuthenticatedEvenWithCorrectZipChecksum() throws Exception {
+        UUID id=UUID.randomUUID();char[] password=LockedVehiclePack.password().toCharArray();
+        byte[] locked=LockedVehiclePack.lock(new byte[]{1,2,3},id,password);
+        byte[] payload;
+        try(var in=new ZipInputStream(new ByteArrayInputStream(locked))){in.getNextEntry();payload=in.readAllBytes();}
+        for(boolean changeId:List.of(false,true)){
+            byte[] data=payload.clone();
+            if(!changeId)data[data.length-1]^=1;
+            var crc=new CRC32();crc.update(data);var out=new ByteArrayOutputStream();
+            try(var zip=new ZipOutputStream(out)){
+                var e=new ZipEntry("omiya-locked-v1/"+(changeId?UUID.randomUUID():id));e.setMethod(ZipEntry.STORED);
+                e.setSize(data.length);e.setCrc(crc.getValue());zip.putNextEntry(e);zip.write(data);zip.closeEntry();
+            }
+            assertThrows(IOException.class,()->LockedVehiclePack.unlock(out.toByteArray(),password));
+        }
+    }
     @Test void missingResourcePreventsCompletePack()throws Exception {
         var block=new CompoundTag();block.putString("bbmodel_id","missing");var file=write("Sable-Schematics/a.nbt",VehiclePack.writeBlueprint(blueprint(block)));
         assertThrows(IOException.class,()->VehiclePack.collect(file,dir,null));
