@@ -8,6 +8,7 @@ sourceSets {
         }
         if (providers.gradleProperty('simurailPortTrial').isPresent()) java.include '**/PrecisionTimetableTrial.java', '**/SimurailPortTrial.java', '**/AtsCouplingTrial.java', '**/ThreeStationTrial.java', '**/PlatformDoorTrial.java'
         if (providers.gradleProperty('vehiclePackConsoleTrial').isPresent()) java.include '**/VehiclePackConsoleTrial.java'
+        if (providers.gradleProperty('vehiclePreview').isPresent()) java.include '**/VehiclePreview.java'
         if (providers.gradleProperty('vehiclePackPreview').isPresent()) java.include '**/VehiclePackPreview.java'
         if (providers.gradleProperty('doorBlueprints').isPresent()) java.include '**/DoorConsistTrial.java'
         if (providers.gradleProperty('deskDisplayTrial').isPresent()) java.include '**/DeskDisplayTrial.java'

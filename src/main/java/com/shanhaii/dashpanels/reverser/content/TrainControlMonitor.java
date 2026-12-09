@@ -20,6 +20,7 @@ public final class TrainControlMonitor {
         long lastQuery;
         long lastActivity;
         long lastVehicleRequest=Long.MIN_VALUE;
+        long lastVehicleAction=Long.MIN_VALUE;
         long lastDynamicsRequest=Long.MIN_VALUE;
         Session(TrainControlModule controller, long tick) { this.controller = controller; lastQuery = tick; lastActivity = tick; }
     }
@@ -28,7 +29,11 @@ public final class TrainControlMonitor {
         var session=SESSIONS.get(player.getUUID());
         if(session==null||!session.token.equals(packet.token())||!canView(player,session.controller))return;
         long tick=player.serverLevel().getGameTime();if(tick-session.lastActivity>600||tick<session.lastActivity)return;
-        if(session.lastVehicleRequest!=Long.MIN_VALUE&&tick-session.lastVehicleRequest<2)return;
+        // Periodic telemetry reads must not consume the rate limit for a user's save.
+        boolean action=packet.save()||packet.calibrate();
+        long previous=action?session.lastVehicleAction:session.lastVehicleRequest;
+        if(previous!=Long.MIN_VALUE&&tick-previous<2)return;
+        if(action)session.lastVehicleAction=tick;
         session.lastVehicleRequest=tick; session.lastActivity=tick;
         session.lastQuery=tick;var c=session.controller;var cab=com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.cab(c);
         com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.synchronizeControllers(

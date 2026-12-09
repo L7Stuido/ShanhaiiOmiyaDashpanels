@@ -22,6 +22,7 @@ public final class TrainControlScreen extends Screen {
     private final UUID token;
     private TrainControlPackets.Data data;
     private EditBox search;
+    private TrainVehicleScreen vehicle;
     private Button previous, next, sourceButton, localButton, panelsButton, dynamicsButton;
     private final java.util.List<Button> disconnectButtons = new java.util.ArrayList<>();
     private int left, top, panelWidth, panelHeight, rows, page, generation, ticks;
@@ -52,32 +53,38 @@ public final class TrainControlScreen extends Screen {
         panelWidth = Math.min(760, width - 16); panelHeight = Math.min(460, height - 16);
         left = (width - panelWidth) / 2; top = (height - panelHeight) / 2;
         rows = Math.clamp((panelHeight - 150) / 28, 1, TrainControlPackets.MAX_ROWS);
-        localButton = addRenderableWidget(Button.builder(text("local_tab"), button -> selectTab(false))
-                .bounds(left + 8, top + 61, 76, 20).build());
-        sourceButton = addRenderableWidget(Button.builder(text("source_tab"), button -> selectTab(true))
-                .bounds(left + 88, top + 61, 76, 20).build());
-        panelsButton = addRenderableWidget(Button.builder(text("panels_tab"), button -> selectPanels())
-                .bounds(left + 168, top + 61, 94, 20).build());
-        addRenderableWidget(Button.builder(Component.literal("车辆参数 / 音效"),button->{keepSession=true;minecraft.setScreen(new TrainVehicleScreen(token,this));})
-                .bounds(left+270,top+61,110,20).build());
-        search = new EditBox(font, left + 388, top + 62, Math.max(30,panelWidth - 398), 18, text("search"));
-        search.setMaxLength(128); search.setHint(text("search")); search.setValue(filter);
-        search.setResponder(value -> { page = 0; changed(); }); addRenderableWidget(search);
-        previous = addRenderableWidget(Button.builder(Component.literal("<"), button -> { page--; changed(); })
-                .bounds(left + 8, top + panelHeight - 27, 30, 20).build());
-        next = addRenderableWidget(Button.builder(Component.literal(">"), button -> { page++; changed(); })
-                .bounds(left + 42, top + panelHeight - 27, 30, 20).build());
-        dynamicsButton = addRenderableWidget(Button.builder(Component.literal("纵向调试"), button -> openDynamics())
-                .bounds(left + panelWidth - 190, top + panelHeight - 27, 110, 20).build());
+        int available=panelWidth-16;
+        int tabWidth=Math.min(92,(available-9)/4);
+        localButton=action(text("local_tab"),()->selectTab(false),8,60,tabWidth);
+        sourceButton=action(text("source_tab"),()->selectTab(true),11+tabWidth,60,tabWidth);
+        panelsButton=action(text("panels_tab"),this::selectPanels,14+2*tabWidth,60,tabWidth);
+        var config=action(Component.literal("车辆配置"),()->{
+            keepSession=true;
+            if(vehicle==null)vehicle=new TrainVehicleScreen(token,this);
+            minecraft.setScreen(vehicle);
+        },17+3*tabWidth,60,tabWidth);
+        config.primary=true;
+        int searchWidth=Math.min(156,panelWidth/3);
+        search = new ControllerWidgets.Field(font,text("search"),"");
+        search.setRectangle(searchWidth,20,left+panelWidth-8-searchWidth,top+33);
+        search.setMaxLength(128);search.setHint(text("search"));search.setValue(filter);
+        search.setResponder(value->{page=0;changed();});addRenderableWidget(search);
+        previous=action(Component.literal("‹"),()->{page--;changed();},8,panelHeight-26,25);
+        next=action(Component.literal("›"),()->{page++;changed();},36,panelHeight-26,25);
+        dynamicsButton=action(Component.literal("纵向调试"),this::openDynamics,panelWidth-131,panelHeight-26,73);
         disconnectButtons.clear();
-        for (int i = 0; i < rows; i++) {
-            int index = i;
-            disconnectButtons.add(addRenderableWidget(Button.builder(text("disconnect"), button -> disconnect(index))
-                    .bounds(left + panelWidth - 86, top + 108 + i * 28, 76, 20).build()));
+        int actionW=panelWidth<440?44:68;
+        for(int i=0;i<rows;i++){
+            int index=i;
+            disconnectButtons.add(action(text("disconnect"),()->disconnect(index),panelWidth-9-actionW,108+i*28,actionW));
         }
-        addRenderableWidget(Button.builder(Component.translatable("gui.done"), button -> onClose())
-                .bounds(left + panelWidth - 65, top + panelHeight - 27, 57, 20).build());
+        action(Component.translatable("gui.done"),this::onClose,panelWidth-54,panelHeight-26,46);
         page = 0; changed();
+    }
+    private ControllerWidgets.Action action(Component title,Runnable run,int x,int y,int w){
+        var button=addRenderableWidget(new ControllerWidgets.Action(title,b->run.run()));
+        button.setRectangle(w,20,left+x,top+y);
+        return button;
     }
     private void selectTab(boolean source) { sourceTab = source; panelTab = false; page = 0; changed(); }
     private void selectPanels() { panelTab = true; page = 0; changed(); }
@@ -91,6 +98,9 @@ public final class TrainControlScreen extends Screen {
     private boolean current() { return data.generation() == generation; }
     private void updateButtons() {
         if (previous == null) return;
+        ((ControllerWidgets.Action)localButton).selected=!sourceTab&&!panelTab;
+        ((ControllerWidgets.Action)sourceButton).selected=sourceTab&&!panelTab;
+        ((ControllerWidgets.Action)panelsButton).selected=panelTab;
         previous.active = data.valid() && page > 0;
         next.active = data.valid() && current() && (page + 1) * rows < data.total();
         dynamicsButton.active = data.valid() && current();
@@ -120,32 +130,33 @@ public final class TrainControlScreen extends Screen {
     }
     @Override public void render(GuiGraphics graphics, int mouseX, int mouseY, float partial) {
         graphics.fill(0, 0, width, height, 0xB012171C);
-        graphics.fill(left, top, left + panelWidth, top + panelHeight, 0xFF20272D);
-        graphics.fill(left, top, left + panelWidth, top + 25, 0xFF303E49);
-        graphics.drawString(font, title, left + 9, top + 8, 0xFFFFFF, false);
+        graphics.fill(left, top, left + panelWidth, top + panelHeight, ControllerWidgets.BODY);
+        graphics.fill(left, top, left + panelWidth, top + 25, ControllerWidgets.FRAME);
+        ControllerWidgets.sliders(graphics,left+9,top+8);
+        graphics.drawString(font, title, left + 32, top + 8, 0xFFFFFF, false);
         int statusColor = data.status() == 3 ? 0xFF5555 : data.status() == 2 ? 0x63F38B : (data.status() == 1 || data.status()==4) ? 0xFFE25A : 0xAAB4BC;
         Component status = Component.translatable("tooltip.reverser_addon.train_status." + data.status());
         graphics.drawString(font, status, left + panelWidth - font.width(status) - 9, top + 8, statusColor, false);
-        clipped(graphics, text("local_label", data.localLabel()), left + 8, top + 30, panelWidth - 16, 0xCAD3D9);
+        clipped(graphics, text("local_label", data.localLabel()), left + 8, top + 30, search.getX()-left-16, 0xCAD3D9);
         clipped(graphics, text("source_label", data.sourceLabel().isEmpty() ? text("no_transmitter") : data.sourceLabel(), data.vehicles()),
-                left + 8, top + 44, panelWidth - 16, 0xCAD3D9);
+                left + 8, top + 44, search.getX()-left-16, 0xCAD3D9);
         int[] cols = columns();
-        graphics.fill(left + 7, top + 87, left + panelWidth - 7, top + 103, 0xFF35424B);
+        graphics.fill(left + 7, top + 87, left + panelWidth - 7, top + 103, ControllerWidgets.HEADER);
         String[] headers = {"name_type", sourceTab ? "source_state" : "local_state",
                 sourceTab ? "local_peer" : "source_peer", "matching"};
         for (int i = 0; i < 4; i++) clipped(graphics, text(headers[i]), cols[i] + 3, top + 91, cols[i+1] - cols[i] - 6, 0xFFFFFF);
         if (!data.valid()) {
             clipped(graphics, text("expired"), left + 12, top + 118, panelWidth - 24, 0xFF8888);
         } else if (panelTab) {
-            graphics.fill(left + 7, top + 87, left + panelWidth - 7, top + 103, 0xFF35424B);
+            graphics.fill(left + 7, top + 87, left + panelWidth - 7, top + 103, ControllerWidgets.HEADER);
             clipped(graphics, text("panel_name_header"), cols[0] + 3, top + 91, cols[2] - cols[0] - 6, 0xFFFFFF);
             clipped(graphics, text("panel_location_header"), cols[2] + 3, top + 91, cols[3] - cols[2] - 6, 0xFFFFFF);
             if (data.panelRows().isEmpty()) clipped(graphics, text("no_panels"), left + 12, top + 118, panelWidth - 24, 0xBBBBBB);
             for (int i = 0; i < data.panelRows().size(); i++) {
                 var row = data.panelRows().get(i); int y = top + 105 + i * 28;
-                graphics.fill(left + 7, y, left + panelWidth - 7, y + 27, i % 2 == 0 ? 0xFF283239 : 0xFF242D33);
+                graphics.fill(left + 7, y, left + panelWidth - 7, y + 27, i % 2 == 0 ? 0xff292e37 : ControllerWidgets.BODY);
                 clipped(graphics, panelName(row), cols[0] + 3, y + 9, cols[2] - cols[0] - 6, 0xFFFFFF);
-                clipped(graphics, Component.literal(row.location()), cols[2] + 3, y + 9, cols[3] - cols[2] - 6, 0xB5CFDF);
+                clipped(graphics, Component.literal(row.location()), cols[2] + 3, y + 9, disconnectButtons.get(i).getX()-cols[2]-6, 0xB5CFDF);
             }
         } else if (!current()) {
             graphics.drawString(font, text("loading"), left + 12, top + 118, 0xBBBBBB, false);
@@ -155,7 +166,7 @@ public final class TrainControlScreen extends Screen {
         } else {
             for (int i = 0; i < data.rows().size(); i++) {
                 var row = data.rows().get(i); int y = top + 105 + i * 28;
-                graphics.fill(left + 7, y, left + panelWidth - 7, y + 27, i % 2 == 0 ? 0xFF283239 : 0xFF242D33);
+                graphics.fill(left + 7, y, left + panelWidth - 7, y + 27, i % 2 == 0 ? 0xff292e37 : ControllerWidgets.BODY);
                 boolean otherCab = row.match().equals("other_cab") || row.match().equals("standby");
                 int nameColor = otherCab ? 0x77838B : 0xFFFFFF;
                 int typeColor = otherCab ? 0x66727A : 0x96A8B5;
@@ -170,7 +181,8 @@ public final class TrainControlScreen extends Screen {
             }
         }
         clipped(graphics, text("footer", page + 1, Math.max(1, (data.total() + rows - 1) / rows), data.total()),
-                left + 80, top + panelHeight - 21, panelWidth - 153, 0xB8C7D1);
+                left + 67, top + panelHeight - 21, panelWidth - 201, 0xB8C7D1);
+        graphics.renderOutline(left,top,panelWidth,panelHeight,ControllerWidgets.LINE);
         super.render(graphics, mouseX, mouseY, partial);
         if (current() && !panelTab && mouseX >= cols[0] && mouseX < cols[4]) {
             int index = (mouseY - top - 105) / 28;

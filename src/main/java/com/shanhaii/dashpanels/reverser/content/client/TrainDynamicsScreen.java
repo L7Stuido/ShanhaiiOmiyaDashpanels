@@ -4,7 +4,6 @@ import com.shanhaii.dashpanels.reverser.content.TrainDynamicsPackets;
 import com.shanhaii.omiyadashpanels.cab.client.TrainDynamicsClient;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.neoforged.neoforge.network.PacketDistributor;
@@ -33,8 +32,8 @@ public final class TrainDynamicsScreen extends Screen {
         panelHeight = Math.min(680, height - 16);
         left = (width - panelWidth) / 2;
         top = (height - panelHeight) / 2;
-        addRenderableWidget(Button.builder(Component.translatable("gui.done"), button -> onClose())
-                .bounds(left + panelWidth - 68, top + panelHeight - 26, 60, 20).build());
+        var done=addRenderableWidget(new ControllerWidgets.Action(Component.translatable("gui.done"),button->onClose()));
+        done.setRectangle(60,20,left+panelWidth-68,top+panelHeight-26);
     }
 
     @Override public void tick() {
@@ -58,8 +57,8 @@ public final class TrainDynamicsScreen extends Screen {
 
     @Override public void render(GuiGraphics graphics, int mouseX, int mouseY, float partial) {
         graphics.fill(0, 0, width, height, 0xb012171c);
-        graphics.fill(left, top, left + panelWidth, top + panelHeight, 0xff20272d);
-        graphics.fill(left, top, left + panelWidth, top + 26, 0xff303e49);
+        graphics.fill(left, top, left + panelWidth, top + panelHeight, ControllerWidgets.BODY);
+        graphics.fill(left, top, left + panelWidth, top + 26, ControllerWidgets.FRAME);
         graphics.drawString(font, title, left + 9, top + 8, 0xffffffff, false);
 
         List<TrainDynamicsPackets.Frame> frames = TrainDynamicsClient.history(token);
