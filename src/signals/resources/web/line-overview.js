@@ -1,0 +1,512 @@
+"use strict";
+
+window.LineOverview = (() => {
+  const el = id => document.getElementById(id);
+  const panel = el("lineOverview"), plot = el("linePlot"), diagram = el("lineDiagram");
+  const colors = ["#74cef5","#e7ac65","#9bd58c","#c39beb","#ec91ad","#7bd9c1"];
+  let lineId = null, geometry, geometryKey, topology, selectedTrain = "", axisKey = "", serviceDay = null;
+  let sectionId = null, preview = false, selection = null, signature = "", requestFrame = 0;
+  const svg = (parent, tag, attrs, title) => {
+    const node = document.createElementNS("http://www.w3.org/2000/svg",tag);
+    for (const [key,value] of Object.entries(attrs)) node.setAttribute(key,value);
+    parent.append(node);
+    if (title) svg(node,"title",{}).textContent=title;
+    return node;
+  };
+  function button(parent,label,click) {
+    const b=document.createElement("button"); b.type="button"; b.className="secondary"; b.textContent=label;
+    b.onclick=click; parent.append(b); return b;
+  }
+  function options(select,items,value) {
+    const list=items.map(([key,label])=>new Option(label,key));
+    select.replaceChildren(...list);
+    if(items.some(([key])=>key===value))select.value=value;
+  }
+  function preference(key,value) {
+    const storageKey="omiyasignals.line."+location.host+"."+lineId+"."+key;
+    try { if(value===undefined)return localStorage.getItem(storageKey); localStorage.setItem(storageKey,value); } catch {}
+  }
+  function add(map,key,value) {
+    if(!map.has(key))map.set(key,[]);
+    map.get(key).push(value);
+  }
+  const polyLength=pts=>pts.slice(1).reduce((n,p,i)=>n+Math.hypot(p.x-pts[i].x,p.y-pts[i].y,(p.z??0)-(pts[i].z??0)),0);
+  const stationW=248, stationH=136;
+  const canonical=(seg,f)=>seg.fromNodeId<seg.toNodeId?f:1-f;
+  function nodeKey(seg,f) {return f===0?seg.fromNodeId:f===1?seg.toNodeId:seg.edgeId+"#"+canonical(seg,f);}
+  function getGeometry(line) {
+    const key=JSON.stringify([line.edgeIds,line.endpointIds,(state.live.signalSections||[]).length,state.live.stations,state.live.layouts,(state.live.lines||[]).map(l=>[l.id,l.name,l.color,l.edgeIds])]);
+    if(topology===state.topology && geometryKey===key)return geometry;
+    geometryKey=key;topology=state.topology;
+    const all=topology?.segments||[], ids=new Set(line.edgeIds), segments=all.filter(s=>ids.has(s.edgeId));
+    const edges=new Map(),adj=new Map(),yards=[],owner=new Map(),ports=new Map(),links=[];
+    for(const seg of segments){
+      let edge=edges.get(seg.edgeId);
+      if(!edge){
+        edge={id:seg.edgeId,a:seg.fromNodeId,b:seg.toNodeId,length:0,parts:[]};
+        edges.set(edge.id,edge);add(adj,edge.a,edge);add(adj,edge.b,edge);
+      }
+      edge.parts.push(seg);edge.length+=polyLength(seg.points);
+    }
+    for(const edge of edges.values())edge.length=edge.parts[0].edgeLength||edge.length;
+    for(const station of state.live.stations||[]){
+      const parts=stationSegments(station);
+      if(!parts.some(s=>ids.has(s.edgeId)))continue;
+      const layout=stationLayout(parts,stationW,stationH,state.live.layouts?.[station.id]||emptyYard());
+      const yard={station,parts,layout};
+      yards.push(yard);
+      for(const s of parts)if(ids.has(s.edgeId)&&!owner.has(s))owner.set(s,yard);
+    }
+    const width=Math.max(750,segments.length*9),height=Math.max(220,yards.length*35);
+    const full=stationLayout(segments,width,height,emptyYard());
+    const samples=new Map();
+    for(const [s,yard] of owner){
+      const points=full.get(s); if(points)for(const p of points)add(samples,yard,p);
+    }
+    for(const yard of yards){
+      const pts=samples.get(yard)||[{x:0,y:0}];
+      yard.center=pts.reduce((c,p)=>({x:c.x+p.x/pts.length,y:c.y+p.y/pts.length}),{x:0,y:0});
+    }
+    yards.sort((a,b)=>a.center.x-b.center.x||a.station.id.localeCompare(b.station.id));
+    const baseX=Array.from(full.values()).reduce((min,pts)=>pts.reduce((m,p)=>Math.min(m,p.x),min),width/2);
+    const baseY=Array.from(full.values()).reduce((min,pts)=>pts.reduce((m,p)=>Math.min(m,p.y),min),height/2);
+    // Reserve horizontal space for entire station diagrams without changing their internal scale.
+    const maxBaseX=Array.from(full.values()).reduce((max,pts)=>pts.reduce((m,p)=>Math.max(m,p.x),max),baseX);
+    const sectionCount=(state.live.signalSections||[]).filter(s=>s.edgeIds.some(id=>ids.has(id))).length;
+    const scale=Math.max(1,(420+72*sectionCount)/Math.max(1,maxBaseX-baseX));
+    function precedingYards(x){
+      let low=0,high=yards.length;
+      while(low<high){const mid=Math.floor((low+high)/2);if(yards[mid].center.x<x)low=mid+1;else high=mid;}
+      return low;
+    }
+    const world=p=>({x:45+(p.x-baseX)*scale+precedingYards(p.x)*(stationW+48),y:110+(p.y-baseY)*scale});
+    yards.forEach((yard,i)=>{
+      yard.x=45+(yard.center.x-baseX)*scale+i*(stationW+48); yard.y=world(yard.center).y-stationH/2;
+      for(const s of yard.parts){
+        const path=yard.layout.get(s);if(!path)continue;
+        for(const [f,p] of [[s.startFraction??0,path[0]],[s.endFraction??1,path.at(-1)]])
+          if(!ports.has(nodeKey(s,f)))ports.set(nodeKey(s,f),{yard,p});
+      }
+    });
+    const stationsByEdge=new Map();
+    for(const yard of yards)for(const s of yard.parts)if(!stationsByEdge.has(s.edgeId))stationsByEdge.set(s.edgeId,yard.station);
+    for(const other of state.live.lines||[]){
+      if(other.id===line.id)continue;
+      const otherIds=new Set(other.edgeIds), away=new Map();
+      for(const s of all)if(otherIds.has(s.edgeId)&&!ids.has(s.edgeId)){
+        if(!away.has(s.edgeId))away.set(s.edgeId,s);
+      }
+      const outgoing=new Map();
+      for(const s of away.values()){add(outgoing,s.fromNodeId,s);add(outgoing,s.toNodeId,s);}
+      for(const [node,exits] of outgoing)if(adj.has(node)){
+        // Walk away from this junction to the first station on the other line.
+        const queue=[node],seen=new Set(queue);let nextStation=null;
+        const stationEdges=new Map();
+        for(const st of state.live.stations||[])for(const track of st.tracks||[])for(const id of trackEdgeIds(track))stationEdges.set(id,st);
+        const here=adj.get(node).map(e=>stationsByEdge.get(e.id)?.id);
+        for(let i=0;i<queue.length&&!nextStation;i++)for(const s of outgoing.get(queue[i])||[]){
+          const dest=stationEdges.get(s.edgeId);
+          if(dest&&!here.includes(dest.id)){nextStation=dest;break;}
+          const n=s.fromNodeId===queue[i]?s.toNodeId:s.fromNodeId;
+          if(!seen.has(n)){seen.add(n);queue.push(n);}
+        }
+        links.push({node,other,nextStation});
+      }
+    }
+    const axes=makeAxes(line,edges,adj,stationsByEdge);
+    geometry={segments,edges,adj,yards,owner,ports,full,world,links,axes,stationsByEdge};
+    return geometry;
+  }
+
+  // One continuous mileage axis per branch, including reconnecting chords and isolated loops.
+  function makeAxes(line,edges,adj,stationsByEdge) {
+    const visited=new Set(),used=new Set(),axes=[];
+    const starts=[...line.endpointIds||[],...[...adj].filter(([,edges])=>edges.length===1).map(([n])=>n),...adj.keys()];
+    for(const start of starts){
+      if(visited.has(start)||!adj.has(start))continue;
+      const parents=new Map(),queue=[start],ends=[];visited.add(start);
+      for(let i=0;i<queue.length;i++){
+        const node=queue[i];let children=0;
+        for(const e of adj.get(node)){
+          if(used.has(e.id))continue;
+          used.add(e.id);const to=e.a===node?e.b:e.a,leg={e,from:node,to};
+          if(visited.has(to)){ends.push({node,extra:leg});continue;}
+          parents.set(to,leg);visited.add(to);queue.push(to);children++;
+        }
+        if(!children&&node!==start)ends.push({node});
+      }
+      let paths=ends.map(({node,extra})=>{
+        const path=extra?[extra]:[];
+        for(let n=node;parents.has(n);){const leg=parents.get(n);path.push(leg);n=leg.from;}
+        path.reverse();return path;
+      }).sort((a,b)=>b.length-a.length);
+      if(queue.every(node=>adj.get(node).length===2)){
+        // Unroll a ring once from its configured zero, instead of splitting it at the BFS meeting point.
+        const ring=[];let node=start,previous=null;
+        do {
+          const edge=adj.get(node).find(e=>e!==previous);
+          if(!edge)break;
+          const to=edge.a===node?edge.b:edge.a;
+          ring.push({e:edge,from:node,to});previous=edge;node=to;
+        } while(node!==start && ring.length<=queue.length);
+        paths=[ring];
+      }
+      const covered=new Set();
+      for(const path of paths){
+        if(!path.some(l=>!covered.has(l.e.id)))continue;
+        let length=0;const legs=new Map(),stations=new Map();
+        for(const leg of path){
+          covered.add(leg.e.id);legs.set(leg.e.id,{...leg,at:length});
+          const st=stationsByEdge.get(leg.e.id);
+          if(st){const mid=length+leg.e.length/2;const range=stations.get(st.id)||{name:st.name,min:mid,max:mid};
+            range.min=Math.min(range.min,mid);range.max=Math.max(range.max,mid);stations.set(st.id,range);}
+          length+=leg.e.length;
+        }
+        const names=[...stations.values()].map(s=>s.name);
+        const nodeLabel=n=>{const p=state.nodeById.get(n);return p?Math.round(p.x)+","+Math.round(p.z):shortId(n);};
+        const key=path.at(-1).e.id+"@"+path.at(-1).to;
+        axes.push({key,legs,length,stations,label:(names[0]||nodeLabel(start))+" → "+(names.length>1?names.at(-1):nodeLabel(path.at(-1).to))+" · "+(length/1000).toFixed(2)+" km"});
+      }
+    }
+    return axes;
+  }
+
+  function yardPoint(yard,p){
+    return preference("rotate."+yard.station.id)==="1"?{x:stationW-p.x,y:stationH-p.y}:p;
+  }
+  function portPoint(port){
+    const p=yardPoint(port.yard,port.p);return {x:port.yard.x+p.x,y:port.yard.y+p.y};
+  }
+  function screenPath(g,s){
+    const base=g.full.get(s);if(!base)return [];
+    const pts=base.map(g.world);
+    const start=g.ports.get(nodeKey(s,s.startFraction??0)),end=g.ports.get(nodeKey(s,s.endFraction??1));
+    if(start)pts[0]=portPoint(start);if(end)pts[pts.length-1]=portPoint(end);
+    const out=[pts[0]];
+    for(let i=1;i<pts.length;i++){
+      const a=out.at(-1),b=pts[i],dx=b.x-a.x,dy=b.y-a.y,diag=Math.min(Math.abs(dx),Math.abs(dy));
+      if(diag && Math.abs(Math.abs(dx)-Math.abs(dy))>1e-6)
+        out.push({x:b.x-Math.sign(dx)*diag,y:a.y+Math.sign(dy)*(Math.abs(dy)-diag)});
+      out.push(b);
+    }
+    return out;
+  }
+  function rotated(yard){
+    if(preference("rotate."+yard.station.id)!=="1")return yard.layout;
+    const layout=new Map();
+    for(const [s,pts] of yard.layout)layout.set(s,pts.map(p=>yardPoint(yard,p)));
+    layout.handles=new Map();layout.continuations=yard.layout.continuations.map(pair=>pair.map(p=>yardPoint(yard,p)));
+    return layout;
+  }
+  function chartText(parent,x,y,value,anchor="start"){
+    svg(parent,"text",{x,y,"text-anchor":anchor}).textContent=value;
+  }
+  function clipped(path,a,b){
+    const pts=[],total=polyLength(path);let walked=0;
+    for(let i=1;i<path.length;i++){
+      const p=path[i-1],q=path[i],d=Math.hypot(q.x-p.x,q.y-p.y);
+      if(d && walked+d>=a*total && walked<=b*total){
+        const pos=f=>({x:p.x+(q.x-p.x)*f,y:p.y+(q.y-p.y)*f});
+        pts.push(pos(Math.max(0,(a*total-walked)/d)),pos(Math.min(1,(b*total-walked)/d)));
+      }
+      walked+=d;
+    }
+    return pts;
+  }
+  const coords=points=>points.map(p=>p.x+","+p.y).join(" ");
+  function describeSection(id,spanAspect){
+    const section=state.live.signalSections.find(s=>s.id===id);
+    if(!section)return "";
+    const aspect=section.closed||section.emergency||section.valid===false?9:spanAspect??signalAspect(section);
+    return section.name+" · "+aspectName(aspect)+" · "+(section.occupied?"占用":"空闲")+(section.closed?" · 封锁":"");
+  }
+  function renderMap(g,highlight){
+    diagram.replaceChildren();const root=svg(diagram,"svg",{role:"img","aria-label":"全线八向图"});
+    let minX=Infinity,minY=Infinity,maxX=0,maxY=0;
+    const spans=new Map(),nodes=new Map();
+    for(const sec of state.live.signalSections||[])for(const span of sec.spans||[])add(spans,span.edgeId,{sec,span});
+    for(const s of g.segments){
+      const path=screenPath(g,s);
+      if(!path.length)continue;
+      if((s.startFraction??0)===0)nodes.set(s.fromNodeId,path[0]);
+      if((s.endFraction??1)===1)nodes.set(s.toNodeId,path.at(-1));
+      if(g.owner.has(s))continue;
+      for(const p of path){minX=Math.min(minX,p.x);minY=Math.min(minY,p.y);maxX=Math.max(maxX,p.x);maxY=Math.max(maxY,p.y);}
+      svg(root,"polyline",{points:coords(path),fill:"none",stroke:highlight.has(s.edgeId)?"#89e3ff":"#94a4af","stroke-width":highlight.has(s.edgeId)?8:3});
+      for(const {sec,span} of spans.get(s.edgeId)||[]){
+        const start=s.startFraction??0,end=s.endFraction??1;
+        const a=canonical(s,span.start),b=canonical(s,span.end),lo=Math.max(start,Math.min(a,b)),hi=Math.min(end,Math.max(a,b));
+        if(hi<=lo)continue;
+        const part=clipped(path,(lo-start)/(end-start),(hi-start)/(end-start));if(!part.length)continue;
+        const desc=describeSection(sec.id,span.aspect),color=aspectColor(sec.closed||sec.emergency||sec.valid===false?9:span.aspect??signalAspect(sec));
+        svg(root,"polyline",{points:coords(part),stroke:color,"stroke-width":sectionId===sec.id?6:3,fill:"none"});
+        for(const [f,p] of [[lo,part[0]],[hi,part.at(-1)]]){
+          // Only mark real interval boundaries; adjacent rail edges are not signal boundaries.
+          const isCut=(sec.endpointIds?.length?sec.endpointIds:[sec.startNodeId,sec.endNodeId]).filter(Boolean).some(id=>{const cut=signalCut(id);return cut?cut.edgeId===s.edgeId&&Math.abs(cut.fraction-canonical(s,f))<1e-5:id===nodeKey(s,f);});
+          if(isCut)svg(root,"line",{x1:p.x,x2:p.x,y1:p.y-5,y2:p.y+5,stroke:color,"stroke-width":2});
+        }
+        const hit=svg(root,"polyline",{points:coords(part),stroke:"transparent","stroke-width":13,fill:"none",class:"interactive"},desc);
+        hit.onclick=()=>{sectionId=sec.id;el("lineSelection").textContent=desc;el("lineIntervals").value=sec.id;};
+      }
+    }
+    for(const yard of g.yards){
+      minX=Math.min(minX,yard.x);minY=Math.min(minY,yard.y-20);
+      maxX=Math.max(maxX,yard.x+stationW);maxY=Math.max(maxY,yard.y+stationH+18);
+      const group=document.createElement("div");group.className="line-yard";group.style.left=yard.x+"px";group.style.top=yard.y+"px";diagram.append(group);
+      button(group,yard.station.name,()=>{setMode("inspect");select("station",yard.station);});
+      const flip=button(group,"↻",()=>{const key="rotate."+yard.station.id;preference(key,preference(key)==="1"?"0":"1");update(true);});
+      flip.title="旋转站场 180°";flip.setAttribute("aria-label","旋转"+yard.station.name+" 180°");
+      const canvas=document.createElement("canvas");group.append(canvas);
+      const ratio=Math.min(devicePixelRatio||1,2);canvas.width=stationW*ratio;canvas.height=stationH*ratio;
+      const ctx=canvas.getContext("2d");ctx.setTransform(ratio,0,0,ratio,0,0);
+      const layout=rotated(yard);
+      paintStationTracks(ctx,yard.station,yard.parts,layout,{width:stationW,height:stationH},ratio,{highlight});
+      if(sectionId)for(const part of yard.parts)for(const {sec,span} of spans.get(part.edgeId)||[]){
+        if(sec.id!==sectionId)continue;
+        const a=canonical(part,span.start),b=canonical(part,span.end);
+        const start=part.startFraction??0,end=part.endFraction??1,path=layout.get(part);
+        if(!path || Math.max(a,b)<=start || Math.min(a,b)>=end)continue;
+        const portion=clipped(path,Math.max(0,(Math.min(a,b)-start)/(end-start)),Math.min(1,(Math.max(a,b)-start)/(end-start)));
+        ctx.beginPath();portion.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));ctx.strokeStyle=aspectColor(signalAspect(sec));ctx.lineWidth=4;ctx.stroke();
+      }
+      canvas.onclick=()=>{setMode("inspect");select("station",yard.station);};
+    }
+    const links=el("lineLinks");links.replaceChildren();
+    const linkRows=new Map();
+    for(const {node,other,nextStation} of g.links){
+      const p=g.ports.has(node)?portPoint(g.ports.get(node)):nodes.get(node);
+      const label="往 "+other.name+(nextStation?" · "+nextStation.name:"");
+      const go=()=>{
+        const train=selectedTrain,day=serviceDay,cycle=el("lineCycle").value;
+        const route=RailwayTimetable.overview().snapshot?.services.find(s=>s.trainNumber===train)?.route;
+        select("line",other);selectedTrain=train;serviceDay=day;el("lineCycle").value=cycle;
+        if(train){
+          const snap=RailwayTimetable.overview().snapshot;
+          const version=snap?.runs.find(r=>r.trainNumber===train)?.route||[...snap?.previousPublications||[],...snap?.routes||[]].find(r=>r.id===route && r.published);
+          if(version){
+            const candidates=getGeometry(other).axes.map(axis=>({axis,count:version.steps.filter(s=>axis.legs.has(s.edgeId)).length}));
+            candidates.sort((a,b)=>b.count-a.count);
+            if(candidates[0]?.count)axisKey=candidates[0].axis.key;
+          }
+        }
+        update(true);
+      };
+      if(p){
+        const level=linkRows.get(node)||0;linkRows.set(node,level+1);
+        const yard=g.ports.get(node)?.yard;
+        const y=Math.max(14,(yard?yard.y-25:p.y-29)-level*18),x=p.x+Math.abs(p.y-y)+12;
+        minX=Math.min(minX,p.x);minY=Math.min(minY,y-12);
+        const mark=svg(root,"g",{class:"interactive"},label);mark.onclick=go;
+        svg(mark,"polyline",{points:coords([p,{x:x-12,y},{x,y}]),fill:"none",stroke:other.color||"#80b9e3","stroke-width":2});
+        chartText(mark,x+4,y+3,label);maxX=Math.max(maxX,x+label.length*14+12);
+      }
+      button(links,label,go);
+    }
+    const intervalSelect=el("lineIntervals"),entries=(state.live.signalSections||[]).filter(sec=>sec.edgeIds.some(id=>g.edges.has(id)));
+    options(intervalSelect,[["","选择信号区间"],...entries.map(sec=>[sec.id,describeSection(sec.id)])],sectionId||"");
+    intervalSelect.hidden=!entries.length;
+    const left=Number.isFinite(minX)?minX-20:0,top=Number.isFinite(minY)?minY-12:0;
+    const w=Math.max(440,maxX-left+24),h=Math.max(170,maxY-top+16);
+    root.setAttribute("viewBox",[left,top,w,h].join(" "));
+    for(const yard of diagram.querySelectorAll(".line-yard")){
+      yard.style.left=(parseFloat(yard.style.left)-left)+"px";yard.style.top=(parseFloat(yard.style.top)-top)+"px";
+    }
+    root.setAttribute("width",w);root.setAttribute("height",h);diagram.style.width=w+"px";diagram.style.height=h+"px";
+  }
+
+  const daySeconds=86400;
+  const clock=t=>{const s=Math.floor(t)%daySeconds;return [Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(n=>String(n).padStart(2,"0")).join(":");};
+  function timeLabel(t,day){
+    const offset=Math.floor(t/daySeconds)-day;
+    return (offset?(offset>0?"+":"")+offset+"日 ":"")+clock(t);
+  }
+  function collectSeries(g,snap,draft,day,round) {
+    const available=new Map([...snap.previousPublications||[],...snap.routes.filter(r=>r.published)].map(r=>[r.id,r]));
+    const series=[],dispatched=new Set();
+    function push(route,train,key,base,kind,cycle=0,run=null){
+      if(!route||!route.steps.some(s=>g.edges.has(s.edgeId)))return;
+      series.push({route,train,key,base,kind,cycle,run});
+    }
+    for(const r of snap.runs){
+      dispatched.add(r.service+"@"+Math.floor(r.departure/daySeconds));
+      const times=(r.actual||[]).filter(a=>a.cycle===round);
+      const base=r.departure+(r.cycleOffset||0),step=r.route.steps.at(-1);
+      const scheduled=round===r.cycle && !r.route.untimed && !r.pathOnly;
+      const inDay=Math.floor(r.departure/daySeconds)===day || scheduled && base< (day+1)*daySeconds && base+(step?.departureOffsetSeconds||0)>=day*daySeconds
+        || times.some(a=>a.departed>=day*daySeconds && a.arrived<(day+1)*daySeconds);
+      if(!inDay)continue;
+      if(scheduled)push(r.route,r.trainNumber,r.id,base,"运行版本",round,r);
+      if(times.length)push(r.route,r.trainNumber,r.id,0,"实绩",round,r);
+      if(!scheduled&&!times.length&&r.cycle===round)push(r.route,r.trainNumber,r.id,base,"无时刻",round,r);
+    }
+    for(const s of snap.services){
+      const route=available.get(s.route);
+      const local=draft?.id===s.route?draft:null;
+      for(const [version,kind] of [[route,"计划"],[local,"草稿"]]){
+        if(!version)continue;
+        const loop=version.steps.find(step=>step.action==="LOOP");
+        if(round&&(!loop||s.maxCycles>0&&round>=s.maxCycles))continue;
+        const period=loop?Math.max(s.minimumCycleInterval||0,loop.departureOffsetSeconds-(version.steps[loop.loopTo]?.offsetSeconds||0)):0;
+        const shift=period*round;
+        const last=version.steps.at(-1)?.departureOffsetSeconds||0;
+        const startOffset=shift+(round&&loop?version.steps[loop.loopTo].offsetSeconds:0);
+        const firstDay=version.untimed?Math.max(s.effectiveDay,day):Math.max(s.effectiveDay,Math.ceil((day*daySeconds-s.departureSecond-shift-last)/daySeconds));
+        const lastDay=day-Math.floor((s.departureSecond+startOffset)/daySeconds);
+        const days=new Set([day]);
+        for(let d=firstDay;d<=Math.min(lastDay,s.finalDay,day);d++)days.add(d);
+        for(const d of days){
+          if(d<s.effectiveDay||d>s.finalDay)continue;
+          if(!s.daily&&d!==s.effectiveDay || !(s.operatingDays&(1<<(d%7))) || kind==="计划"&&dispatched.has(s.id+"@"+d))continue;
+          if(kind==="草稿"&&d!==day)continue;
+          const base=d*daySeconds+Math.max(0,s.departureSecond)+shift;
+          if(d<day&&(base>=(day+1)*daySeconds || version.untimed))continue;
+          push(version,s.trainNumber,s.id+"@"+d,base,kind==="计划"&&version.untimed?"无时刻":kind,round);
+        }
+      }
+    }
+    if(draft && !series.some(r=>r.route===draft) && !round)push(draft,draft.name||"新路径","draft",day*daySeconds,"草稿相对时刻");
+    return series;
+  }
+  function mileage(axis,step,g){
+    const leg=axis.legs.get(step.edgeId);
+    if(leg)return leg.at+leg.e.length*(step.fromNodeId===leg.from?step.position:1-step.position);
+    const station=g.edges.has(step.edgeId)&&g.stationsByEdge.get(step.edgeId),range=station&&axis.stations.get(station.id);
+    return range?(range.min+range.max)/2:null;
+  }
+  function chartPoints(series,axis,g){
+    const {route,cycle,run}=series,points=[];
+    const acts=series.kind==="实绩"?new Map(run.actual.filter(a=>a.cycle===cycle).map(a=>[a.step,a])):null;
+    if(!acts&&(route.untimed||series.kind==="无时刻"))return points;
+    const first=cycle?(route.steps.find(s=>s.action==="LOOP")?.loopTo||0):0;
+    let cut=true;
+    const controls=new Set(RailwayTimetable.controlPoints(route.steps));
+    route.steps.forEach((step,i)=>{
+      if(i<first)return;
+      const meters=mileage(axis,step,g);
+      if(meters===null){cut=true;return;}
+      if(!controls.has(i))return;
+      const a=acts?.get(i);
+      if(acts&&!a){cut=true;return;}
+      const arrival=a?a.arrived:series.base+step.offsetSeconds,departure=a?a.departed:series.base+(step.departureOffsetSeconds??step.offsetSeconds);
+      for(const [field,t] of [["opArrival",arrival],["opLeave",departure]]){
+        if(t==null||t<0)continue;
+        points.push({t,meters,field,i,step,cut});cut=false;
+      }
+    });
+    return points;
+  }
+  function renderChart(series,g,axis,day){
+    plot.replaceChildren();const detail=el("lineDetail");detail.replaceChildren();
+    if(!axis){plot.textContent="当前线路尚无可定位的轨道。";return;}
+    const matching=series.filter(s=>s.route.steps.some(step=>mileage(axis,step,g)!==null));
+    const trains=[...new Set(matching.map(s=>s.train))];
+    options(el("lineTrain"),[["","全部车次"],...[...new Set([...trains,...(selectedTrain?[selectedTrain]:[])])].map(n=>[n,n])],selectedTrain);
+    const show=matching.filter(s=>!selectedTrain||s.train===selectedTrain);
+    const lines=show.map(s=>({s,pts:chartPoints(s,axis,g)}));
+    const empty=show.filter(s=>s.route.untimed||s.kind==="无时刻");
+    if(empty.length)detail.textContent=[...new Set(empty.map(s=>s.train))].join("、")+" · 无时刻，只显示已记录的实际到发。";
+    let min=Infinity,max=-Infinity;
+    for(const {pts} of lines)for(const p of pts){min=Math.min(min,p.t);max=Math.max(max,p.t);}
+    if(!Number.isFinite(min)){plot.textContent="此运营日与经由暂无到发时刻。";return;}
+    if(max===min){min=Math.max(0,min-60);max+=60;}
+    const w=Math.max(600,plot.clientWidth-12),ticks=[1,5,10,30,60,120,300,600,900,1800,3600,7200,14400,21600,86400];
+    const tick=ticks.find(t=>(max-min)/t<=Math.max(3,w/110))||Math.ceil((max-min)/5/daySeconds)*daySeconds;
+    min=Math.floor(min/tick)*tick;max=Math.max(min+tick,Math.ceil(max/tick)*tick);
+    const stationRows=[...axis.stations.values()].sort((a,b)=>b.min-a.min);
+    const h=Math.max(225,stationRows.length*24+70),left=115;
+    const x=t=>left+(t-min)/(max-min)*(w-left-40),y=m=>h-48-m/(axis.length||1)*(h-76);
+    const chart=svg(plot,"svg",{width:w,height:h,role:"img","aria-label":"列车运行图，横轴运营时间，纵轴线路里程"});
+    const grid=(x1,y1,x2,y2)=>svg(chart,"line",{x1,y1,x2,y2,stroke:"#303b45"});
+    let lastY=-10;
+    for(const st of stationRows){
+      const at=(st.min+st.max)/2,py=y(at),ly=Math.max(py,lastY+16);lastY=ly;
+      grid(left,py,w-35,py);grid(left-9,ly,left,py);chartText(chart,left-12,ly+4,st.name+" "+(at/1000).toFixed(2),"end");
+    }
+    if(!stationRows.length)for(const m of [0,axis.length/2,axis.length]){
+      grid(left,y(m),w-35,y(m));chartText(chart,left-10,y(m)+4,(m/1000).toFixed(2),"end");
+    }
+    chartText(chart,8,14,"线路里程 / km");
+    for(let t=min;t<=max;t+=tick){grid(x(t),22,x(t),h-45);chartText(chart,x(t),h-27,timeLabel(t,day),"middle");}
+    chartText(chart,(left+w)/2,h-6,"运营时间","middle");
+    function pick(s,p){
+      selectedTrain=s.train;selection={s,p};update(true);
+      if(p && !state.session.readOnly && !s.run && !s.route.untimed)editPoint(s,p);
+    }
+    for(const {s,pts} of lines){
+      const draft=s.kind.startsWith("草稿"),color=colors[trains.indexOf(s.train)%colors.length],actual=s.kind==="实绩";
+      let d="";
+      for(const p of pts)d+=(p.cut?"M":"L")+x(p.t)+","+y(p.meters)+" ";
+      if(!d)continue;
+      const label=s.train+" · "+s.kind+" · v"+s.route.revision;
+      const path=svg(chart,"path",{d,fill:"none",stroke:color,"stroke-width":actual?3:2,"stroke-dasharray":draft?"7 4":actual?"2 3":"none",class:"interactive"},label);
+      path.onclick=()=>pick(s,null);
+      for(const p of pts){
+        const point=svg(chart,p.field==="opArrival"?"circle":"rect",p.field==="opArrival"?
+          {cx:x(p.t),cy:y(p.meters),r:4,fill:color}:{x:x(p.t)-2.5,y:y(p.meters)-2.5,width:5,height:5,fill:color},
+          label+" · "+(p.step.station||"经由点")+" · "+(p.field==="opArrival"?"到 ":"发 ")+timeLabel(p.t,day));
+        point.setAttribute("class","interactive");point.onclick=()=>pick(s,p);
+      }
+    }
+    const legend=document.createElement("div");legend.className="line-legend";plot.append(legend);
+    for(const {s,pts} of lines)if(pts.length){
+      const b=button(legend,s.train+" · "+s.kind+" v"+s.route.revision,()=>pick(s,null));
+      b.style.borderLeftColor=colors[trains.indexOf(s.train)%colors.length];
+    }
+    if(selection&&selectedTrain===selection.s.train){
+      const {s,p}=selection,track=(state.live.stations||[]).find(st=>st.id===p?.step.stationId)?.tracks?.find(t=>t.id===p.step.trackId);
+      detail.textContent=[s.train,s.route.name+" v"+s.route.revision,s.kind,p?.step.station,track?.name,p?(p.field==="opArrival"?"到 ":"发 ")+timeLabel(p.t,day):null].filter(Boolean).join(" · ");
+    }
+  }
+  function editPoint(s,p){
+    const id=lineId,axis=axisKey,day=serviceDay;
+    const target=RailwayTimetable.locate(s.route,p.i,p.field);
+    if(target){lineId=id;axisKey=axis;serviceDay=day;selectedTrain=s.train;preview=true;panel.hidden=false;update(true);}
+  }
+  function update(force=false){
+    if(panel.hidden||!lineId)return;
+    if(force)signature="";
+    if(requestFrame)return;
+    requestFrame=requestAnimationFrame(()=>{requestFrame=0;if(!panel.hidden)render();});
+  }
+  function render(){
+    const line=(state.live.lines||[]).find(l=>l.id===lineId);if(!line){close();return;}
+    const g=getGeometry(line),info=RailwayTimetable.overview(),snap=info.snapshot;
+    const axis=g.axes.find(a=>a.key===axisKey)||g.axes[0];
+    el("lineTitle").textContent=line.name;el("lineEdit").hidden=!!state.session.readOnly;
+    const day=serviceDay??Math.floor((snap?.seconds||0)/daySeconds);
+    if(document.activeElement!==el("lineDay"))el("lineDay").value=day+1;
+    const draft=preview && (info.modified || !info.draft?.published)?info.draft:null,round=Math.max(0,(Number(el("lineCycle").value)||1)-1);
+    const series=snap?collectSeries(g,snap,draft,day,round):[];
+    const digest=JSON.stringify([geometryKey,topology?.revision,axis?.key,day,round,selectedTrain,sectionId,plot.clientWidth,
+      state.live.signalSections,state.live.activeStationRoutes,state.live.sections,state.live.waysideHeads,
+      series.map(s=>[s.key,s.train,s.base,s.kind,s.route.revision,s.kind==="实绩"?s.run.actual:null]),draft,selection?.p?.i,selection?.p?.field]);
+    if(digest===signature)return;signature=digest;
+    options(el("lineAxis"),g.axes.map(a=>[a.key,a.label]),axis?.key);
+    const highlight=new Set();
+    for(const s of series)if(selectedTrain===s.train)for(const step of s.route.steps)highlight.add(step.edgeId);
+    renderMap(g,highlight);
+    el("lineSelection").textContent=sectionId?describeSection(sectionId):"";
+    if(!snap){plot.textContent="正在读取运行时刻表…";return;}
+    renderChart(series,g,axis,day);
+  }
+  function open(line){
+    lineId=line.id;axisKey=preference("axis")||"";selectedTrain="";sectionId=null;preview=false;selection=null;signature="";
+    serviceDay=null;panel.hidden=false;el("lineCycle").value=1;el("lineMapViewport").scrollLeft=0;
+    if(state.mode!=="operations")inspector.innerHTML='<div class="inspector-empty"><strong>线路总览</strong><span>选择车次或区间查看详情</span></div>';
+    if(state.mode!=="operations")inspector.classList.remove("open");RailwayTimetable.refresh();update(true);
+  }
+  function close(){panel.hidden=true;lineId=null;selection=null;preview=false;}
+  el("lineClose").onclick=()=>{close();if(state.mode!=="operations"){state.selected=null;closeInspector();}};
+  el("lineEdit").onclick=()=>{
+    const line=state.live.lines.find(l=>l.id===lineId);if(!line||state.session.readOnly)return;
+    setMode("line");state.lineEndpoints=new Set(line.endpointIds);state.selectedLineEdges=new Set(line.edgeIds);
+    state.selected={kind:"line",item:line};showLineEditor(line);draw();
+  };
+  el("lineIntervals").onchange=e=>{sectionId=e.target.value||null;update(true);};
+  el("lineAxis").onchange=e=>{axisKey=e.target.value;preference("axis",axisKey);selection=null;update(true);};
+  el("lineTrain").onchange=e=>{selectedTrain=e.target.value;selection=null;update(true);};
+  el("lineDay").onchange=e=>{if(e.target.checkValidity()&&e.target.value){serviceDay=e.target.valueAsNumber-1;selection=null;update(true);}};
+  el("lineCycle").onchange=()=>{selection=null;update(true);};
+  new ResizeObserver(()=>update()).observe(panel);
+  return {open,close,update,active:()=>!panel.hidden,preview(line){open(line);preview=true;update(true);}};
+})();

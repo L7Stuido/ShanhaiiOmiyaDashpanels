@@ -58,7 +58,7 @@ public final class RailwayOperations extends SavedData {
         public final UUID id;
         public final UUID service;
         public final String trainNumber;
-        public final Route route;
+        public Route route;
         public long departure;
         public boolean pathOnly;
         public Issue issue;
@@ -129,6 +129,13 @@ public final class RailwayOperations extends SavedData {
     private int lastServerTick;
     private double lastWallStep;
     private final Map<UUID, Route> routes = new LinkedHashMap<>();
+    // Only needed while a newer draft shadows a published route.
+    private final Map<UUID, Route> previousPublications = new LinkedHashMap<>();
+    private Route scheduledRoute(UUID id) {
+        Route latest = routes.get(id);
+        return latest != null && latest.published ? latest : previousPublications.get(id);
+    }
+
     private final Map<UUID, Service> services = new LinkedHashMap<>();
     private final Map<UUID, Run> runs = new LinkedHashMap<>();
     private final Map<UUID, Long> dispatched = new HashMap<>();
@@ -284,7 +291,7 @@ public final class RailwayOperations extends SavedData {
     }
 
     private Long nextDeparture(Service service){
-        if(service.departureSecond<0 || !routes.containsKey(service.route)||!routes.get(service.route).published)return null;
+        if(service.departureSecond<0 || scheduledRoute(service.route)==null)return null;
         long first=Math.max((long)seconds/86400,Math.max(service.effectiveDay,dispatched.getOrDefault(service.id,-1L)+1));
         for(long day=first;day<=first+7&&day<=service.finalDay;day++){
             if(!service.daily&&day!=service.effectiveDay)break;
@@ -306,7 +313,7 @@ public final class RailwayOperations extends SavedData {
             if(s.requiredVehicle!=null&&!body.equals(s.requiredVehicle)||!body.equals(s.requiredVehicle)&&!train.equals(CabNavigation.number(s.trainNumber)))continue;
             if(runs.values().stream().anyMatch(r->s.id.equals(r.service)&&!Set.of("COMPLETE","CANCELLED").contains(r.state)))continue;
             Long time=nextDeparture(s);
-            if(time!=null)result.add(new Candidate(s.id,s.trainNumber,routes.get(s.route).name,time,true));
+            if(time!=null)result.add(new Candidate(s.id,s.trainNumber,scheduledRoute(s.route).name,time,true));
         }
         result.sort(Comparator.comparingLong(Candidate::departure));return result;
     }
@@ -314,7 +321,7 @@ public final class RailwayOperations extends SavedData {
         return candidate.scheduled?(runs.size()<1024?dispatch(services.get(candidate.id),candidate.departure/86400):null):runs.get(candidate.id);
     }
     private Run dispatch(Service s,long day) {
-        Route route=routes.get(s.route);
+        Route route=scheduledRoute(s.route);
         if(route==null || !route.published) return null;
         Run run=new Run(UUID.randomUUID(), s.id, s.trainNumber, route, day*86400+s.departureSecond);
         run.maxCycles=s.maxCycles;run.minimumCycleInterval=s.minimumCycleInterval;run.requiredVehicle=s.requiredVehicle;
@@ -376,7 +383,7 @@ public final class RailwayOperations extends SavedData {
                 throw new IllegalArgumentException("同车次已有其他运行实例，请先处理正在运行的班次");
             var run=active.getFirst();controlRun(run.id,"depart-now");return run;
         }
-        var route=routes.get(service.route);
+        var route=scheduledRoute(service.route);
         if(route==null || !route.published)throw new IllegalArgumentException("请先发布班次的路径");
         if(runs.size()>=1024)throw new IllegalArgumentException("运行记录已满，请先清理完成记录");
         var run=new Run(UUID.randomUUID(),service.id,service.trainNumber,route,(long)seconds);
@@ -464,6 +471,7 @@ public final class RailwayOperations extends SavedData {
             throw new IllegalArgumentException("终到或循环只能位于路径末尾");
         if (!routes.containsKey(id) && routes.size() >= 256) throw new IllegalArgumentException("最多保存 256 条路径");
         Route route = new Route(id, name, routes.containsKey(id) ? routes.get(id).revision + 1 : 1, List.copyOf(steps),false,untimed);
+        if (existing != null && existing.published) previousPublications.put(id, existing);
         routes.put(id, route); setDirty(); return route;
     }
     private static String optionalText(JsonObject n,String key,int max) {
@@ -476,8 +484,25 @@ public final class RailwayOperations extends SavedData {
         Route r=routes.get(id); if(r==null)throw new IllegalArgumentException("路径不存在");
         if(r.revision!=expectedRevision)throw new RevisionConflict();
         Route published=new Route(r.id,r.name,r.revision+1,r.steps,true,r.untimed);
-        for(var service:services.values())if(service.route.equals(id))OperationalResourcePlanner.validate(service,services.values(),key->key.equals(id)?published:routes.get(key));
-        routes.put(id,published);setDirty();return published;
+        for(var service:services.values())if(service.route.equals(id))OperationalResourcePlanner.validate(service,services.values(),key->key.equals(id)?published:scheduledRoute(key));
+        previousPublications.remove(id);
+        routes.put(id,published);
+        for (Run run : runs.values()) {
+            if (!run.route.id.equals(id) || run.pathOnly || run.cycle != 0 || run.step != 0 || !run.actual.isEmpty()
+                    || Set.of("COMPLETE","CANCELLED").contains(run.state)) continue;
+            // An already established origin berth may adopt new times, but moving it while
+            // doors or platform equipment are active would invalidate the existing operation.
+            Step before=run.route.steps.getFirst(), after=published.steps.getFirst();
+            if ((run.arrived >= 0 || run.doorsOpenedAt != null) && (!Objects.equals(before.stationId,after.stationId)
+                    || !Objects.equals(before.trackId,after.trackId) || !Objects.equals(before.edgeId,after.edgeId)
+                    || !Objects.equals(before.fromNodeId,after.fromNodeId) || before.position!=after.position
+                    || before.doorSide!=after.doorSide)) continue;
+            run.route=published;
+            run.entryPath=null;
+            run.distanceKnown=false;
+        }
+        setDirty();
+        return published;
     }
     public int pruneCompleted(int keep) {
         if(keep<0||keep>1000)throw new IllegalArgumentException("保留数量范围 0–1000");
@@ -488,10 +513,10 @@ public final class RailwayOperations extends SavedData {
     public Service putService(JsonObject request) {
         UUID id = request.has("id") && !request.get("id").getAsString().isBlank() ? UUID.fromString(request.get("id").getAsString()) : UUID.randomUUID();
         UUID route = UUID.fromString(text(request, "route", 36)); if (!routes.containsKey(route)) throw new IllegalArgumentException("路径不存在");
-        if(!routes.get(route).published)throw new IllegalArgumentException("排班须选择已发布路径");
+        if(scheduledRoute(route)==null)throw new IllegalArgumentException("排班须选择已发布路径");
         String train = text(request, "trainNumber", 64);
         double raw = request.has("departureSecond")?request.get("departureSecond").getAsDouble():-1; long departure = (long) raw;
-        if (!Double.isFinite(raw) || raw != departure || departure < (routes.get(route).untimed()?-1:0) || departure >= 86400) throw new IllegalArgumentException("发车时间须在 00:00:00–23:59:59 内");
+        if (!Double.isFinite(raw) || raw != departure || departure < (scheduledRoute(route).untimed()?-1:0) || departure >= 86400) throw new IllegalArgumentException("发车时间须在 00:00:00–23:59:59 内");
         if (!services.containsKey(id) && services.size() >= 512) throw new IllegalArgumentException("最多保存 512 个班次");
         long day = (long) seconds / 86400;
         if (departure >= 0 && departure < (long) seconds % 86400) day++;
@@ -503,7 +528,7 @@ public final class RailwayOperations extends SavedData {
         UUID vehicle=optionalUuid(request,"requiredVehicle");
         if(day<0||finalDay<day||days<1||days>127||maxCycles<0||maxCycles>100000||interval<0||interval>604800)throw new IllegalArgumentException("运营日、循环次数或间隔无效");
         Service service = new Service(id, route, train, departure, request.has("daily") && request.get("daily").getAsBoolean(), day,days,finalDay,maxCycles,interval,vehicle);
-        OperationalResourcePlanner.validate(service,services.values(),routes::get);
+        OperationalResourcePlanner.validate(service,services.values(),this::scheduledRoute);
         services.put(id, service); setDirty(); return service;
     }
     public void removeService(UUID id) { if (services.remove(id) != null) { dispatched.remove(id); setDirty(); } }
@@ -516,6 +541,7 @@ public final class RailwayOperations extends SavedData {
         result.addProperty("clockSource","minecraft:overworld");
         result.addProperty("realSecondsPerDay", hasRealDayLength() ? realSecondsPerDay : 86400.0 / clockRate);
         result.addProperty("executionAvailable", true);
+        result.add("previousPublications", GSON.toJsonTree(previousPublications.values()));
         result.add("routes", GSON.toJsonTree(routes.values())); result.add("services", GSON.toJsonTree(services.values())); result.add("runs", GSON.toJsonTree(runs.values()));
         return result;
     }
@@ -523,6 +549,7 @@ public final class RailwayOperations extends SavedData {
         if (hasRealDayLength()) tag.putInt("realSecondsPerDay", realSecondsPerDay);
         tag.putInt("schema", migrateClock?4:5); tag.putDouble("seconds", seconds);
         ListTag routeTags = new ListTag(); routes.values().forEach(r -> routeTags.add(StringTag.valueOf(GSON.toJson(r)))); tag.put("routes", routeTags);
+        ListTag publications = new ListTag(); previousPublications.values().forEach(r -> publications.add(StringTag.valueOf(GSON.toJson(r)))); tag.put("previousPublications", publications);
         ListTag serviceTags = new ListTag(); services.values().forEach(s -> serviceTags.add(StringTag.valueOf(GSON.toJson(s)))); tag.put("services", serviceTags);
         ListTag runTags = new ListTag(); runs.values().forEach(r -> runTags.add(StringTag.valueOf(GSON.toJson(r)))); tag.put("runs", runTags);
         CompoundTag cursors = new CompoundTag(); dispatched.forEach((k, v) -> cursors.putLong(k.toString(), v)); tag.put("dispatched", cursors); return tag;
@@ -533,6 +560,7 @@ public final class RailwayOperations extends SavedData {
         data.realSecondsPerDay = Math.max(0, tag.getInt("realSecondsPerDay"));
         data.migrateClock=tag.getInt("schema")<5;
         for (Tag n : tag.getList("routes", Tag.TAG_STRING)) { Route r = GSON.fromJson(n.getAsString(), Route.class); data.routes.put(r.id, r); }
+        for (Tag n : tag.getList("previousPublications", Tag.TAG_STRING)) { Route r = GSON.fromJson(n.getAsString(), Route.class); data.previousPublications.put(r.id, r); }
         for (Tag n : tag.getList("services", Tag.TAG_STRING)) { Service s = GSON.fromJson(n.getAsString(), Service.class); if(tag.getInt("schema")<4)s=new Service(s.id,s.route,s.trainNumber,s.departureSecond,s.daily,s.effectiveDay); data.services.put(s.id, s); }
         for (Tag n : tag.getList("runs", Tag.TAG_STRING)) { Run run = GSON.fromJson(n.getAsString(), Run.class);
             if(run.actual==null)run.actual=new ArrayList<>();if(run.reason==null)run.reason="";if(run.dimension==null)run.dimension="";

@@ -11,8 +11,8 @@ import static org.junit.jupiter.api.Assertions.*;
 class GogglesSceneTest {
     @Test void lockedTurnoutPointsIntoTheJunctionThenOutAlongTheReservedRoute() {
         String dim="minecraft:overworld";
-        var a=new TrackSegmentView("1","a~b","g",dim,null,"rail",List.of(new PointView(0,0,0),new PointView(10,0,0)),"a","b",0,1);
-        var b=new TrackSegmentView("2","b~c","g",dim,null,"rail",List.of(new PointView(10,0,0),new PointView(20,0,0)),"b","c",0,1);
+        var a=new TrackSegmentView("1","a~b","g",dim,null,"rail",List.of(new PointView(0,0,0),new PointView(10,0,0)),"a","b",0,1,10);
+        var b=new TrackSegmentView("2","b~c","g",dim,null,"rail",List.of(new PointView(10,0,0),new PointView(20,0,0)),"b","c",0,1,10);
         var junction=new JunctionView("b",dim,10,0,0,List.of(new RouteView("straight","a~b","b~c","")));
         var route=new ActiveStationRoute(UUID.randomUUID(),UUID.randomUUID(),UUID.randomUUID(),UUID.randomUUID(),"manual","set",
                 Map.of("b","straight"),List.of("a~b","b~c"),Set.of(),Set.of(),Set.of(),0,0,"",Set.of(),"",List.of("b","c"));
@@ -28,7 +28,7 @@ class GogglesSceneTest {
         var track=new StationTrack(UUID.randomUUID(),"2道",List.of(edge),"",List.of(),null,List.of(new StationTrack.Span(edge,.1,.5)));
         var station=new StationZone(UUID.randomUUID(),"南站","","",dim,List.of(),0,0,100,40,List.of(),List.of(track));
         var segment=new TrackSegmentView("seg",edge,"graph",dim,null,"rail",
-                List.of(new PointView(100,12,80),new PointView(0,12,60)),"b","a",0,1);
+                List.of(new PointView(100,12,80),new PointView(0,12,60)),"b","a",0,1,Math.hypot(100,20));
         var section=new SignalSectionService.View(UUID.randomUUID(),"上行","both","a","b",List.of(edge),List.of("a","b"),
                 List.of(new SignalSectionService.Span(edge,0,1)),true,true,false,true,9,Set.of("T023"),"","#12ab34",station.id());
         var state=new StateSnapshot(1,1,1,List.of(),List.of(),List.of(),List.of(station),List.of(),Map.of(),

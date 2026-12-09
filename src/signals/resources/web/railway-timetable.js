@@ -79,19 +79,24 @@ window.RailwayTimetable = (() => {
     };
     update();
   }
+  let refreshPending=false, generation=0;
   async function refresh() {
-    if (model.busy || state.mode!=="operations") return;
+    if (model.busy || refreshPending || state.mode!=="operations" && !window.LineOverview?.active()) return;
+    refreshPending=true;const request=generation;
     try {
       const first=!model.snapshot;
-      model.snapshot=await api("/api/v1/operations");
+      const result=await api("/api/v1/operations");
+      if(request!==generation)return;
+      model.snapshot=result;
       if (!model.draft) model.draft=empty();
-      if(first)render();
+      if(first && state.mode==="operations")render();
+      window.LineOverview?.update();
       live();
-    } catch(error) {notify(error.message,true);}
+    } catch(error) {notify(error.message,true);} finally {refreshPending=false;}
   }
   async function post(endpoint,body) {
     if (!writable() || model.busy) return null;
-    model.busy=true;
+    generation++;model.busy=true;
     try {return await api("/api/v1/operations/"+endpoint,{method:"POST",body:JSON.stringify(body)});}
     catch(error){notify(error.message,true);return null;}
     finally{model.busy=false;}
@@ -109,6 +114,7 @@ window.RailwayTimetable = (() => {
     inspector.querySelectorAll("[data-op-pane]").forEach(p=>p.hidden=p.dataset.opPane!==id);
     inspector.querySelectorAll("[data-op-tab]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.opTab===id)));
   }
+  const publications = snap => [...snap?.previousPublications||[],...snap?.routes.filter(r=>r.published)||[]];
   function open() {if(!model.draft)model.draft=empty();render();refresh();}
   function render() {
     const d=model.draft, snapshot=model.snapshot || {routes:[],services:[],runs:[]};
@@ -118,6 +124,7 @@ window.RailwayTimetable = (() => {
     const numbers=new Map(indices.map((index,n)=>[index,n+1]));
     inspector.innerHTML=`<div class="inspector-content" id="operationEditor">
       <h2>运行时刻表</h2>
+      <div class="action-row"><select aria-label="预览线路" id="opOverviewLine"></select><button class="secondary" id="opOverview">预览运行图</button></div>
       <div class="data-grid" id="operationClock"></div>
       <details><summary>主世界时钟</summary>
         <form id="opClockForm">
@@ -158,7 +165,7 @@ window.RailwayTimetable = (() => {
       <p class="list-empty">总控 record 输入 1–15 开始录制，回到 0 自动保存草稿。草稿可编辑发布；实录操作用于查看，不逐项重放档位。</p>
       <div id="opRecordings" class="station-config-list"></div><div id="opRecordingDetail"></div></details>
       </section><section data-op-pane="service"><div class="station-section-title"><b>时间排班</b></div>
-      <form id="opServiceForm">${select("opServiceRoute","路径",snapshot.routes.filter(r=>r.published).map(r=>[r.id,r.name]),d.id)}
+      <form id="opServiceForm">${select("opServiceRoute","路径",publications(snapshot).map(r=>[r.id,r.name]),d.id)}
       ${field("opTrain","车次（保留前导零）","")}${field("opDeparture","发车时间","06:00","time")}
       <details><summary>运营日、循环与指定车辆</summary>${field("opEffectiveDay","开始运营日（从 1 起）",Math.floor((snapshot.seconds||0)/86400)+1,"number")}
       ${field("opFinalDay","结束运营日（留空不限）","")}${field("opOperatingDays","每周运行日（1–7，逗号分隔）","1,2,3,4,5,6,7")}
@@ -171,6 +178,13 @@ window.RailwayTimetable = (() => {
       <details><summary>历史记录管理</summary>
       <button class="secondary wide-action" id="opPrune">清理完成记录，保留最近 256 条</button></details></section></div>`;
     inspector.querySelectorAll("[data-op-tab]").forEach(b=>b.onclick=()=>showTab(b.dataset.opTab));
+    const lines=state.live.lines||[];
+    el("opOverviewLine").replaceChildren(...lines.map(l=>new Option(l.name,l.id)));
+    const routeEdges=new Set(d.steps.map(s=>s.edgeId));
+    const match=lines.find(l=>l.edgeIds.some(id=>routeEdges.has(id)));
+    if(match)el("opOverviewLine").value=match.id;
+    el("opOverview").onclick=()=>{const line=lines.find(l=>l.id===el("opOverviewLine").value);if(line)LineOverview.preview(line);};
+    window.LineOverview?.update();
     showTab(model.tab);
     el("opClockForm").onsubmit=async e=>{
       e.preventDefault();
@@ -196,7 +210,7 @@ window.RailwayTimetable = (() => {
     el("opSave").onclick=save;
     el("opValidate").onclick=()=>validate(false);el("opPublish").onclick=()=>validate(true);
     function selectServiceTiming(){
-      const untimed=model.snapshot?.routes.find(r=>r.id===el("opServiceRoute").value)?.untimed;
+      const untimed=publications(model.snapshot).find(r=>r.id===el("opServiceRoute").value)?.untimed;
       el("opDeparture").required=!untimed;
       el("opDeparture").value=untimed?"":"06:00";
       el("opDeparture").labels[0].textContent=untimed?"启动时间（留空由调度发车）":"发车时间";
@@ -221,7 +235,7 @@ window.RailwayTimetable = (() => {
   function permissions() {
     if (!el("operationEditor"))return;
     for(const control of el("operationEditor").querySelectorAll("input,select,button"))
-      if(!["opRoute","opReload","opGeometry","opApplyLimit"].includes(control.id)&&!control.hasAttribute("data-locate")&&!control.hasAttribute("data-validation-step")&&!control.hasAttribute("data-op-tab")&&!control.hasAttribute("data-step")&&!control.hasAttribute("data-recording")&&!control.hasAttribute("data-recording-page")&&!control.hasAttribute("data-recording-route")) control.disabled=!writable();
+      if(!["opRoute","opReload","opGeometry","opApplyLimit","opOverviewLine","opOverview"].includes(control.id)&&!control.hasAttribute("data-locate")&&!control.hasAttribute("data-validation-step")&&!control.hasAttribute("data-op-tab")&&!control.hasAttribute("data-step")&&!control.hasAttribute("data-recording")&&!control.hasAttribute("data-recording-page")&&!control.hasAttribute("data-recording-route")) control.disabled=!writable();
   }
   function load(id) {
     if(model.dirty&&!window.confirm("放弃当前未保存的路径修改？")){el("opRoute").value=model.draft.id;return;}
@@ -309,6 +323,7 @@ window.RailwayTimetable = (() => {
     convertDwell(true);
     for(const id of ["opArrival","opLeave"]){
       el(id).closest(".field").hidden=!!model.draft.untimed;
+      el(id).oninput=()=>window.LineOverview?.update(true);
       el(id).required=true;el(id).pattern="[0-9]+:[0-5][0-9]:[0-5][0-9]";el(id).title="例如 01:05:30，小时可超过 24";
     }
     if(canInsert)el("opInsert").onclick=()=>{
@@ -741,7 +756,7 @@ window.RailwayTimetable = (() => {
     const routeSelect=el("opRoute"),serviceSelect=el("opServiceRoute");
     const routeOptions=options([["","新建路径"],...snap.routes.map(r=>[r.id,`${r.name} · v${r.revision} · ${r.published?"已发布":"草稿"}`])],model.draft.id);
     if(routeSelect.innerHTML!==routeOptions)routeSelect.innerHTML=routeOptions;
-    const selectedService=serviceSelect.value || model.draft.id,serviceOptions=options(snap.routes.filter(r=>r.published).map(r=>[r.id,r.name+(r.untimed?" · 无时刻":"")]),selectedService);
+    const selectedService=serviceSelect.value || model.draft.id,serviceOptions=options(publications(snap).map(r=>[r.id,r.name+(r.untimed?" · 无时刻":"")]),selectedService);
     if(serviceSelect.innerHTML!==serviceOptions){
       const before=serviceSelect.value;
       serviceSelect.innerHTML=serviceOptions;
@@ -819,5 +834,28 @@ window.RailwayTimetable = (() => {
   }
   setInterval(refresh,2000);
   if(location.pathname === "/operations") setTimeout(()=>setMode("operations"),0);
-  return {open,click,context,draw:drawRoute};
+  function overview() {
+    let draft=model.draft;
+    // Preview complete, valid edits as the operator types, before applying the point form.
+    if(state.mode==="operations" && draft?.steps[model.index] && el("opArrival")?.checkValidity() && el("opLeave")?.checkValidity()){
+      const current=draft.steps[model.index],arrival=readElapsed("opArrival"),departure=readElapsed("opLeave");
+      if(arrival!==current.offsetSeconds||departure!==current.departureOffsetSeconds){
+        const steps=draft.steps.slice();steps[model.index]={...current,offsetSeconds:arrival,departureOffsetSeconds:departure};draft={...draft,steps};
+      }
+    }
+    return {snapshot:model.snapshot,draft,modified:model.dirty||draft!==model.draft};
+  }
+  function locate(route,index,field) {
+    const current=model.draft?.id===route.id?model.draft:model.snapshot?.routes.find(r=>r.id===route.id);
+    const a=route.steps[index],b=current?.steps[index];
+    if(!a||!b||a.edgeId!==b.edgeId||a.fromNodeId!==b.fromNodeId||a.position!==b.position||a.stationId!==b.stationId||a.action!==b.action){
+      notify("当前编辑版本的路径点已变化，请在时刻表中选择对应站点。",true);return false;
+    }
+    if(model.draft?.id!==route.id && model.dirty && !window.confirm("切换路径会丢弃当前未保存的修改，继续？"))return false;
+    if(model.draft?.id!==route.id){model.dirty=false;model.draft=structuredClone(current);}
+    model.index=index;model.tab="route";insertAfter=null;
+    if(state.mode!=="operations")setMode("operations");else render();
+    const input=el(field);input?.focus();input?.scrollIntoView({block:"nearest"});return true;
+  }
+  return {open,click,context,draw:drawRoute,refresh,controlPoints,overview,locate};
 })();

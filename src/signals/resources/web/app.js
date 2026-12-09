@@ -293,6 +293,7 @@ async function loadState() {
     setConnection(true);
     updateLists();
     updateInspector(false);
+    window.LineOverview?.update();
     document.getElementById("serverTick").textContent = `TICK ${live.serverTick || 0}`;
     draw();
   } catch (error) {
@@ -1208,6 +1209,18 @@ async function previewYardRoute(station,trackId,approachId=state.stationRouteApp
   }catch(error){if(seq!==yardRequest)return;yardPreview=null;document.getElementById("yardOpen").hidden=true;notify(error.message,true);drawStationSchematic();}
 }
 
+function stationSegments(station) {
+  const polygon = station.polygon || rectanglePolygon(station);
+  const configuredEdges = new Set([
+    ...(station.approaches || []).map(item => item.edgeId),
+    ...(station.tracks || []).flatMap(trackEdgeIds),
+  ]);
+  return (state.topology.segments || []).filter(segment =>
+    configuredEdges.has(segment.edgeId)
+    || ((!station.dimension || station.dimension === segment.dimension) && (segment.points || []).some(point => pointInPolygon(point.x, point.z, polygon)))
+  );
+}
+
 function drawStationSchematic() {
   if (stationSchematic.hidden || !state.topology) return;
   const station = currentSelectedStation();
@@ -1225,15 +1238,7 @@ function drawStationSchematic() {
   schematicCtx.setTransform(ratio, 0, 0, ratio, 0, 0);
   schematicCtx.clearRect(0, 0, rect.width, rect.height);
 
-  const polygon = station.polygon || rectanglePolygon(station);
-  const configuredEdges = new Set([
-    ...(station.approaches || []).map(item => item.edgeId),
-    ...(station.tracks || []).flatMap(trackEdgeIds),
-  ]);
-  const segments = (state.topology.segments || []).filter(segment =>
-    configuredEdges.has(segment.edgeId)
-    || (segment.points || []).some(point => pointInPolygon(point.x, point.z, polygon))
-  );
+  const segments = stationSegments(station);
 
   schematicCtx.save();
   schematicCtx.strokeStyle = "#101a21";
@@ -1265,11 +1270,17 @@ function drawStationSchematic() {
   }
 
   const cfg=yardDraft||state.live.layouts?.[station.id]||emptyYard();
-  const layoutKey=JSON.stringify([station.id,polygon,[...configuredEdges],rect.width,rect.height,cfg]);
+  const layoutKey=JSON.stringify([station.id,station.polygon,station.approaches,station.tracks,rect.width,rect.height,cfg]);
   if(cachedStationLayout?.topology!==state.topology || cachedStationLayout.key!==layoutKey){
     cachedStationLayout={topology:state.topology,key:layoutKey,layout:stationLayout(segments,rect.width,rect.height,cfg)};
   }
   const layout=cachedStationLayout.layout;
+  yardLabelBoxes=paintStationTracks(schematicCtx,station,segments,layout,rect,ratio,
+    {yardPan,yardZoom,yardPreview,yardConflict,yardHeads,yardOrigin,yardEnd,editing:!!yardDraft,yardStraight});
+}
+
+function paintStationTracks(schematicCtx,station,segments,layout,rect,ratio,view={}) {
+  const {yardPan={x:0,y:0},yardZoom=1,yardPreview,yardConflict,yardHeads=[],yardOrigin,yardEnd,editing,yardStraight,highlight}=view;
   schematicCtx.translate(yardPan.x,yardPan.y);schematicCtx.scale(yardZoom,yardZoom);
   const labels=[];
   function addLabel(text,point,dx,dy,color,font,extra={}) {
@@ -1294,6 +1305,7 @@ function drawStationSchematic() {
     if (trackEdges.has(segment.edgeId)) { color = "#51b8d8"; width = 4; priority = 2; }
     if (section?.routeLocked) { color = "#e34b4b"; width = 4.5; priority = 3; }
     if (routeEdges.has(segment.edgeId)) { color = "#55c878"; width = 5.5; priority = 4; }
+    if (highlight?.has(segment.edgeId)) {color="#81dfff";width=5;priority=4;}
     if (yardPreview?.path.includes(segment.edgeId)) {color="#77ccff";width=5;priority=4;}
     if (editingEdges.has(segment.edgeId)) { color = "#d5f8ff"; width = 7; priority = 5; }
     if (routes.some(r=>r.crossingEdges?.includes(segment.edgeId))) { color="#e34b4b"; width=4.5; }
@@ -1344,7 +1356,7 @@ function drawStationSchematic() {
       }
     }
   }
-  if(yardDraft)for(const [id,n] of layout.handles){
+  if(editing)for(const [id,n] of layout.handles){
     schematicCtx.fillStyle=yardStraight?.id===id?"#ffcc6d":"#c3ddff";schematicCtx.fillRect(n.x-3,n.y-3,6,6);
   }
   const directedRoutes=routes.filter(route=>route.phase!=="delay");
@@ -1419,7 +1431,7 @@ function drawStationSchematic() {
       {center:true,hit:{kind:"approach",id:approach.id}});
   }
   schematicCtx.setTransform(ratio,0,0,ratio,0,0);
-  yardLabelBoxes=paintMapLabels(schematicCtx,labels,rect.width,rect.height);
+  return paintMapLabels(schematicCtx,labels,rect.width,rect.height);
 }
 
 function yardPosition(layout,seg,fraction){
@@ -1621,7 +1633,8 @@ function select(kind, item, force = true) {
     document.querySelectorAll(".mode").forEach(button => button.classList.toggle("active", button.dataset.mode === state.mode));
     document.getElementById("modeHint").textContent = state.mode === "signal" ? modeNames.signal : modeNames.inspect;
   } else state.signalDraft = null;
-  if (kind === "line" && !state.session.readOnly) setMode("line");
+  window.LineOverview?.close();
+  if (kind === "line") setMode("inspect");
   else if (state.mode === "line") setMode("inspect");
   state.lineEndpoints = new Set(kind === "line" ? item.endpointIds : []);
   state.selectedLineEdges = new Set(kind === "line" ? item.edgeIds : []);
@@ -1650,21 +1663,18 @@ function focusEdges(edgeIds, spans) {
     .flatMap(segment => spans?.length ? spans.filter(span => span.edgeId === segment.edgeId)
       .flatMap(span => signalSpanPoints(segment,span)) : segment.points || []);
   if (!points.length) return;
+  let minX=Infinity, maxX=-Infinity, minZ=Infinity, maxZ=-Infinity;
+  for(const p of points){minX=Math.min(minX,p.x);maxX=Math.max(maxX,p.x);minZ=Math.min(minZ,p.z);maxZ=Math.max(maxZ,p.z);}
   if ((state.selected?.kind === "signalSection" || state.mode==="operations") && innerWidth <= 760) {
     const rect = shell.getBoundingClientRect();
     const availableHeight = Math.max(120, rect.height - inspector.getBoundingClientRect().height);
-    const minX = Math.min(...points.map(point => point.x)), maxX = Math.max(...points.map(point => point.x));
-    const minZ = Math.min(...points.map(point => point.z)), maxZ = Math.max(...points.map(point => point.z));
     state.view.scale = clamp(Math.min((rect.width - 70) / Math.max(1, maxX - minX), (availableHeight - 50) / Math.max(1, maxZ - minZ)), .02, 100);
     state.view.x = rect.width / 2 - (minX + maxX) / 2 * state.view.scale;
     state.view.y = availableHeight / 2 - (minZ + maxZ) / 2 * state.view.scale;
     draw();
     return;
   }
-  fitBounds(
-    Math.min(...points.map(point => point.x)), Math.min(...points.map(point => point.z)),
-    Math.max(...points.map(point => point.x)), Math.max(...points.map(point => point.z)), 42
-  );
+  fitBounds(minX,minZ,maxX,maxZ,42);
 }
 
 function updateInspector(force) {
@@ -1692,7 +1702,7 @@ function updateInspector(force) {
   if (kind === "train") showTrain(item);
   if (kind === "player") showPlayer(item);
   if (kind === "station") showStationEditor(item);
-  if (kind === "line") showLineEditor(item);
+  if (kind === "line") window.LineOverview.open(item);
   if (kind === "signalSection") showSignalSectionEditor(item);
   if (kind === "emergency") showEmergencyStop(item);
   if (kind === "stationDraft") showStationEditor(item, true);
@@ -2029,6 +2039,11 @@ function showSegment(segment) {
       </div>
       ${section ? `<button class="${section.closed ? "secondary" : "action"}" id="sectionToggle">${section.closed ? "解除区间封锁" : "封锁区间"}</button>` : ""}
     </div>`;
+  for(const line of (state.live.lines||[]).filter(l=>l.edgeIds.includes(segment.edgeId))){
+    const button=document.createElement("button");button.className="secondary wide-action";
+    button.textContent=line.name+" · 线路总览";button.onclick=()=>select("line",line);
+    inspector.firstElementChild.append(button);
+  }
   document.getElementById("sectionToggle")?.addEventListener("click", () => mutate("/api/v1/sections", {
     sectionId: section.id,
     closed: !section.closed,
@@ -2476,6 +2491,7 @@ function setMode(mode) {
     notify("游客模式只能查看服务器数据", true);
     return;
   }
+  window.LineOverview?.close();
   endSignalPick();
   inspector.classList.remove("signal-editor");
   if (state.mode === "line" || mode === "line") {
@@ -2550,6 +2566,10 @@ function hitTest(x, y) {
   }
   if (state.mode === "section" || state.mode === "signal" || state.mode === "inspect") {
     const segment = nearestSegment(x, y, 10);
+    if(state.mode==="inspect" && segment){
+      const lines=(state.live.lines||[]).filter(l=>l.edgeIds.includes(segment.edgeId));
+      if(lines.length===1)return {kind:"line",item:lines[0]};
+    }
     return segment ? { kind: "segment", item: segment } : null;
   }
   return null;

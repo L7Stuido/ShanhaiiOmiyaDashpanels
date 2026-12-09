@@ -382,3 +382,37 @@ dialog button { height: 38px; border: 0; border-radius: 3px; background: var(--r
 .station-schematic header #yardOpen:hover { background: #29814d; }
 .station-schematic header button { flex-shrink: 0; }
 #schematicCanvas { touch-action:none; }
+
+#lineOverview { position:absolute; inset:0; z-index:5; overflow:auto; padding:18px clamp(12px,2vw,28px); background:var(--bg); }
+#lineOverview[hidden] {display:none}
+#lineOverview header {display:flex;gap:8px;align-items:center;border-bottom:1px solid var(--line);padding-bottom:12px}
+#lineOverview header div {margin-right:auto}
+#lineOverview small,#lineOverview label {color:var(--muted);font-size:12px}
+#lineOverview h2 {font-size:21px;margin:2px 0}
+#lineOverview h3 {font-size:14px;margin:16px 0 8px;color:var(--text)}
+#lineMapViewport,#linePlot {overflow:auto;background:#0c1319;border:1px solid var(--line);border-radius:4px}
+#lineMapViewport {max-height:46vh}
+#lineDiagram {position:relative}
+#lineDiagram svg text,#linePlot svg text {font:11px "Segoe UI","Microsoft YaHei UI",sans-serif;fill:#c1ced7}
+#lineOverview .interactive {cursor:pointer}
+.line-yard {position:absolute;width:248px;height:136px;pointer-events:none;border:1px dashed #31444d;border-radius:5px;}
+.line-yard canvas {position:absolute;inset:0;width:248px;height:136px;pointer-events:auto;cursor:pointer}
+.line-yard button {position:absolute;top:-16px;left:8px;z-index:1;pointer-events:auto}
+.line-yard button+button {left:auto;right:8px}
+.line-filters,#lineLinks,.line-legend {display:flex;align-items:end;flex-wrap:wrap;gap:8px}
+.line-filters {margin-bottom:8px}
+.line-filters label {display:grid;gap:4px}
+.line-filters input,.line-filters select,#lineIntervals,#opOverviewLine {min-width:0;max-width:100%;height:30px;border:1px solid var(--line);background:var(--surface-2);color:var(--text);border-radius:3px}
+.line-filters input {width:6em}
+#lineLinks:not(:empty),.line-legend {padding:8px 0}
+.line-legend {padding:8px}
+.line-legend button {border-left:3px solid}
+#lineIntervals { margin:6px 0; }
+#lineSelection,#lineDetail {font-size:13px;line-height:1.6;color:#a7cfdd}
+.workspace:has(#lineOverview:not([hidden])):not(:has(#operationEditor)) {grid-template-columns:var(--panel-left) minmax(0,1fr)}
+.workspace:has(#lineOverview:not([hidden])):not(:has(#operationEditor)) .inspector {display:none}
+@media(max-width:760px){
+  .workspace:has(#lineOverview:not([hidden])):not(:has(#operationEditor)){display:block}
+  .workspace:has(#lineOverview:not([hidden])):has(#operationEditor) #lineOverview{bottom:40%}
+  .workspace:has(#lineOverview:not([hidden])):has(#operationEditor) .inspector.open{top:auto;bottom:0;left:0;width:100%;height:40%;max-height:40%}
+}

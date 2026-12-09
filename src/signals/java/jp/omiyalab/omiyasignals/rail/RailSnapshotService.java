@@ -215,7 +215,7 @@ public class RailSnapshotService {
             output.add(new TrackSegmentView(
                 edgeId + "#" + index, edgeId, graph.id.toString(), dimension,
                 group == null ? null : group.toString(), edge.getTrackMaterial().id.toString(), points,
-                RailIds.node(edge.node1), RailIds.node(edge.node2), from / length, to / length
+                RailIds.node(edge.node1), RailIds.node(edge.node2), from / length, to / length, length
             ));
         }
     }
@@ -455,7 +455,8 @@ public class RailSnapshotService {
         String fromNodeId,
         String toNodeId,
         double startFraction,
-        double endFraction
+        double endFraction,
+        double edgeLength
     ) {
     }
 

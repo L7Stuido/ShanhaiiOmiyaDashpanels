@@ -62,6 +62,18 @@
 
     <section class="map-shell" id="mapShell">
       <canvas id="railMap" aria-label="铁路调度地图"></canvas>
+      <section id="lineOverview" hidden aria-label="线路总览">
+        <header><div><small>线路总览</small><h2 id="lineTitle"></h2></div>
+          <button id="lineEdit" class="secondary">编辑线路</button><button id="lineClose" class="secondary">返回地图</button></header>
+        <h3>全线八向图</h3><div id="lineMapViewport"><div id="lineDiagram"></div></div>
+        <div id="lineLinks"></div><select id="lineIntervals" aria-label="信号区间"></select><div id="lineSelection" role="status"></div>
+        <h3>列车运行图</h3><div class="line-filters">
+          <label>里程经由<select id="lineAxis"></select></label>
+          <label>运营日<input id="lineDay" type="number" min="1" step="1"></label>
+          <label>轮次<input id="lineCycle" type="number" min="1" step="1" value="1"></label>
+          <label>车次<select id="lineTrain"></select></label>
+        </div><div id="linePlot"></div><div id="lineDetail" role="status"></div>
+      </section>
       <div class="map-tools" aria-label="地图工具">
         <button id="zoomIn" title="放大" aria-label="放大">+</button>
         <button id="zoomOut" title="缩小" aria-label="缩小">−</button>
@@ -114,5 +126,6 @@
   <script src="/line-coverage.js"></script>
   <script src="/app.js"></script>
   <script src="/railway-timetable.js"></script>
+  <script src="/line-overview.js"></script>
 </body>
 </html>

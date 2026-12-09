@@ -23,6 +23,11 @@ async function until(f,label) {for(let i=0;i<140;i++){const value=await f();if(v
     await ready();
     await until(()=>evaluate('state.live.stations?.some(s=>s.name==="browser-yard")'),'fixture station');
     await until(()=>evaluate('state.topology.junctions.some(j=>j.routes.length===2) && state.live.signalSections?.length>=2'),'turnout with signal intervals');
+    if (process.argv.includes("--line-overview")) {
+      await require("./line-overview-trial.cjs")({evaluate,until,call,basedir});
+      await call("Page.reload",{ignoreCache:true});
+      await ready();
+    }
     await evaluate('setMode("operations")');
     await until(()=>evaluate('!!document.querySelector("#opSteps")'),'timetable editor');
     const buttons=()=>evaluate('document.querySelectorAll("#opSteps [data-step]").length');
