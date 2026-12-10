@@ -37,6 +37,7 @@ public final class ModSounds {
     public static final DeferredHolder<SoundEvent, SoundEvent> ABB_LOOP = register("abbloop");
     public static final DeferredHolder<SoundEvent, SoundEvent> ABB_STOP = register("abbstop");
     public static final DeferredHolder<SoundEvent, SoundEvent> ATS_CHIME = register("ats_chime");
+    public static final DeferredHolder<SoundEvent, SoundEvent> ATS_CHIME_END = register("ats_chime_end");
     public static final DeferredHolder<SoundEvent, SoundEvent> ATS_ALARM = register("ats_alarm");
     public static final DeferredHolder<SoundEvent, SoundEvent> ATSWARN_START = register("atswarn_start");
     public static final DeferredHolder<SoundEvent, SoundEvent> ATSWARN_LOOP = register("atswarn_loop");

@@ -22,7 +22,7 @@ public final class AtsSClientAudio {
     public static void tick(AtsSBlockEntity node){
         if(node.isRemoved()){remove(node);return;}
         int mask=switch(node.state()){
-            case IDLE->0;
+            case IDLE->CabAtsAudio.END_CHIME;
             case CHANGE,ACK_TIMEOUT->1;
             default->3;
         };
@@ -35,14 +35,19 @@ public final class AtsSClientAudio {
         if(level==null)return;
         var voice=voices.get(id);
         if(voice!=null && voice.level!=level){voice.stop();voices.remove(id);voice=null;}
+        if(mask==0){
+            if(voice!=null){voice.stop();voices.remove(id);}
+            return;
+        }
+        if(mask==CabAtsAudio.END_CHIME && (voice==null || voice.chime==null))return;
         if(voice==null){
-            if(mask==0)return;
             voice=new Voice(level);voices.put(id,voice);
         }
         voice.anchor=anchor;voice.tick=level.getGameTime();
+        voice.cancelEnding();
         voice.chime=voice.set(voice.chime,(mask&1)!=0,ModSounds.ATS_CHIME.get());
         voice.alarm=voice.set(voice.alarm,(mask&2)!=0,ModSounds.ATS_ALARM.get());
-        if(mask==0)voices.remove(id);
+        if(mask==CabAtsAudio.END_CHIME)voice.ending=voice.play(ModSounds.ATS_CHIME_END.get(),false);
     }
     @SubscribeEvent public static void clientTick(ClientTickEvent.Post event){
         var level=Minecraft.getInstance().level;
@@ -56,26 +61,35 @@ public final class AtsSClientAudio {
         final ClientLevel level;
         BlockPos anchor;
         long tick;
-        Loop chime,alarm;
+        Track chime,alarm,ending;
         Voice(ClientLevel level){this.level=level;}
-        Loop set(Loop loop,boolean on,SoundEvent event){
+        Track set(Track loop,boolean on,SoundEvent event){
             if(!on){if(loop!=null)loop.release=true;return null;}
             // Sable can substitute a moving delegate, so SoundManager.isActive(original)
             // does not identify this loop. Its own tick also detects a sound-engine reload.
             if(loop!=null && !loop.isStopped() && level.getGameTime()-loop.lastSoundTick<30)return loop;
             if(loop!=null)loop.release=true;
-            var sound=new Loop(this,event);Minecraft.getInstance().getSoundManager().play(sound);return sound;
+            return play(event,true);
         }
-        void stop(){if(chime!=null)chime.release=true;if(alarm!=null)alarm.release=true;}
+        Track play(SoundEvent event,boolean looping){
+            var sound=new Track(this,event,looping);
+            Minecraft.getInstance().getSoundManager().play(sound);
+            return sound;
+        }
+        void cancelEnding(){
+            if(ending!=null){ending.cancel();ending=null;}
+        }
+        void stop(){cancelEnding();if(chime!=null)chime.release=true;if(alarm!=null)alarm.release=true;}
     }
-    private static final class Loop extends AbstractTickableSoundInstance {
+    private static final class Track extends AbstractTickableSoundInstance {
         final Voice voice;
         boolean release;
         long lastSoundTick;
-        Loop(Voice voice,SoundEvent event){
+        Track(Voice voice,SoundEvent event,boolean looping){
             super(event,SoundSource.BLOCKS,SoundInstance.createUnseededRandom());
-            this.voice=voice;lastSoundTick=voice.level.getGameTime();looping=true;delay=0;volume=.8f;position();
+            this.voice=voice;lastSoundTick=voice.level.getGameTime();this.looping=looping;delay=0;volume=.8f;position();
         }
+        void cancel(){stop();}
         void position(){x=voice.anchor.getX()+.5;y=voice.anchor.getY()+.5;z=voice.anchor.getZ()+.5;}
         @Override public void tick(){
             if(Minecraft.getInstance().level!=voice.level){stop();return;}

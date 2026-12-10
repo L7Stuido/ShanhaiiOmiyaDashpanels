@@ -263,8 +263,10 @@ public final class TrainControlNetwork {
             var allCars=component.stream().map(vehicles::get).filter(Objects::nonNull).toList();
             if (!duplicate) synchronizeTrainNumbers(allCars,sourceController);
             var connected=allCars.stream().filter(v->v.isolated.isEmpty()).toList();
+            boolean audibleCab = armed && sourceController != null && sourceController.atsEnabled() && sourceController.internalAts();
+            boolean wasSounding = audibleCab && sourceController.protection.soundMask() != 0;
             updateAts(level,armed?sourceController:null,sourceModules,connected,allCars,component.size()==allCars.size());
-            if(armed && sourceController!=null && sourceController.atsEnabled() && sourceController.internalAts() && sourceController.protection.soundMask()!=0){
+            if (audibleCab && (wasSounding || sourceController.protection.soundMask() != 0)) {
                 var id=connected.stream().flatMap(car->car.controllers.stream()).map(d->((ModuleIdentity)(Object)d).moduleId())
                         .min(UUID::compareTo).orElseThrow();
                 atsAudio.put(id,sourceController);

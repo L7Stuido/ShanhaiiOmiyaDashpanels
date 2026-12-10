@@ -99,6 +99,10 @@
     "subtitle": "subtitles.railbrakes.ats_chime",
     "sounds": [{"name":"railbrakes:ats_chime","preload":true}]
   },
+  "ats_chime_end": {
+    "subtitle": "subtitles.railbrakes.ats_chime",
+    "sounds": [{"name":"railbrakes:ats_chime_end","preload":true}]
+  },
   "ats_alarm": {
     "subtitle": "subtitles.railbrakes.ats_alarm",
     "sounds": [{"name":"railbrakes:ats_alarm","preload":true}]
