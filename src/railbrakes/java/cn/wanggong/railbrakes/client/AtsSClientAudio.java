@@ -1,57 +1,88 @@
 package cn.wanggong.railbrakes.client;
 
+import java.util.*;
 import cn.wanggong.railbrakes.blockentity.AtsSBlockEntity;
 import cn.wanggong.railbrakes.registry.ModSounds;
-import dev.ryanhcode.sable.Sable;
-import dev.ryanhcode.sable.sublevel.ClientSubLevel;
+import com.shanhaii.dashpanels.reverser.content.CabAtsAudio;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.resources.sounds.AbstractTickableSoundInstance;
-import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.client.resources.sounds.SoundInstance;
+import net.minecraft.core.BlockPos;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
-import org.joml.Vector3d;
-import java.util.IdentityHashMap;
-import java.util.Map;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
 
-/** Client-side gap-free-ish transition playback for ATS-S. */
+@EventBusSubscriber(modid="railbrakes",value=Dist.CLIENT)
 public final class AtsSClientAudio {
-    private static final Map<AtsSBlockEntity, Audio> AUDIO = new IdentityHashMap<>();
-    private AtsSClientAudio() { }
-    public static void tick(final AtsSBlockEntity node) { if (node.isRemoved()) { remove(node); return; } AUDIO.computeIfAbsent(node, n -> new Audio()).update(node); }
-    public static void remove(final AtsSBlockEntity node) { final Audio audio = AUDIO.remove(node); if (audio != null) audio.stop(); }
-    private static Vector3d pos(final AtsSBlockEntity node) {
-        final Vector3d p = new Vector3d(node.getBlockPos().getX() + .5, node.getBlockPos().getY() + .5, node.getBlockPos().getZ() + .5);
-        if (Sable.HELPER.getContainingClient(node) instanceof ClientSubLevel sub) sub.renderPose().transformPosition(p);
-        return p;
+    private static final Map<Object,Voice> voices=new HashMap<>();
+    public static void tick(AtsSBlockEntity node){
+        if(node.isRemoved()){remove(node);return;}
+        int mask=switch(node.state()){
+            case IDLE->0;
+            case CHANGE,ACK_TIMEOUT->1;
+            default->3;
+        };
+        update(node,node.getBlockPos(),mask);
     }
-    private static void one(final AtsSBlockEntity node, final SoundEvent sound, final float volume) {
-        final Vector3d p = pos(node); Minecraft.getInstance().getSoundManager().play(new SimpleSoundInstance(sound, SoundSource.BLOCKS, volume, 1, SoundInstance.createUnseededRandom(), p.x, p.y, p.z));
-    }
-    private static final class Audio {
-        private AtsSBlockEntity.State state = AtsSBlockEntity.State.IDLE;
-        private Loop loop;
-        void update(final AtsSBlockEntity node) {
-            final AtsSBlockEntity.State next = node.state(); if (next == state) return;
-            final boolean keepInitialLoop = loop != null
-                    && (next == AtsSBlockEntity.State.WINDOW || next == AtsSBlockEntity.State.TIMEOUT)
-                    && (state == AtsSBlockEntity.State.INITIAL || state == AtsSBlockEntity.State.WINDOW || state == AtsSBlockEntity.State.TIMEOUT);
-            if (!keepInitialLoop && loop != null) { loop.cancel(); Minecraft.getInstance().getSoundManager().stop(loop); loop = null; }
-            if (next == AtsSBlockEntity.State.INITIAL && state == AtsSBlockEntity.State.IDLE) { one(node, ModSounds.ATSWARN_START.get(), .95f); loop = play(node, ModSounds.ATSWARN_LOOP.get(), 30, false); }
-            else if (next == AtsSBlockEntity.State.CHANGE) { one(node, ModSounds.ATSWARN_CHANGE.get(), .95f); loop = play(node, ModSounds.ATSWARN_LOOP2.get(), 18, true); }
-            else if (next == AtsSBlockEntity.State.IDLE && state == AtsSBlockEntity.State.CHANGE) one(node, ModSounds.ATSWARN_STOP.get(), .9f);
-            state = next;
+    public static void cab(CabAtsAudio.Sound packet){update(packet.source(),packet.anchor(),packet.mask());}
+    public static void remove(AtsSBlockEntity node){update(node,node.getBlockPos(),0);}
+    private static void update(Object id, BlockPos anchor,int mask){
+        var level=Minecraft.getInstance().level;
+        if(level==null)return;
+        var voice=voices.get(id);
+        if(voice!=null && voice.level!=level){voice.stop();voices.remove(id);voice=null;}
+        if(voice==null){
+            if(mask==0)return;
+            voice=new Voice(level);voices.put(id,voice);
         }
-        Loop play(final AtsSBlockEntity node, final SoundEvent sound, final int delay, final boolean second) { final Loop l = new Loop(node, sound, second); Minecraft.getInstance().getSoundManager().playDelayed(l, delay); return l; }
-        void stop() { if (loop != null) { loop.cancel(); Minecraft.getInstance().getSoundManager().stop(loop); loop = null; } }
+        voice.anchor=anchor;voice.tick=level.getGameTime();
+        voice.chime=voice.set(voice.chime,(mask&1)!=0,ModSounds.ATS_CHIME.get());
+        voice.alarm=voice.set(voice.alarm,(mask&2)!=0,ModSounds.ATS_ALARM.get());
+        if(mask==0)voices.remove(id);
+    }
+    @SubscribeEvent public static void clientTick(ClientTickEvent.Post event){
+        var level=Minecraft.getInstance().level;
+        voices.entrySet().removeIf(entry->{
+            var v=entry.getValue();
+            if(v.level==level && level.getGameTime()-v.tick<=60)return false;
+            v.stop();return true;
+        });
+    }
+    private static final class Voice {
+        final ClientLevel level;
+        BlockPos anchor;
+        long tick;
+        Loop chime,alarm;
+        Voice(ClientLevel level){this.level=level;}
+        Loop set(Loop loop,boolean on,SoundEvent event){
+            if(!on){if(loop!=null)loop.release=true;return null;}
+            // Sable can substitute a moving delegate, so SoundManager.isActive(original)
+            // does not identify this loop. Its own tick also detects a sound-engine reload.
+            if(loop!=null && !loop.isStopped() && level.getGameTime()-loop.lastSoundTick<30)return loop;
+            if(loop!=null)loop.release=true;
+            var sound=new Loop(this,event);Minecraft.getInstance().getSoundManager().play(sound);return sound;
+        }
+        void stop(){if(chime!=null)chime.release=true;if(alarm!=null)alarm.release=true;}
     }
     private static final class Loop extends AbstractTickableSoundInstance {
-        private final AtsSBlockEntity node;
-        private final boolean second;
-        Loop(final AtsSBlockEntity node, final SoundEvent sound, final boolean second) { super(sound, SoundSource.BLOCKS, SoundInstance.createUnseededRandom()); this.node = node; this.second = second; looping = true; attenuation = Attenuation.LINEAR; volume = .8f; updatePos(); }
-        @Override public boolean canPlaySound() { return !isStopped() && !node.isRemoved() && (second ? node.state() == AtsSBlockEntity.State.CHANGE : node.state() == AtsSBlockEntity.State.INITIAL || node.state() == AtsSBlockEntity.State.WINDOW || node.state() == AtsSBlockEntity.State.TIMEOUT); }
-        @Override public void tick() { if (!canPlaySound()) stop(); else updatePos(); }
-        void cancel() { stop(); }
-        private void updatePos() { final Vector3d p = pos(node); x = p.x; y = p.y; z = p.z; }
+        final Voice voice;
+        boolean release;
+        long lastSoundTick;
+        Loop(Voice voice,SoundEvent event){
+            super(event,SoundSource.BLOCKS,SoundInstance.createUnseededRandom());
+            this.voice=voice;lastSoundTick=voice.level.getGameTime();looping=true;delay=0;volume=.8f;position();
+        }
+        void position(){x=voice.anchor.getX()+.5;y=voice.anchor.getY()+.5;z=voice.anchor.getZ()+.5;}
+        @Override public void tick(){
+            if(Minecraft.getInstance().level!=voice.level){stop();return;}
+            lastSoundTick=voice.level.getGameTime();
+            if(release){volume*=.22f;if(volume<.035f)stop();}
+            // Keep the source in plot space: Sable wraps moving tickable sounds on playback.
+            position();
+        }
     }
 }

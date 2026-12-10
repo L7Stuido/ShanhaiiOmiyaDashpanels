@@ -57,6 +57,7 @@ public class ReverserAddon {
         modEventBus.addListener(com.shanhaii.dashpanels.reverser.content.PanelNamePackets::register);
         NeoForge.EVENT_BUS.addListener(com.shanhaii.omiyadashpanels.cab.SeatBindingCableItem::interact);
         modEventBus.addListener(com.shanhaii.dashpanels.reverser.content.TrainControlPackets::register);
+        modEventBus.addListener(com.shanhaii.dashpanels.reverser.content.CabAtsAudio::register);
         modEventBus.addListener(com.shanhaii.dashpanels.reverser.content.TrainDynamicsPackets::register);
         modEventBus.addListener(com.shanhaii.dashpanels.reverser.traction.TractionPackets::register);
         NeoForge.EVENT_BUS.addListener(com.shanhaii.omiyadashpanels.controls.ControlSessions::tick);

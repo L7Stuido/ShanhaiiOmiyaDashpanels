@@ -216,19 +216,20 @@ public final class DriveValidationSmoke {
         check(ats.remaining()==0&&ats.cutTraction(),"stationary red takeover holds traction without a warning");
         ats.tick(true,green,true,false,true,false,false,false,false);
         ats.tick(true,red,true,false,true,false,false,false,false);
-        check(ats.remaining()==40,"same-section downgrade starts a forty tick warning");
-        for(int i=0;i<40;i++)ats.tick(true,red,true,false,true,i==3,false,false,false);
-        check(ats.remaining()==100,"early confirm does not acknowledge the subsequent window");
-        for(int i=1;i<=100;i++){
-            var next=new jp.omiyalab.omiyasignals.SignalRuntimeAccess.TrainSignal("R"+i,9);
-            ats.tick(true,next,true,false,true,false,false,false,false);
-            check(ats.tripped()==(i==100),"subsequent restrictive sections cannot extend the confirmation deadline");
-        }
+        check(ats.remaining()>0 && ats.remaining()<=100,"immediate five-second warning");
+        ats.tick(true,red,true,false,true,true,false,false,false);
+        check(ats.remaining()==0 && !ats.tripped(),"confirm during the first second");
+        ats.tick(true,red,false,false,true,false,true,true,false);
+        ats.tick(true,green,true,false,true,false,false,false,false);
+        ats.tick(true,red,true,false,true,false,false,false,false);
+        var expired=ats.save();expired.putLong("deadline",System.currentTimeMillis()-1);ats.load(expired);
+        ats.tick(true,red,true,false,true,false,false,false,false);
+        check(ats.tripped(),"five real seconds without acknowledgement trip the cab");
         var saved=ats.save();ats=new com.shanhaii.dashpanels.reverser.content.CabAtsProtection();ats.load(saved);
         check(ats.switchOff() && !ats.cutTraction() && !ats.tripped() && ats.remaining()==0,
                 "switching off releases a tripped cab without an ATS reset");
         ats.tick(true,red,true,false,true,false,false,false,false);
-        check(ats.remaining()==40 && ats.switchOff() && !ats.cutTraction(),
+        check(ats.remaining()>0 && ats.switchOff() && !ats.cutTraction(),
                 "rearming starts a fresh warning and power off cancels it");
         ats.load(saved);
         ats.tick(true,red,false,false,true,true,false,true,false);

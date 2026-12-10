@@ -262,6 +262,7 @@ public final class RailBrakesClientEvents {
                 AirBrakeBlockEntity.installClientAudioHooks(AirBrakeClientAudio::tick, AirBrakeClientAudio::remove);
                 BpConnectorBlockEntity.installClientAudioHooks(BpConnectorClientAudio::tick, BpConnectorClientAudio::remove);
                 HbBlockEntity.installClientAudioHooks(HbClientAudio::tick, HbClientAudio::remove);
+                com.shanhaii.dashpanels.reverser.content.CabAtsAudio.receive=AtsSClientAudio::cab;
                 AtsSBlockEntity.installClientAudioHooks(AtsSClientAudio::tick, AtsSClientAudio::remove);
                 WhistleBlockEntity.installClientAudioHooks(WhistleClientAudio::tick, WhistleClientAudio::remove);
             });

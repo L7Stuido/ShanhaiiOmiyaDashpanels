@@ -73,6 +73,8 @@
   "subtitles.railbrakes.abbstart": "HB ABB启动",
   "subtitles.railbrakes.abbloop": "HB ABB运转",
   "subtitles.railbrakes.abbstop": "HB ABB停止",
+  "subtitles.railbrakes.ats_chime": "ATS 叮咚铃",
+  "subtitles.railbrakes.ats_alarm": "ATS 闹铃",
   "subtitles.railbrakes.atswarn_start": "ATS-S警告开始",
   "subtitles.railbrakes.atswarn_loop": "ATS-S警告",
   "subtitles.railbrakes.atswarn_change": "ATS-S警告切换",

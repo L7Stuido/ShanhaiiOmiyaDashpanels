@@ -95,6 +95,14 @@
     "subtitle": "subtitles.railbrakes.abbstop",
     "sounds": [{"name": "railbrakes:abbstop", "preload": true}]
   },
+  "ats_chime": {
+    "subtitle": "subtitles.railbrakes.ats_chime",
+    "sounds": [{"name":"railbrakes:ats_chime","preload":true}]
+  },
+  "ats_alarm": {
+    "subtitle": "subtitles.railbrakes.ats_alarm",
+    "sounds": [{"name":"railbrakes:ats_alarm","preload":true}]
+  },
   "atswarn_start": {
     "subtitle": "subtitles.railbrakes.atswarn_start",
     "sounds": [{"name": "railbrakes:atswarn_start", "preload": true}]

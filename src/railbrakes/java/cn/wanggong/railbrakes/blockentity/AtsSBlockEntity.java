@@ -18,12 +18,13 @@ import java.util.Set;
 
 /** ATS-S pulse state machine: initial warning, five-second acknowledgement window, then alarm output. */
 public final class AtsSBlockEntity extends PneumaticEndpointBlockEntity {
-    public enum State { IDLE, INITIAL, WINDOW, TIMEOUT, CHANGE }
+    public enum State { IDLE, INITIAL, WINDOW, TIMEOUT, CHANGE, ACK_TIMEOUT }
     private static final Object LOCK = new Object();
     private static final Set<AtsSBlockEntity> INSTANCES =
             Collections.newSetFromMap(new IdentityHashMap<>());
     private State state = State.IDLE;
-    private int ticks;
+    private int ticks; // Migration from tick-based warnings.
+    private long deadline;
     private boolean previousSignal;
 
     public AtsSBlockEntity(final BlockPos pos, final BlockState blockState) {
@@ -46,34 +47,25 @@ public final class AtsSBlockEntity extends PneumaticEndpointBlockEntity {
                 || level.getBestNeighborSignal(pos) > 0;
         final boolean pulse = signal && !node.previousSignal;
         node.previousSignal = signal;
-        if (pulse) node.onPulse();
-        if (node.state == State.INITIAL || node.state == State.WINDOW) {
-            node.ticks++;
-            if (node.state == State.INITIAL && node.ticks >= 40) {
-                node.state = State.WINDOW;
-                node.ticks = 0;
-                node.sync();
-                AtsSOutputBlockEntity.notifyFor(node);
-            } else if (node.state == State.WINDOW && node.ticks >= 100) {
-                node.state = State.TIMEOUT;
-                node.ticks = 0;
-                node.sync();
-                AtsSOutputBlockEntity.notifyFor(node);
+        long now=System.currentTimeMillis();
+        if(node.state==State.INITIAL || node.state==State.WINDOW){
+            if(node.deadline==0)node.deadline=now+Math.clamp(100-node.ticks,1,100)*50L;
+            if(now>=node.deadline)node.transition(State.TIMEOUT);
+        }
+        if(pulse){
+            switch(node.state){
+                case IDLE -> {node.deadline=now+5000;node.transition(State.WINDOW);}
+                case INITIAL,WINDOW -> node.transition(State.CHANGE);
+                case TIMEOUT -> node.transition(State.ACK_TIMEOUT);
+                case CHANGE,ACK_TIMEOUT -> node.transition(State.IDLE);
             }
         }
     }
-
-    private void onPulse() {
-        switch (state) {
-            case IDLE -> { state = State.INITIAL; ticks = 0; sync(); AtsSOutputBlockEntity.notifyFor(this); }
-            case WINDOW -> { state = State.CHANGE; ticks = 0; sync(); AtsSOutputBlockEntity.notifyFor(this); }
-            case TIMEOUT, CHANGE -> { state = State.IDLE; ticks = 0; sync(); AtsSOutputBlockEntity.notifyFor(this); }
-            default -> { }
-        }
+    private void transition(State next){
+        state=next;ticks=0;setChanged();sync();AtsSOutputBlockEntity.notifyFor(this);
     }
-
     public State state() { return state; }
-    public boolean isTimeout() { return state == State.TIMEOUT; }
+    public boolean isTimeout() { return state == State.TIMEOUT || state == State.ACK_TIMEOUT; }
 
     public static int outputSignal(final Level level, final BlockPos pos) {
         if (level == null) return 0;
@@ -119,11 +111,11 @@ public final class AtsSBlockEntity extends PneumaticEndpointBlockEntity {
     @Override public ClientboundBlockEntityDataPacket getUpdatePacket() { return ClientboundBlockEntityDataPacket.create(this); }
     @Override public CompoundTag getUpdateTag(final HolderLookup.Provider registries) { return saveWithoutMetadata(registries); }
     @Override protected void saveAdditional(final CompoundTag tag, final HolderLookup.Provider registries) {
-        super.saveAdditional(tag, registries); tag.putString("state", state.name()); tag.putInt("ticks", ticks); tag.putBoolean("previous_signal", previousSignal);
+        super.saveAdditional(tag, registries); tag.putString("state", state.name()); tag.putLong("deadline",deadline);tag.putInt("ticks", ticks); tag.putBoolean("previous_signal", previousSignal);
     }
     @Override protected void loadAdditional(final CompoundTag tag, final HolderLookup.Provider registries) {
         super.loadAdditional(tag, registries);
         try { state = State.valueOf(tag.getString("state")); } catch (IllegalArgumentException ignored) { state = State.IDLE; }
-        ticks = tag.getInt("ticks"); previousSignal = tag.getBoolean("previous_signal");
+        deadline=tag.getLong("deadline");ticks = tag.getInt("ticks"); previousSignal = tag.getBoolean("previous_signal");
     }
 }

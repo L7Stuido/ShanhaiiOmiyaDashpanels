@@ -110,7 +110,8 @@ public final class ManualTimetable {
             if (jp.omiyalab.omiyasignals.SignalRuntimeAccess.provider().withinOneSection(path,
                     p.position()/p.edge().getLength(),stop.position())) {
                 var station = stop.stationId()==null ? null : DispatchSavedData.get(cab.parentBlockEntity.getLevel().getServer()).getStation(stop.stationId());
-                cab.protection.approachingStop(station==null ? stop.station() : station.name());
+                cab.protection.approachingStop(station==null ? stop.station() : station.name(),stop.stationId(),stop.trackId(),
+                        stop.edgeId(),stop.edgeId().startsWith(stop.fromNodeId()+"~")?stop.position():1-stop.position(),segment.edge().getLength());
                 cab.parentBlockEntity.setChanged();
                 run.warnedStop=action;
                 ops.setDirty();

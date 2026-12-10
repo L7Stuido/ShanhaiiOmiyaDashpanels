@@ -30,7 +30,7 @@ class DeskDisplayTest {
         assertTrue(a.notice(yellow,true,true,false).text().contains("横滨"));
         var callOn=new TrainSignal("a",6,"A01");
         a.tick(true,callOn,false,false,true,true,false,true,false);
-        assertFalse(a.notice(callOn,true,true,false).flash());assertTrue(a.notice(callOn,true,true,false).text().contains("A01"));
+        assertTrue(a.notice(callOn,true,true,false).flash());assertTrue(a.notice(callOn,true,true,false).text().contains("A01"));
         assertTrue(a.notice(callOn,true,true,true).flash());
     }
 }

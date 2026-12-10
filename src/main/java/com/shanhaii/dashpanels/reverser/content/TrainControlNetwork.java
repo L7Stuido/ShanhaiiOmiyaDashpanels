@@ -204,6 +204,7 @@ public final class TrainControlNetwork {
         }
         com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.synchronizeControllers(
                 vehicles.values().stream().flatMap(v->v.controllers.stream()).toList());
+        var atsAudio = new HashMap<UUID,TrainControlModule>();
         Set<Module> nextDriven = Collections.newSetFromMap(new IdentityHashMap<>());
         Map<TrainControlModule, View> nextViews = new IdentityHashMap<>();
         var cables=CableNetworkManager.get(level).getNetwork();
@@ -263,6 +264,11 @@ public final class TrainControlNetwork {
             if (!duplicate) synchronizeTrainNumbers(allCars,sourceController);
             var connected=allCars.stream().filter(v->v.isolated.isEmpty()).toList();
             updateAts(level,armed?sourceController:null,sourceModules,connected,allCars,component.size()==allCars.size());
+            if(armed && sourceController!=null && sourceController.atsEnabled() && sourceController.internalAts() && sourceController.protection.soundMask()!=0){
+                var id=connected.stream().flatMap(car->car.controllers.stream()).map(d->((ModuleIdentity)(Object)d).moduleId())
+                        .min(UUID::compareTo).orElseThrow();
+                atsAudio.put(id,sourceController);
+            }
             for(String vehicleId:component){
                 var vehicle=vehicles.get(vehicleId);
                 if(vehicle!=null&&!vehicle.isolated.isEmpty())updateAts(level,null,List.of(),List.of(vehicle),List.of(vehicle),true);
@@ -450,6 +456,7 @@ public final class TrainControlNetwork {
                 if (!modeSelectors.contains(old)) releaseReceiver(old);
             }
         }
+        CabAtsAudio.sync(level,atsAudio);
         DRIVEN.put(level, nextDriven);
         VIEWS.put(level, nextViews);
         com.shanhaii.omiyadashpanels.cab.DeskDisplaySync.tick(level, nextViews);
@@ -517,13 +524,9 @@ public final class TrainControlNetwork {
         boolean moving=lead!=null && lead.automatic()
                 ? !com.shanhaii.omiyadashpanels.operations.RailwayOperations.stopped(speed) : speed>=.05;
         boolean applied=enabled && observeBrakeHandles(lead, handles);
-        if(protection.tick(enabled,signal,moving,bypass,located,confirm,reset,stopped,consist.stream().flatMap(v->v.controllers.stream()).anyMatch(TrainControlModule::emergencyInput),applied,speed*3.6))
+        if(protection.tick(enabled,signal,moving,bypass,located,confirm,reset,stopped,consist.stream().flatMap(v->v.controllers.stream()).anyMatch(TrainControlModule::emergencyInput),applied,speed*3.6,
+                reset && leadBody!=null && com.shanhaii.omiyadashpanels.operations.RailwayOperations.stopped(speed) && protection.atStopTarget(level,physical),System.currentTimeMillis()))
             desk.parentBlockEntity.setChanged();
-        if (enabled && protection.takeChime()) {
-            var point = CouplingPanels.worldPoint(lead);
-            level.playSound(null,point.x,point.y,point.z,cn.wanggong.railbrakes.registry.ModSounds.ATSWARN_START.get(),
-                    net.minecraft.sounds.SoundSource.BLOCKS,1,1);
-        }
         for(var c:desks)if(c!=desk&&c.protection.copyFrom(protection))c.parentBlockEntity.setChanged();
     }
     private static boolean applyAutomaticDoor(DoorControls.AutomaticCommand command,Module module,int alignment,

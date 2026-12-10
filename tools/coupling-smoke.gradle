@@ -11,6 +11,7 @@ sourceSets {
         if (providers.gradleProperty('vehiclePreview').isPresent()) java.include '**/VehiclePreview.java'
         if (providers.gradleProperty('vehiclePackPreview').isPresent()) java.include '**/VehiclePackPreview.java'
         if (providers.gradleProperty('doorBlueprints').isPresent()) java.include '**/DoorConsistTrial.java'
+        if (providers.gradleProperty('atsAudioTrial').isPresent()) java.include '**/AtsAudioTrial.java'
         if (providers.gradleProperty('deskDisplayTrial').isPresent()) java.include '**/DeskDisplayTrial.java'
         if (providers.gradleProperty('threeStationTrial').isPresent()) java.include '**/ThreeStationTrial.java', '**/PlatformDoorTrial.java'
         if (providers.gradleProperty('atsCouplingTrial').isPresent()) java.include '**/AtsCouplingTrial.java','**/ThreeStationTrial.java','**/PlatformDoorTrial.java'
@@ -110,6 +111,7 @@ if (providers.gradleProperty('hudPreview').isPresent()) {
             type = 'client'
             sourceSet = sourceSets.couplingSmoke
             gameDirectory = project.file(providers.gradleProperty('hudRunDirectory').getOrElse('build/hud-preview-run'))
+            if (providers.gradleProperty('atsAudioTrial').isPresent()) systemProperty 'atsAudioTrial','true'
             if (providers.gradleProperty('deskDisplayTrial').isPresent()) systemProperty 'deskDisplayTrial','true'
             if (providers.gradleProperty('yardCabTrial').isPresent()) systemProperty 'yardCabTrial','true'
             if (providers.gradleProperty('waysideNight').isPresent()) systemProperty 'waysideNight','true'
