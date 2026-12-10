@@ -20,11 +20,12 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.sound.PlaySoundSourceEvent;
+import net.neoforged.neoforge.client.event.sound.PlayStreamingSourceEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 @EventBusSubscriber(modid="coupling_smoke",value=Dist.CLIENT)
 public final class AtsAudioTrial {
-    private static final List<SoundInstance> chimes=new CopyOnWriteArrayList<>(),alarms=new CopyOnWriteArrayList<>(),endings=new CopyOnWriteArrayList<>();
+    private static final List<SoundInstance> chimes=new CopyOnWriteArrayList<>(),alarms=new CopyOnWriteArrayList<>();
     private static final UUID source=UUID.randomUUID();
     private static int ticks,stage;
     private static long start=System.currentTimeMillis();
@@ -32,11 +33,14 @@ public final class AtsAudioTrial {
     @SubscribeEvent public static void played(PlaySoundSourceEvent event){
         if(!Boolean.getBoolean("atsAudioTrial"))return;
         var sound=event.getSound();String id=sound.getLocation().toString();
-        if(id.equals("railbrakes:ats_chime"))chimes.add(sound);
         if(id.equals("railbrakes:ats_alarm"))alarms.add(sound);
-        if(id.equals("railbrakes:ats_chime_end"))endings.add(sound);
+        expect(!id.equals("railbrakes:ats_chime_end"),"ending must use the original channel");
     }
-    private static void expect(boolean value,String label){if(!value)throw new AssertionError(label+" chimes="+chimes.size()+" alarms="+alarms.size()+" endings="+endings.size());}
+    @SubscribeEvent public static void streaming(PlayStreamingSourceEvent event){
+        if(Boolean.getBoolean("atsAudioTrial") && event.getSound().getLocation().toString().equals("railbrakes:ats_chime"))
+            chimes.add(event.getSound());
+    }
+    private static void expect(boolean value,String label){if(!value)throw new AssertionError(label+" chimes="+chimes.size()+" alarms="+alarms.size());}
     @SubscribeEvent public static void tick(ClientTickEvent.Post e){
         if(!Boolean.getBoolean("atsAudioTrial"))return;
         var mc=Minecraft.getInstance();
@@ -60,17 +64,18 @@ public final class AtsAudioTrial {
             server.execute(()->PacketDistributor.sendToPlayer(server.getPlayerList().getPlayer(id),new CabAtsAudio.Sound(source,pos,mask)));
         }
         var sm=mc.getSoundManager();
-        if(ticks==65){expect(chimes.size()==1&&alarms.size()==1&&endings.isEmpty()&&sm.isActive(chimes.getFirst())&&!sm.isActive(alarms.getFirst()),"cab confirm leaves original chime");}
+        if(ticks==65){expect(chimes.size()==1&&alarms.size()==1&&sm.isActive(chimes.getFirst())&&!sm.isActive(alarms.getFirst()),"cab confirm leaves original chime");}
         if(ticks==103){expect(chimes.size()==1&&alarms.size()==2&&sm.isActive(chimes.getFirst()),"cab red escalation");}
-        if(ticks==133){expect(!sm.isActive(chimes.getFirst())&&endings.size()==1&&!endings.getFirst().isLooping(),"cab reset plays a single ending");server.execute(()->server.overworld().setBlockAndUpdate(pos,ModBlocks.ATS_S.get().defaultBlockState()));}
+        if(ticks==118)expect(chimes.size()==1&&sm.isActive(chimes.getFirst()),"cab reset rings out on the original channel");
+        if(ticks==133)server.execute(()->server.overworld().setBlockAndUpdate(pos,ModBlocks.ATS_S.get().defaultBlockState()));
         if(ticks==145||ticks==173||ticks==208)server.execute(()->server.overworld().setBlockAndUpdate(pos.east(),Blocks.REDSTONE_BLOCK.defaultBlockState()));
         if(ticks==155||ticks==183||ticks==218)server.execute(()->server.overworld().setBlockAndUpdate(pos.east(),Blocks.AIR.defaultBlockState()));
-        if(ticks==197)expect(chimes.size()==2&&alarms.size()==3&&endings.size()==1&&!sm.isActive(endings.getFirst())&&sm.isActive(chimes.getLast())&&!sm.isActive(alarms.getLast()),"block confirm leaves original chime");
-        if(ticks==233)expect(!sm.isActive(chimes.getLast())&&endings.size()==2&&!endings.getLast().isLooping(),"block reset plays a single ending");
-        if(ticks==265)expect(endings.size()==3&&((TickableSoundInstance)endings.getLast()).isStopped()&&sm.isActive(chimes.getLast()),"new warning cancels pending ending");
+        if(ticks==197)expect(chimes.size()==2&&alarms.size()==3&&!sm.isActive(chimes.getFirst())&&sm.isActive(chimes.getLast())&&!sm.isActive(alarms.getLast()),"block confirm leaves original chime");
+        if(ticks==216)expect(chimes.size()==2&&sm.isActive(chimes.getLast()),"block reset rings out on the original channel");
+        if(ticks==265)expect(chimes.size()==4&&!sm.isActive(chimes.get(1))&&((TickableSoundInstance)chimes.get(2)).isStopped()&&sm.isActive(chimes.getLast()),"new warning cancels pending ending");
         if(ticks==301){
-            expect(endings.size()==3&&!sm.isActive(chimes.getLast())&&!sm.isActive(alarms.getLast()),"silencing cab has no ending");
-            System.out.println("ATS_AUDIO_VERIFIED confirm_continuity cab_and_block_ending_once retrigger_cancels silent_removal");stage++;mc.stop();
+            expect(chimes.size()==4&&!sm.isActive(chimes.getLast())&&!sm.isActive(alarms.getLast()),"silencing cab has no ending");
+            System.out.println("ATS_AUDIO_VERIFIED confirm_continuity cab_and_block_same_stream_through_release retrigger_cancels silent_removal");stage++;mc.stop();
         }
     }
 }

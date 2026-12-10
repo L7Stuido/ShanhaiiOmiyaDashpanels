@@ -97,7 +97,7 @@
   },
   "ats_chime": {
     "subtitle": "subtitles.railbrakes.ats_chime",
-    "sounds": [{"name":"railbrakes:ats_chime","preload":true}]
+    "sounds": [{"name":"railbrakes:ats_chime","stream":true}]
   },
   "ats_chime_end": {
     "subtitle": "subtitles.railbrakes.ats_chime",
