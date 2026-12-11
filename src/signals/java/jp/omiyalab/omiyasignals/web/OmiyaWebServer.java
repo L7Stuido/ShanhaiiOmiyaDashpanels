@@ -47,6 +47,7 @@ import jp.omiyalab.omiyasignals.data.DispatchSavedData;
 import jp.omiyalab.omiyasignals.data.WebAccessSavedData;
 import jp.omiyalab.omiyasignals.model.ActiveStationRoute;
 import jp.omiyalab.omiyasignals.model.RailLine;
+import jp.omiyalab.omiyasignals.model.LineLayout;
 import jp.omiyalab.omiyasignals.model.StationApproach;
 import jp.omiyalab.omiyasignals.model.StationTrack;
 import jp.omiyalab.omiyasignals.model.StationZone;
@@ -337,6 +338,24 @@ public class OmiyaWebServer {
         }
         if ("POST".equals(method) && "/api/v1/switches/reset".equals(path)) {
             return GSON.toJson(resetSwitches());
+        }
+        if ("POST".equals(method) && "/api/v1/line-layout".equals(path)) {
+            var request = readObject(body);
+            var line = data.getLine(uuid(requiredString(request, "lineId"), "lineId"));
+            if (line == null) throw new ApiException(404, "线路已删除");
+            LineLayout submitted;
+            try {
+                if (!request.has("revision")) throw new IllegalArgumentException();
+                submitted = GSON.fromJson(request, LineLayout.class);
+            } catch (RuntimeException invalid) {
+                throw new ApiException(400, "线路布局格式或坐标无效");
+            }
+            if (submitted.revision() != line.layout().revision())
+                throw new ApiException(409, "其他调度员已修改布局，请取消编辑后重新打开");
+            var layout = new LineLayout(submitted.revision() + 1, submitted.stations(), submitted.sections());
+            data.putLine(new RailLine(line.id(), line.name(), line.color(), line.edgeIds(), line.endpointIds(), layout));
+            snapshots.rebuildState(minecraftServer, data);
+            return GSON.toJson(layout);
         }
         if ("POST".equals(method) && "/api/v1/station-layout".equals(path)) {
             var request=readObject(body);var id=uuid(requiredString(request,"stationId"),"stationId");
@@ -788,9 +807,11 @@ public class OmiyaWebServer {
         }
         if (request.has("topologyRevision") && request.get("topologyRevision").getAsLong() != snapshots.topologyRevision())
             throw new ApiException(409, "轨道已变化，请刷新地图后重新确认线路");
+        var previous = data.getLine(id);
         RailLine saved = data.putLine(new RailLine(
             id == null ? UUID.randomUUID() : id,
-            name(request, "name"), color(request, "color"), edgeIds, endpoints
+            name(request, "name"), color(request, "color"), edgeIds, endpoints,
+            previous == null ? LineLayout.EMPTY : previous.layout()
         ));
         DispatchLog.record(data, minecraftServer, DispatchLog.ACTOR_WEBUI,
             id == null ? "line.create" : "line.update", saved.id().toString(),

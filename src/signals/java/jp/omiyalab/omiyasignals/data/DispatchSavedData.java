@@ -14,6 +14,7 @@ import java.util.UUID;
 import jp.omiyalab.omiyasignals.model.ActiveStationRoute;
 import jp.omiyalab.omiyasignals.model.DispatchLogEntry;
 import jp.omiyalab.omiyasignals.model.RailLine;
+import jp.omiyalab.omiyasignals.model.LineLayout;
 import jp.omiyalab.omiyasignals.model.SignalSection;
 import jp.omiyalab.omiyasignals.model.StationApproach;
 import jp.omiyalab.omiyasignals.model.StationTrack;
@@ -243,6 +244,10 @@ public class DispatchSavedData extends SavedData {
         return List.copyOf(lines.values());
     }
 
+    public RailLine getLine(UUID id) {
+        return lines.get(id);
+    }
+
     public RailLine putLine(RailLine line) {
         lines.put(line.id(), line);
         setDirty();
@@ -442,6 +447,9 @@ public class DispatchSavedData extends SavedData {
             tag.putString("Color", line.color());
             tag.put("Edges", strings(line.edgeIds()));
             tag.put("Endpoints", strings(line.endpointIds()));
+            if (line.layout().revision() != 0) {
+                tag.put("Layout", line.layout().save());
+            }
             lineTags.add(tag);
         }
         root.put("Lines", lineTags);
@@ -611,8 +619,9 @@ public class DispatchSavedData extends SavedData {
 
         for (Tag raw : root.getList("Lines", Tag.TAG_COMPOUND)) {
             CompoundTag tag = (CompoundTag) raw;
+            LineLayout layout = tag.contains("Layout", Tag.TAG_COMPOUND) ? LineLayout.load(tag.getCompound("Layout")) : LineLayout.EMPTY;
             RailLine line = new RailLine(tag.getUUID("Id"), tag.getString("Name"), tag.getString("Color"),
-                stringList(tag.getList("Edges", Tag.TAG_STRING)), stringList(tag.getList("Endpoints", Tag.TAG_STRING)));
+                stringList(tag.getList("Edges", Tag.TAG_STRING)), stringList(tag.getList("Endpoints", Tag.TAG_STRING)), layout);
             data.lines.put(line.id(), line);
         }
         for (Tag raw : root.getList("SignalSections", Tag.TAG_COMPOUND)) {

@@ -215,6 +215,27 @@
         }
       }
     },
+    "/line-layout": {
+      "post": {
+        "summary": "Save shared station and signal section offsets for one line",
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {
+            "type": "object", "required": ["lineId", "revision", "stations", "sections"],
+            "properties": {
+              "lineId": {"type":"string","format":"uuid"}, "revision": {"type":"integer"},
+              "stations": {"type":"object","additionalProperties":{"type":"object","required":["x","y"],"properties":{"x":{"type":"integer"},"y":{"type":"integer"}}}},
+              "sections": {"type":"object","additionalProperties":{"type":"integer"}}
+            }
+          }}}
+        },
+        "responses": {
+          "200": {"description":"Saved layout with new revision"},
+          "403": {"description":"Read-only session"},
+          "409": {"description":"Layout revision has changed"}
+        }
+      }
+    },
     "/lines/{id}": {
       "delete": {
         "responses": {

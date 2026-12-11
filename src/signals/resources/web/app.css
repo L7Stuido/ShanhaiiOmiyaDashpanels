@@ -391,8 +391,15 @@ dialog button { height: 38px; border: 0; border-radius: 3px; background: var(--r
 #lineOverview h2 {font-size:21px;margin:2px 0}
 #lineOverview h3 {font-size:14px;margin:16px 0 8px;color:var(--text)}
 #lineMapViewport,#linePlot {overflow:auto;background:#0c1319;border:1px solid var(--line);border-radius:4px}
-#lineMapViewport {max-height:46vh}
-#lineDiagram {position:relative}
+#lineMapViewport {height:46vh;min-height:180px;overflow-anchor:none;overscroll-behavior:contain;touch-action:none}
+#lineMapStage {position:relative;overflow:hidden}
+#lineDiagram {position:absolute;transform-origin:0 0;user-select:none}
+.line-map-tools {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:16px 0 8px}
+#lineOverview .line-map-tools h3 {margin:0 auto 0 0}
+#lineLayoutHint {font-size:12px;color:var(--muted)}
+#lineScale {min-width:4em}
+#lineMapViewport.editing [data-station-id] :is(canvas,button:first-child) {cursor:move}
+#lineMapViewport.editing [data-section-id] {cursor:ns-resize}
 #lineDiagram svg text,#linePlot svg text {font:11px "Segoe UI","Microsoft YaHei UI",sans-serif;fill:#c1ced7}
 #lineOverview .interactive {cursor:pointer}
 .line-yard {position:absolute;width:248px;height:136px;pointer-events:none;border:1px dashed #31444d;border-radius:5px;}

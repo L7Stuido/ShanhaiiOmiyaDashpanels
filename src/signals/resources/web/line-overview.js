@@ -6,6 +6,10 @@ window.LineOverview = (() => {
   const colors = ["#74cef5","#e7ac65","#9bd58c","#c39beb","#ec91ad","#7bd9c1"];
   let lineId = null, geometry, geometryKey, topology, selectedTrain = "", axisKey = "", serviceDay = null;
   let sectionId = null, preview = false, selection = null, signature = "", requestFrame = 0;
+  const viewport = el("lineMapViewport"), stage = el("lineMapStage");
+  const emptyLayout = () => ({revision:0, stations:{}, sections:{}});
+  let layoutDraft = null, saving = false, drag = null, zoom = 1, bounds = null;
+  let highlightedEdges = new Set(), mapFrame = 0;
   const svg = (parent, tag, attrs, title) => {
     const node = document.createElementNS("http://www.w3.org/2000/svg",tag);
     for (const [key,value] of Object.entries(attrs)) node.setAttribute(key,value);
@@ -35,7 +39,7 @@ window.LineOverview = (() => {
   const canonical=(seg,f)=>seg.fromNodeId<seg.toNodeId?f:1-f;
   function nodeKey(seg,f) {return f===0?seg.fromNodeId:f===1?seg.toNodeId:seg.edgeId+"#"+canonical(seg,f);}
   function getGeometry(line) {
-    const key=JSON.stringify([line.edgeIds,line.endpointIds,(state.live.signalSections||[]).length,state.live.stations,state.live.layouts,(state.live.lines||[]).map(l=>[l.id,l.name,l.color,l.edgeIds])]);
+    const key=JSON.stringify([line.id,line.edgeIds,line.endpointIds,(state.live.signalSections||[]).length,state.live.stations,state.live.layouts,(state.live.lines||[]).map(l=>[l.id,l.name,l.color,l.edgeIds])]);
     if(topology===state.topology && geometryKey===key)return geometry;
     geometryKey=key;topology=state.topology;
     const all=topology?.segments||[], ids=new Set(line.edgeIds), segments=all.filter(s=>ids.has(s.edgeId));
@@ -81,7 +85,7 @@ window.LineOverview = (() => {
     }
     const world=p=>({x:45+(p.x-baseX)*scale+precedingYards(p.x)*(stationW+48),y:110+(p.y-baseY)*scale});
     yards.forEach((yard,i)=>{
-      yard.x=45+(yard.center.x-baseX)*scale+i*(stationW+48); yard.y=world(yard.center).y-stationH/2;
+      yard.baseX=45+(yard.center.x-baseX)*scale+i*(stationW+48); yard.baseY=world(yard.center).y-stationH/2;
       for(const s of yard.parts){
         const path=yard.layout.get(s);if(!path)continue;
         for(const [f,p] of [[s.startFraction??0,path[0]],[s.endFraction??1,path.at(-1)]])
@@ -220,10 +224,15 @@ window.LineOverview = (() => {
     const aspect=section.closed||section.emergency||section.valid===false?9:spanAspect??signalAspect(section);
     return section.name+" · "+aspectName(aspect)+" · "+(section.occupied?"占用":"空闲")+(section.closed?" · 封锁":"");
   }
-  function renderMap(g,highlight){
+  function renderMap(g,highlight,layout){
     diagram.replaceChildren();const root=svg(diagram,"svg",{role:"img","aria-label":"全线八向图"});
     let minX=Infinity,minY=Infinity,maxX=0,maxY=0;
-    const spans=new Map(),nodes=new Map();
+    for(const yard of g.yards){
+      const offset=layout.stations[yard.station.id];
+      yard.x=yard.baseX+(offset?.x||0);yard.y=yard.baseY+(offset?.y||0);
+    }
+    const spans=new Map(),nodes=new Map(),joins=new Map();
+    const connectors=svg(root,"g",{"aria-hidden":"true",fill:"none",stroke:"#94a4af","stroke-width":3});
     for(const sec of state.live.signalSections||[])for(const span of sec.spans||[])add(spans,span.edgeId,{sec,span});
     for(const s of g.segments){
       const path=screenPath(g,s);
@@ -232,32 +241,59 @@ window.LineOverview = (() => {
       if((s.endFraction??1)===1)nodes.set(s.toNodeId,path.at(-1));
       if(g.owner.has(s))continue;
       for(const p of path){minX=Math.min(minX,p.x);minY=Math.min(minY,p.y);maxX=Math.max(maxX,p.x);maxY=Math.max(maxY,p.y);}
-      svg(root,"polyline",{points:coords(path),fill:"none",stroke:highlight.has(s.edgeId)?"#89e3ff":"#94a4af","stroke-width":highlight.has(s.edgeId)?8:3});
-      for(const {sec,span} of spans.get(s.edgeId)||[]){
-        const start=s.startFraction??0,end=s.endFraction??1;
-        const a=canonical(s,span.start),b=canonical(s,span.end),lo=Math.max(start,Math.min(a,b)),hi=Math.min(end,Math.max(a,b));
-        if(hi<=lo)continue;
-        const part=clipped(path,(lo-start)/(end-start),(hi-start)/(end-start));if(!part.length)continue;
-        const desc=describeSection(sec.id,span.aspect),color=aspectColor(sec.closed||sec.emergency||sec.valid===false?9:span.aspect??signalAspect(sec));
-        svg(root,"polyline",{points:coords(part),stroke:color,"stroke-width":sectionId===sec.id?6:3,fill:"none"});
-        for(const [f,p] of [[lo,part[0]],[hi,part.at(-1)]]){
-          // Only mark real interval boundaries; adjacent rail edges are not signal boundaries.
-          const isCut=(sec.endpointIds?.length?sec.endpointIds:[sec.startNodeId,sec.endNodeId]).filter(Boolean).some(id=>{const cut=signalCut(id);return cut?cut.edgeId===s.edgeId&&Math.abs(cut.fraction-canonical(s,f))<1e-5:id===nodeKey(s,f);});
-          if(isCut)svg(root,"line",{x1:p.x,x2:p.x,y1:p.y-5,y2:p.y+5,stroke:color,"stroke-width":2});
+      const start=s.startFraction??0,end=s.endFraction??1;
+      const coverage=(spans.get(s.edgeId)||[]).map(({sec,span})=>{
+        const a=canonical(s,span.start),b=canonical(s,span.end);
+        return {sec,span,lo:Math.max(start,Math.min(a,b)),hi:Math.min(end,Math.max(a,b))};
+      }).filter(item=>item.lo<item.hi);
+      const cuts=[...new Set([start,end,...coverage.flatMap(r=>[r.lo,r.hi])])].sort((a,b)=>a-b);
+      for(let i=1;i<cuts.length;i++){
+        const lo=cuts[i-1],hi=cuts[i],base=clipped(path,(lo-start)/(end-start),(hi-start)/(end-start));
+        if(!base.length)continue;
+        const active=coverage.filter(r=>r.lo<hi && r.hi>lo);
+        if(active.length>1)active.sort((a,b)=>Number(a.sec.id===sectionId)-Number(b.sec.id===sectionId));
+        if(!active.length)active.push({});
+        for(const {sec,span} of active){
+          const dy=sec?layout.sections[sec.id]||0:0;
+          const part=base.map(p=>({x:p.x,y:p.y+dy}));
+          for(const p of part){minY=Math.min(minY,p.y-5);maxY=Math.max(maxY,p.y+5);}
+          for(const [f,p] of [[lo,base[0]],[hi,base.at(-1)]]){
+            const key=nodeKey(s,f);
+            if(!joins.has(key))joins.set(key,{p,low:dy,high:dy});
+            const joint=joins.get(key);
+            joint.low=Math.min(joint.low,dy);joint.high=Math.max(joint.high,dy);
+            if(g.ports.has(key)){joint.low=Math.min(joint.low,0);joint.high=Math.max(joint.high,0);}
+          }
+          const selected=highlight.has(s.edgeId);
+          svg(root,"polyline",{points:coords(part),fill:"none",stroke:selected?"#89e3ff":"#94a4af","stroke-width":selected?8:3});
+          if(!sec)continue;
+          const desc=describeSection(sec.id,span.aspect),color=aspectColor(sec.closed||sec.emergency||sec.valid===false?9:span.aspect??signalAspect(sec));
+          svg(root,"polyline",{points:coords(part),stroke:color,"stroke-width":sectionId===sec.id?6:3,fill:"none"});
+          for(const [f,p] of [[lo,part[0]],[hi,part.at(-1)]]){
+            // Only mark real interval boundaries; adjacent rail edges are not signal boundaries.
+            const isCut=(sec.endpointIds?.length?sec.endpointIds:[sec.startNodeId,sec.endNodeId]).filter(Boolean).some(id=>{const cut=signalCut(id);return cut?cut.edgeId===s.edgeId&&Math.abs(cut.fraction-canonical(s,f))<1e-5:id===nodeKey(s,f);});
+            if(isCut)svg(root,"line",{x1:p.x,x2:p.x,y1:p.y-5,y2:p.y+5,stroke:color,"stroke-width":2});
+          }
+          const hit=svg(root,"polyline",{points:coords(part),stroke:"transparent","stroke-width":13,fill:"none",class:"interactive","data-section-id":sec.id},desc);
+          hit.onclick=()=>{sectionId=sec.id;el("lineSelection").textContent=desc;el("lineIntervals").value=sec.id;};
         }
-        const hit=svg(root,"polyline",{points:coords(part),stroke:"transparent","stroke-width":13,fill:"none",class:"interactive"},desc);
-        hit.onclick=()=>{sectionId=sec.id;el("lineSelection").textContent=desc;el("lineIntervals").value=sec.id;};
       }
+    }
+    for(const [key,{p,low,high}] of joins){
+      if(low!==high)svg(connectors,"line",{x1:p.x,x2:p.x,y1:p.y+low,y2:p.y+high});
+      if(nodes.has(key))nodes.set(key,{x:p.x,y:p.y+low});
     }
     for(const yard of g.yards){
       minX=Math.min(minX,yard.x);minY=Math.min(minY,yard.y-20);
       maxX=Math.max(maxX,yard.x+stationW);maxY=Math.max(maxY,yard.y+stationH+18);
       const group=document.createElement("div");group.className="line-yard";group.style.left=yard.x+"px";group.style.top=yard.y+"px";diagram.append(group);
-      button(group,yard.station.name,()=>{setMode("inspect");select("station",yard.station);});
+      group.dataset.stationId=yard.station.id;
+      const inspect=()=>{if(!layoutDraft){setMode("inspect");select("station",yard.station);}};
+      button(group,yard.station.name,inspect);
       const flip=button(group,"↻",()=>{const key="rotate."+yard.station.id;preference(key,preference(key)==="1"?"0":"1");update(true);});
       flip.title="旋转站场 180°";flip.setAttribute("aria-label","旋转"+yard.station.name+" 180°");
       const canvas=document.createElement("canvas");group.append(canvas);
-      const ratio=Math.min(devicePixelRatio||1,2);canvas.width=stationW*ratio;canvas.height=stationH*ratio;
+      const ratio=Math.min(6,Math.max(1,(devicePixelRatio||1)*zoom));canvas.width=Math.round(stationW*ratio);canvas.height=Math.round(stationH*ratio);
       const ctx=canvas.getContext("2d");ctx.setTransform(ratio,0,0,ratio,0,0);
       const layout=rotated(yard);
       paintStationTracks(ctx,yard.station,yard.parts,layout,{width:stationW,height:stationH},ratio,{highlight});
@@ -269,7 +305,7 @@ window.LineOverview = (() => {
         const portion=clipped(path,Math.max(0,(Math.min(a,b)-start)/(end-start)),Math.min(1,(Math.max(a,b)-start)/(end-start)));
         ctx.beginPath();portion.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));ctx.strokeStyle=aspectColor(signalAspect(sec));ctx.lineWidth=4;ctx.stroke();
       }
-      canvas.onclick=()=>{setMode("inspect");select("station",yard.station);};
+      canvas.onclick=inspect;
     }
     const links=el("lineLinks");links.replaceChildren();
     const linkRows=new Map();
@@ -294,7 +330,7 @@ window.LineOverview = (() => {
       if(p){
         const level=linkRows.get(node)||0;linkRows.set(node,level+1);
         const yard=g.ports.get(node)?.yard;
-        const y=Math.max(14,(yard?yard.y-25:p.y-29)-level*18),x=p.x+Math.abs(p.y-y)+12;
+        const y=(yard?yard.y-25:p.y-29)-level*18,x=p.x+Math.abs(p.y-y)+12;
         minX=Math.min(minX,p.x);minY=Math.min(minY,y-12);
         const mark=svg(root,"g",{class:"interactive"},label);mark.onclick=go;
         svg(mark,"polyline",{points:coords([p,{x:x-12,y},{x,y}]),fill:"none",stroke:other.color||"#80b9e3","stroke-width":2});
@@ -312,9 +348,114 @@ window.LineOverview = (() => {
       yard.style.left=(parseFloat(yard.style.left)-left)+"px";yard.style.top=(parseFloat(yard.style.top)-top)+"px";
     }
     root.setAttribute("width",w);root.setAttribute("height",h);diagram.style.width=w+"px";diagram.style.height=h+"px";
+    const old=bounds;
+    bounds={left,top,w,h,padX:viewport.clientWidth,padY:viewport.clientHeight};
+    sizeStage();
+    // Reframing the SVG after moving its outermost object must not move the camera.
+    if(old){
+      viewport.scrollLeft+=bounds.padX-old.padX+(old.left-left)*zoom;
+      viewport.scrollTop+=bounds.padY-old.padY+(old.top-top)*zoom;
+    }else{
+      viewport.scrollLeft=bounds.padX;
+      viewport.scrollTop=bounds.padY-Math.max(0,(viewport.clientHeight-h*zoom)/2);
+    }
   }
 
   const daySeconds=86400;
+  function sizeStage(){
+    diagram.style.left=bounds.padX+"px";diagram.style.top=bounds.padY+"px";
+    diagram.style.transform="scale("+zoom+")";
+    stage.style.width=Math.ceil(bounds.w*zoom+2*bounds.padX)+"px";
+    stage.style.height=Math.ceil(bounds.h*zoom+2*bounds.padY)+"px";
+    el("lineScale").textContent=Math.round(zoom*100)+"%";
+  }
+  function redrawMap(){
+    if(mapFrame)return;
+    mapFrame=requestAnimationFrame(()=>{
+      mapFrame=0;
+      const line=state.live.lines?.find(l=>l.id===lineId);
+      if(line&&!panel.hidden)renderMap(getGeometry(line),highlightedEdges,layoutDraft||line.layout||emptyLayout());
+    });
+  }
+  function zoomAt(next,x,y){
+    if(!bounds||drag)return;
+    next=Math.max(.25,Math.min(6,next));
+    if(next===zoom)return;
+    const u=(viewport.scrollLeft+x-bounds.padX)/zoom,v=(viewport.scrollTop+y-bounds.padY)/zoom;
+    zoom=next;sizeStage();
+    viewport.scrollLeft=bounds.padX+u*zoom-x;viewport.scrollTop=bounds.padY+v*zoom-y;
+    redrawMap();
+  }
+  viewport.addEventListener("wheel",e=>{
+    e.preventDefault();
+    const r=viewport.getBoundingClientRect();
+    const pixels=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?viewport.clientHeight:1);
+    zoomAt(zoom*Math.exp(-pixels*.0015),e.clientX-r.left-viewport.clientLeft,e.clientY-r.top-viewport.clientTop);
+  },{passive:false});
+  el("lineScale").onclick=()=>zoomAt(1,viewport.clientWidth/2,viewport.clientHeight/2);
+  el("lineLayoutEdit").onclick=()=>{
+    if(state.session.readOnly||saving)return;
+    const line=state.live.lines.find(l=>l.id===lineId);
+    if(!line)return;
+    layoutDraft=layoutDraft?null:structuredClone(line.layout||emptyLayout());
+    update(true);
+  };
+  el("lineLayoutSave").onclick=async()=>{
+    if(!layoutDraft||saving||state.session.readOnly)return;
+    const draft=layoutDraft,id=lineId;
+    saving=true;update(true);
+    try{
+      const saved=await api("/api/v1/line-layout",{method:"POST",body:JSON.stringify({...draft,lineId:id})});
+      const line=state.live.lines.find(l=>l.id===id);
+      if(line)line.layout=saved;
+      if(layoutDraft===draft)layoutDraft=null;
+      await loadState();notify("全线八向图布局已保存");
+    }catch(error){notify(error.message,true);}
+    finally{saving=false;update(true);}
+  };
+  viewport.addEventListener("pointerdown",e=>{
+    if(!bounds||drag||saving||e.button!==0||!stage.contains(e.target))return;
+    if(e.target.closest(".line-yard button+button"))return;
+    const station=e.target.closest("[data-station-id]")?.dataset.stationId;
+    const section=e.target.closest("[data-section-id]")?.dataset.sectionId;
+    if(e.target.closest("button,.interactive,canvas")&&!(layoutDraft&&(station||section)))return;
+    const kind=layoutDraft&&!state.session.readOnly?(station?"stations":section?"sections":"pan"):"pan";
+    const id=station||section;
+    drag={pointer:e.pointerId,kind,id,initial:layoutDraft?.[kind]?.[id],
+      x:e.clientX,y:e.clientY,left:viewport.scrollLeft,top:viewport.scrollTop};
+    viewport.setPointerCapture(e.pointerId);
+  });
+  function movePointer(e){
+    if(!drag||drag.pointer!==e.pointerId)return;
+    const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+    if(drag.kind==="pan"){
+      viewport.scrollLeft=drag.left-dx;viewport.scrollTop=drag.top-dy;return;
+    }
+    if(!layoutDraft||state.session.readOnly)return;
+    const coord=value=>Math.max(-1000000,Math.min(1000000,Math.round(value)));
+    if(drag.kind==="stations"){
+      const x=coord((drag.initial?.x||0)+dx/zoom),y=coord((drag.initial?.y||0)+dy/zoom);
+      if(x||y)layoutDraft.stations[drag.id]={x,y};else delete layoutDraft.stations[drag.id];
+    }else{
+      const y=coord((drag.initial||0)+dy/zoom);
+      if(y)layoutDraft.sections[drag.id]=y;else delete layoutDraft.sections[drag.id];
+    }
+    redrawMap();
+  }
+  viewport.addEventListener("pointermove",movePointer);
+  viewport.addEventListener("pointerup",e=>{
+    if(drag?.pointer!==e.pointerId)return;
+    movePointer(e);drag=null;
+  });
+  viewport.addEventListener("lostpointercapture",e=>{
+    if(drag?.pointer!==e.pointerId)return;
+    if(layoutDraft && drag.kind!=="pan"){
+      if(drag.initial===undefined)delete layoutDraft[drag.kind][drag.id];
+      else layoutDraft[drag.kind][drag.id]=drag.initial;
+      redrawMap();
+    }
+    drag=null;
+  });
   const clock=t=>{const s=Math.floor(t)%daySeconds;return [Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(n=>String(n).padStart(2,"0")).join(":");};
   function timeLabel(t,day){
     const offset=Math.floor(t/daySeconds)-day;
@@ -473,29 +614,36 @@ window.LineOverview = (() => {
     const g=getGeometry(line),info=RailwayTimetable.overview(),snap=info.snapshot;
     const axis=g.axes.find(a=>a.key===axisKey)||g.axes[0];
     el("lineTitle").textContent=line.name;el("lineEdit").hidden=!!state.session.readOnly;
+    if(state.session.readOnly)layoutDraft=null;
+    el("lineLayoutEdit").hidden=!!state.session.readOnly;
+    el("lineLayoutEdit").textContent=layoutDraft?"取消编辑":"编辑布局";
+    el("lineLayoutEdit").disabled=saving;
+    el("lineLayoutSave").hidden=!layoutDraft;el("lineLayoutSave").disabled=saving;
+    el("lineLayoutHint").hidden=!layoutDraft;viewport.classList.toggle("editing",!!layoutDraft);
     const day=serviceDay??Math.floor((snap?.seconds||0)/daySeconds);
     if(document.activeElement!==el("lineDay"))el("lineDay").value=day+1;
     const draft=preview && (info.modified || !info.draft?.published)?info.draft:null,round=Math.max(0,(Number(el("lineCycle").value)||1)-1);
     const series=snap?collectSeries(g,snap,draft,day,round):[];
-    const digest=JSON.stringify([geometryKey,topology?.revision,axis?.key,day,round,selectedTrain,sectionId,plot.clientWidth,
+    const digest=JSON.stringify([geometryKey,line.layout?.revision,!!layoutDraft,topology?.revision,axis?.key,day,round,selectedTrain,sectionId,plot.clientWidth,
       state.live.signalSections,state.live.activeStationRoutes,state.live.sections,state.live.waysideHeads,
       series.map(s=>[s.key,s.train,s.base,s.kind,s.route.revision,s.kind==="实绩"?s.run.actual:null]),draft,selection?.p?.i,selection?.p?.field]);
     if(digest===signature)return;signature=digest;
     options(el("lineAxis"),g.axes.map(a=>[a.key,a.label]),axis?.key);
     const highlight=new Set();
     for(const s of series)if(selectedTrain===s.train)for(const step of s.route.steps)highlight.add(step.edgeId);
-    renderMap(g,highlight);
+    highlightedEdges=highlight;renderMap(g,highlight,layoutDraft||line.layout||emptyLayout());
     el("lineSelection").textContent=sectionId?describeSection(sectionId):"";
     if(!snap){plot.textContent="正在读取运行时刻表…";return;}
     renderChart(series,g,axis,day);
   }
   function open(line){
+    bounds=null;zoom=1;layoutDraft=null;drag=null;
     lineId=line.id;axisKey=preference("axis")||"";selectedTrain="";sectionId=null;preview=false;selection=null;signature="";
     serviceDay=null;panel.hidden=false;el("lineCycle").value=1;el("lineMapViewport").scrollLeft=0;
     if(state.mode!=="operations")inspector.innerHTML='<div class="inspector-empty"><strong>线路总览</strong><span>选择车次或区间查看详情</span></div>';
     if(state.mode!=="operations")inspector.classList.remove("open");RailwayTimetable.refresh();update(true);
   }
-  function close(){panel.hidden=true;lineId=null;selection=null;preview=false;}
+  function close(){panel.hidden=true;lineId=null;selection=null;preview=false;layoutDraft=null;drag=null;}
   el("lineClose").onclick=()=>{close();if(state.mode!=="operations"){state.selected=null;closeInspector();}};
   el("lineEdit").onclick=()=>{
     const line=state.live.lines.find(l=>l.id===lineId);if(!line||state.session.readOnly)return;

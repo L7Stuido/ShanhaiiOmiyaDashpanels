@@ -65,7 +65,10 @@
       <section id="lineOverview" hidden aria-label="线路总览">
         <header><div><small>线路总览</small><h2 id="lineTitle"></h2></div>
           <button id="lineEdit" class="secondary">编辑线路</button><button id="lineClose" class="secondary">返回地图</button></header>
-        <h3>全线八向图</h3><div id="lineMapViewport"><div id="lineDiagram"></div></div>
+        <div class="line-map-tools"><h3>全线八向图</h3><button id="lineLayoutEdit" class="secondary">编辑布局</button>
+          <button id="lineLayoutSave" hidden>保存布局</button><span id="lineLayoutHint" hidden>拖动车站调整位置，上下拖动区间调整线位</span>
+          <button id="lineScale" class="secondary" title="恢复原始比例">100%</button></div>
+        <div id="lineMapViewport" aria-label="全线八向图，滚轮缩放"><div id="lineMapStage"><div id="lineDiagram"></div></div></div>
         <div id="lineLinks"></div><select id="lineIntervals" aria-label="信号区间"></select><div id="lineSelection" role="status"></div>
         <h3>列车运行图</h3><div class="line-filters">
           <label>里程经由<select id="lineAxis"></select></label>

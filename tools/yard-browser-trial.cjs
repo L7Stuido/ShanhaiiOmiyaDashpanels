@@ -30,6 +30,7 @@ async function until(f,label) {for(let i=0;i<140;i++){const value=await f();if(v
     }
     await evaluate('setMode("operations")');
     await until(()=>evaluate('!!document.querySelector("#opSteps")'),'timetable editor');
+    await evaluate('document.querySelector("#opNew").click()');
     const buttons=()=>evaluate('document.querySelectorAll("#opSteps [data-step]").length');
     const pickAt=async(x,expected)=>{
       const coords=await evaluate(`(()=>{centerOn(${x},100,4);const p=worldToScreen(${x},100),r=canvas.getBoundingClientRect();return [r.x+p.x,r.y+p.y]})()`);
@@ -48,10 +49,10 @@ async function until(f,label) {for(let i=0;i<140;i++){const value=await f();if(v
     assert.deepEqual(await pins(),[1,2,3],"opening geometry preserves map numbering");
     await evaluate('document.querySelector("#opGeometry").click()');
     await evaluate('document.querySelector("#opSteps [data-step]").click();const s=document.querySelector("#opStation");s.selectedIndex=1;s.dispatchEvent(new Event("change"));document.querySelector("#opPointForm").requestSubmit()');
-    await evaluate('document.querySelector("#opSave").click()');
-    await until(()=>evaluate('!!document.querySelector("#opRoute").value'),'saved compact itinerary');
-    const routeId=await evaluate('document.querySelector("#opRoute").value');
-    const saved=await evaluate('api("/api/v1/operations").then(v=>v.routes.find(r=>r.id===document.querySelector("#opRoute").value))');
+    const routeName="三点路径"+Date.now();
+    await evaluate(`(()=>{const name=document.getElementById("opName");name.value=${JSON.stringify(routeName)};name.dispatchEvent(new Event("input"));document.getElementById("opSave").click()})()`);
+    const saved=await until(()=>evaluate(`api("/api/v1/operations").then(v=>v.routes.find(r=>r.name===${JSON.stringify(routeName)} && r.id===document.getElementById("opRoute").value))`),'saved compact itinerary');
+    const routeId=saved.id;
     assert.deepEqual(saved.steps.filter(s=>!s.transit).map(s=>s.action),["ORIGIN","PASS","TERMINATE"]);
     assert.ok(saved.steps.length>=78);
     const applySpeed=value=>evaluate(`(()=>{const input=document.querySelector("#opBatchSpeed");input.value=${value};document.querySelector("#opApplyLimit").click()})()`);
