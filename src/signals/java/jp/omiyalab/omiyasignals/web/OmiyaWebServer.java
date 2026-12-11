@@ -886,6 +886,7 @@ public class OmiyaWebServer {
             case "/app.js" -> resource(exchange, "/web/app.js", "text/javascript; charset=utf-8");
             case "/station-signs.js" -> resource(exchange, "/web/station-signs.js", "text/javascript; charset=utf-8");
             case "/line-overview.js" -> resource(exchange, "/web/line-overview.js", "text/javascript; charset=utf-8");
+            case "/line-routing.js" -> resource(exchange, "/web/line-routing.js", "text/javascript; charset=utf-8");
             case "/line-coverage.js" -> resource(exchange, "/web/line-coverage.js", "text/javascript; charset=utf-8");
             default -> throw new ApiException(404, "Resource not found");
         }

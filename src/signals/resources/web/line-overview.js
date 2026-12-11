@@ -34,7 +34,6 @@ window.LineOverview = (() => {
     if(!map.has(key))map.set(key,[]);
     map.get(key).push(value);
   }
-  const polyLength=pts=>pts.slice(1).reduce((n,p,i)=>n+Math.hypot(p.x-pts[i].x,p.y-pts[i].y,(p.z??0)-(pts[i].z??0)),0);
   const stationW=248, stationH=136;
   const canonical=(seg,f)=>seg.fromNodeId<seg.toNodeId?f:1-f;
   function nodeKey(seg,f) {return f===0?seg.fromNodeId:f===1?seg.toNodeId:seg.edgeId+"#"+canonical(seg,f);}
@@ -50,7 +49,7 @@ window.LineOverview = (() => {
         edge={id:seg.edgeId,a:seg.fromNodeId,b:seg.toNodeId,length:0,parts:[]};
         edges.set(edge.id,edge);add(adj,edge.a,edge);add(adj,edge.b,edge);
       }
-      edge.parts.push(seg);edge.length+=polyLength(seg.points);
+      edge.parts.push(seg);edge.length+=linePathLength(seg.points);
     }
     for(const edge of edges.values())edge.length=edge.parts[0].edgeLength||edge.length;
     for(const station of state.live.stations||[]){
@@ -89,7 +88,7 @@ window.LineOverview = (() => {
       for(const s of yard.parts){
         const path=yard.layout.get(s);if(!path)continue;
         for(const [f,p] of [[s.startFraction??0,path[0]],[s.endFraction??1,path.at(-1)]])
-          if(!ports.has(nodeKey(s,f)))ports.set(nodeKey(s,f),{yard,p});
+          add(ports,nodeKey(s,f),{yard,p});
       }
     });
     const stationsByEdge=new Map();
@@ -118,7 +117,9 @@ window.LineOverview = (() => {
       }
     }
     const axes=makeAxes(line,edges,adj,stationsByEdge);
-    geometry={segments,edges,adj,yards,owner,ports,full,world,links,axes,stationsByEdge};
+    const outside=segments.filter(s=>!owner.has(s));
+    const route=prepareLineRouting(outside,ports,nodeKey,s=>full.get(s)?.map(world));
+    geometry={outside,edges,yards,ports,route,links,axes,stationsByEdge};
     return geometry;
   }
 
@@ -176,27 +177,13 @@ window.LineOverview = (() => {
   }
 
   function yardPoint(yard,p){
-    return preference("rotate."+yard.station.id)==="1"?{x:stationW-p.x,y:stationH-p.y}:p;
+    return yard.flipped?{x:stationW-p.x,y:stationH-p.y}:p;
   }
   function portPoint(port){
     const p=yardPoint(port.yard,port.p);return {x:port.yard.x+p.x,y:port.yard.y+p.y};
   }
-  function screenPath(g,s){
-    const base=g.full.get(s);if(!base)return [];
-    const pts=base.map(g.world);
-    const start=g.ports.get(nodeKey(s,s.startFraction??0)),end=g.ports.get(nodeKey(s,s.endFraction??1));
-    if(start)pts[0]=portPoint(start);if(end)pts[pts.length-1]=portPoint(end);
-    const out=[pts[0]];
-    for(let i=1;i<pts.length;i++){
-      const a=out.at(-1),b=pts[i],dx=b.x-a.x,dy=b.y-a.y,diag=Math.min(Math.abs(dx),Math.abs(dy));
-      if(diag && Math.abs(Math.abs(dx)-Math.abs(dy))>1e-6)
-        out.push({x:b.x-Math.sign(dx)*diag,y:a.y+Math.sign(dy)*(Math.abs(dy)-diag)});
-      out.push(b);
-    }
-    return out;
-  }
   function rotated(yard){
-    if(preference("rotate."+yard.station.id)!=="1")return yard.layout;
+    if(!yard.flipped)return yard.layout;
     const layout=new Map();
     for(const [s,pts] of yard.layout)layout.set(s,pts.map(p=>yardPoint(yard,p)));
     layout.handles=new Map();layout.continuations=yard.layout.continuations.map(pair=>pair.map(p=>yardPoint(yard,p)));
@@ -204,18 +191,6 @@ window.LineOverview = (() => {
   }
   function chartText(parent,x,y,value,anchor="start"){
     svg(parent,"text",{x,y,"text-anchor":anchor}).textContent=value;
-  }
-  function clipped(path,a,b){
-    const pts=[],total=polyLength(path);let walked=0;
-    for(let i=1;i<path.length;i++){
-      const p=path[i-1],q=path[i],d=Math.hypot(q.x-p.x,q.y-p.y);
-      if(d && walked+d>=a*total && walked<=b*total){
-        const pos=f=>({x:p.x+(q.x-p.x)*f,y:p.y+(q.y-p.y)*f});
-        pts.push(pos(Math.max(0,(a*total-walked)/d)),pos(Math.min(1,(b*total-walked)/d)));
-      }
-      walked+=d;
-    }
-    return pts;
   }
   const coords=points=>points.map(p=>p.x+","+p.y).join(" ");
   function describeSection(id,spanAspect){
@@ -230,16 +205,24 @@ window.LineOverview = (() => {
     for(const yard of g.yards){
       const offset=layout.stations[yard.station.id];
       yard.x=yard.baseX+(offset?.x||0);yard.y=yard.baseY+(offset?.y||0);
+      yard.flipped=preference("rotate."+yard.station.id)==="1";
     }
     const spans=new Map(),nodes=new Map(),joins=new Map();
     const connectors=svg(root,"g",{"aria-hidden":"true",fill:"none",stroke:"#94a4af","stroke-width":3});
     for(const sec of state.live.signalSections||[])for(const span of sec.spans||[])add(spans,span.edgeId,{sec,span});
-    for(const s of g.segments){
-      const path=screenPath(g,s);
-      if(!path.length)continue;
+    const placement=JSON.stringify(g.yards.map(y=>[y.x,y.y,y.flipped]));
+    if(g.placement!==placement){
+      g.portPoints=new Map();
+      for(const [key,ports] of g.ports)g.portPoints.set(key,ports.map(portPoint));
+      g.paths=g.route(g.portPoints);
+      g.placement=placement;
+    }
+    const {paths,portPoints}=g;
+    for(const s of g.outside){
+      const path=paths.get(s);
+      if(!path?.length)continue;
       if((s.startFraction??0)===0)nodes.set(s.fromNodeId,path[0]);
       if((s.endFraction??1)===1)nodes.set(s.toNodeId,path.at(-1));
-      if(g.owner.has(s))continue;
       for(const p of path){minX=Math.min(minX,p.x);minY=Math.min(minY,p.y);maxX=Math.max(maxX,p.x);maxY=Math.max(maxY,p.y);}
       const start=s.startFraction??0,end=s.endFraction??1;
       const coverage=(spans.get(s.edgeId)||[]).map(({sec,span})=>{
@@ -248,7 +231,7 @@ window.LineOverview = (() => {
       }).filter(item=>item.lo<item.hi);
       const cuts=[...new Set([start,end,...coverage.flatMap(r=>[r.lo,r.hi])])].sort((a,b)=>a-b);
       for(let i=1;i<cuts.length;i++){
-        const lo=cuts[i-1],hi=cuts[i],base=clipped(path,(lo-start)/(end-start),(hi-start)/(end-start));
+        const lo=cuts[i-1],hi=cuts[i],base=clipLinePath(path,(lo-start)/(end-start),(hi-start)/(end-start));
         if(!base.length)continue;
         const active=coverage.filter(r=>r.lo<hi && r.hi>lo);
         if(active.length>1)active.sort((a,b)=>Number(a.sec.id===sectionId)-Number(b.sec.id===sectionId));
@@ -302,7 +285,7 @@ window.LineOverview = (() => {
         const a=canonical(part,span.start),b=canonical(part,span.end);
         const start=part.startFraction??0,end=part.endFraction??1,path=layout.get(part);
         if(!path || Math.max(a,b)<=start || Math.min(a,b)>=end)continue;
-        const portion=clipped(path,Math.max(0,(Math.min(a,b)-start)/(end-start)),Math.min(1,(Math.max(a,b)-start)/(end-start)));
+        const portion=clipLinePath(path,Math.max(0,(Math.min(a,b)-start)/(end-start)),Math.min(1,(Math.max(a,b)-start)/(end-start)));
         ctx.beginPath();portion.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));ctx.strokeStyle=aspectColor(signalAspect(sec));ctx.lineWidth=4;ctx.stroke();
       }
       canvas.onclick=inspect;
@@ -310,7 +293,7 @@ window.LineOverview = (() => {
     const links=el("lineLinks");links.replaceChildren();
     const linkRows=new Map();
     for(const {node,other,nextStation} of g.links){
-      const p=g.ports.has(node)?portPoint(g.ports.get(node)):nodes.get(node);
+      const p=nodes.get(node)||portPoints.get(node)?.[0];
       const label="往 "+other.name+(nextStation?" · "+nextStation.name:"");
       const go=()=>{
         const train=selectedTrain,day=serviceDay,cycle=el("lineCycle").value;
@@ -329,7 +312,7 @@ window.LineOverview = (() => {
       };
       if(p){
         const level=linkRows.get(node)||0;linkRows.set(node,level+1);
-        const yard=g.ports.get(node)?.yard;
+        const yard=g.ports.get(node)?.[0].yard;
         const y=(yard?yard.y-25:p.y-29)-level*18,x=p.x+Math.abs(p.y-y)+12;
         minX=Math.min(minX,p.x);minY=Math.min(minY,y-12);
         const mark=svg(root,"g",{class:"interactive"},label);mark.onclick=go;
