@@ -30,6 +30,7 @@ public class OmiyaServerRuntime {
     private final PhysicalTrainChunkLoader chunkLoader = new PhysicalTrainChunkLoader();
     private final OmiyaWebServer webServer;
     private final GameWebRequests gameWeb;
+    RailSnapshotService snapshotsFor(MinecraftServer owner) { return server == owner ? snapshots : null; }
 
     public OmiyaServerRuntime(MinecraftServer server) {
         this.server = server;

@@ -47,6 +47,7 @@ import jp.omiyalab.omiyasignals.data.DispatchSavedData;
 import jp.omiyalab.omiyasignals.data.WebAccessSavedData;
 import jp.omiyalab.omiyasignals.model.ActiveStationRoute;
 import jp.omiyalab.omiyasignals.model.RailLine;
+import jp.omiyalab.omiyasignals.model.PassengerSigns;
 import jp.omiyalab.omiyasignals.model.LineLayout;
 import jp.omiyalab.omiyasignals.model.StationApproach;
 import jp.omiyalab.omiyasignals.model.StationTrack;
@@ -293,6 +294,10 @@ public class OmiyaWebServer {
         if ("GET".equals(method) && "/api/v1/state".equals(path)) {
             return snapshots.stateJson();
         }
+        if ("GET".equals(method) && path.startsWith("/api/v1/station-signs/")) {
+            var id=uuid(path.substring("/api/v1/station-signs/".length()),"stationId");
+            return jp.omiyalab.omiyasignals.api.StationSigns.snapshotV1(minecraftServer,id).toString();
+        }
         if ("GET".equals(method) && "/api/v1/openapi.json".equals(path)) {
             try (InputStream input = OmiyaWebServer.class.getResourceAsStream("/web/openapi.json")) {
                 return new String(input.readAllBytes(), StandardCharsets.UTF_8);
@@ -353,7 +358,7 @@ public class OmiyaWebServer {
             if (submitted.revision() != line.layout().revision())
                 throw new ApiException(409, "其他调度员已修改布局，请取消编辑后重新打开");
             var layout = new LineLayout(submitted.revision() + 1, submitted.stations(), submitted.sections());
-            data.putLine(new RailLine(line.id(), line.name(), line.color(), line.edgeIds(), line.endpointIds(), layout));
+            data.putLine(new RailLine(line.id(), line.name(), line.color(), line.edgeIds(), line.endpointIds(), layout, line.passenger()));
             snapshots.rebuildState(minecraftServer, data);
             return GSON.toJson(layout);
         }
@@ -599,6 +604,16 @@ public class OmiyaWebServer {
         return result;
     }
 
+    private <T> T passenger(JsonObject request, T previous, Class<T> type) {
+        if (!request.has("passenger")) return previous;
+        try {
+            if (request.has("previousPassenger") && !java.util.Objects.equals(previous, PassengerSigns.parse(request.get("previousPassenger"), type)))
+                throw new ApiException(409, "旅客属性已被修改，请重新打开编辑器");
+            return PassengerSigns.parse(request.get("passenger"), type);
+        } catch (ApiException conflict) { throw conflict; }
+        catch (RuntimeException invalid) { throw new ApiException(400, "旅客属性格式或端点无效"); }
+    }
+
     private JsonObject putStation(JsonObject request) {
         UUID id = optionalUuid(request, "id");
         StationZone existing = id == null ? null : data.getStation(id);
@@ -618,8 +633,8 @@ public class OmiyaWebServer {
         StationZone station = new StationZone(
             id == null ? UUID.randomUUID() : id,
             name(request, "name"), color(request, "color"), optionalGroup(request),
-            Level.OVERWORLD.location().toString(), polygon,
-            minX, minZ, maxX, maxZ, approaches, tracks
+            existing == null ? Level.OVERWORLD.location().toString() : existing.dimension(), polygon,
+            minX, minZ, maxX, maxZ, approaches, tracks, passenger(request, existing == null ? null : existing.passenger(), PassengerSigns.Station.class)
         );
         var zone = station.normalized();
         List<StationTrack> resolved = new ArrayList<>();
@@ -811,7 +826,7 @@ public class OmiyaWebServer {
         RailLine saved = data.putLine(new RailLine(
             id == null ? UUID.randomUUID() : id,
             name(request, "name"), color(request, "color"), edgeIds, endpoints,
-            previous == null ? LineLayout.EMPTY : previous.layout()
+            previous == null ? LineLayout.EMPTY : previous.layout(), passenger(request, previous == null ? null : previous.passenger(), PassengerSigns.Line.class)
         ));
         DispatchLog.record(data, minecraftServer, DispatchLog.ACTOR_WEBUI,
             id == null ? "line.create" : "line.update", saved.id().toString(),
@@ -869,6 +884,7 @@ public class OmiyaWebServer {
             case "/operations.css" -> resource(exchange, "/web/operations.css", "text/css; charset=utf-8");
             case "/app.css" -> resource(exchange, "/web/app.css", "text/css; charset=utf-8");
             case "/app.js" -> resource(exchange, "/web/app.js", "text/javascript; charset=utf-8");
+            case "/station-signs.js" -> resource(exchange, "/web/station-signs.js", "text/javascript; charset=utf-8");
             case "/line-overview.js" -> resource(exchange, "/web/line-overview.js", "text/javascript; charset=utf-8");
             case "/line-coverage.js" -> resource(exchange, "/web/line-coverage.js", "text/javascript; charset=utf-8");
             default -> throw new ApiException(404, "Resource not found");

@@ -1,0 +1,313 @@
+{
+  "schemaVersion": 1,
+  "lines": [
+    {
+      "id": "8088f5ea-f0e4-4df8-b31e-2653f54e7672",
+      "name": "正线424008",
+      "color": "#60BBFF",
+      "passenger": {
+        "zh": "正线424008",
+        "ja": null,
+        "en": null,
+        "code": null
+      }
+    },
+    {
+      "id": "0983052c-053e-40bf-9349-bcbc7e60f779",
+      "name": "港口支线424008",
+      "color": "#EE8844",
+      "passenger": {
+        "zh": "港口支线424008",
+        "ja": null,
+        "en": null,
+        "code": null
+      }
+    }
+  ],
+  "platformFaces": [
+    {
+      "id": "34cae57e-280b-3e8b-994a-5df2a996c4b7",
+      "configured": false,
+      "trackId": "0dd15253-f27c-4233-9052-1b3aa26fc4a4",
+      "trackName": "1道",
+      "lineId": "8088f5ea-f0e4-4df8-b31e-2653f54e7672",
+      "label": "1道",
+      "directionId": null,
+      "direction": null,
+      "terminusId": null,
+      "terminus": null,
+      "endA": {
+        "key": null,
+        "geometry": null,
+        "neighborId": null,
+        "neighbor": null
+      },
+      "endB": {
+        "key": null,
+        "geometry": null,
+        "neighborId": null,
+        "neighbor": null
+      },
+      "towardEnd": null,
+      "geometry": {
+        "ranges": [],
+        "endCandidates": [],
+        "complete": false,
+        "simple": false
+      },
+      "missingFields": [
+        "geometry.ranges",
+        "endA.geometry",
+        "endB.geometry",
+        "endA.neighbor",
+        "endB.neighbor",
+        "terminus",
+        "directionId",
+        "towardEnd",
+        "direction.local"
+      ]
+    },
+    {
+      "id": "c1d35f3d-b360-350c-ae9d-92fe52be70b9",
+      "configured": false,
+      "trackId": "0dd15253-f27c-4233-9052-1b3aa26fc4a4",
+      "trackName": "1道",
+      "lineId": "0983052c-053e-40bf-9349-bcbc7e60f779",
+      "label": "1道",
+      "directionId": null,
+      "direction": null,
+      "terminusId": null,
+      "terminus": null,
+      "endA": {
+        "key": null,
+        "geometry": null,
+        "neighborId": null,
+        "neighbor": null
+      },
+      "endB": {
+        "key": null,
+        "geometry": null,
+        "neighborId": null,
+        "neighbor": null
+      },
+      "towardEnd": null,
+      "geometry": {
+        "ranges": [],
+        "endCandidates": [],
+        "complete": false,
+        "simple": false
+      },
+      "missingFields": [
+        "geometry.ranges",
+        "endA.geometry",
+        "endB.geometry",
+        "endA.neighbor",
+        "endB.neighbor",
+        "terminus",
+        "directionId",
+        "towardEnd",
+        "direction.local"
+      ]
+    },
+    {
+      "id": "f8611a81-fe7a-357f-b645-129bc6044cad",
+      "configured": false,
+      "trackId": "2a07ec5f-bd9f-4ae8-9d28-86b2801724e8",
+      "trackName": "点选试验道",
+      "lineId": "8088f5ea-f0e4-4df8-b31e-2653f54e7672",
+      "label": "点选试验道",
+      "directionId": null,
+      "direction": null,
+      "terminusId": null,
+      "terminus": null,
+      "endA": {
+        "key": null,
+        "geometry": null,
+        "neighborId": null,
+        "neighbor": null
+      },
+      "endB": {
+        "key": null,
+        "geometry": null,
+        "neighborId": null,
+        "neighbor": null
+      },
+      "towardEnd": null,
+      "geometry": {
+        "ranges": [],
+        "endCandidates": [],
+        "complete": false,
+        "simple": false
+      },
+      "missingFields": [
+        "geometry.ranges",
+        "endA.geometry",
+        "endB.geometry",
+        "endA.neighbor",
+        "endB.neighbor",
+        "terminus",
+        "directionId",
+        "towardEnd",
+        "direction.local"
+      ]
+    },
+    {
+      "id": "034ead9c-f4f1-3453-9cd2-be8cb492b635",
+      "configured": false,
+      "trackId": "2a07ec5f-bd9f-4ae8-9d28-86b2801724e8",
+      "trackName": "点选试验道",
+      "lineId": "0983052c-053e-40bf-9349-bcbc7e60f779",
+      "label": "点选试验道",
+      "directionId": null,
+      "direction": null,
+      "terminusId": null,
+      "terminus": null,
+      "endA": {
+        "key": null,
+        "geometry": null,
+        "neighborId": null,
+        "neighbor": null
+      },
+      "endB": {
+        "key": null,
+        "geometry": null,
+        "neighborId": null,
+        "neighbor": null
+      },
+      "towardEnd": null,
+      "geometry": {
+        "ranges": [],
+        "endCandidates": [],
+        "complete": false,
+        "simple": false
+      },
+      "missingFields": [
+        "geometry.ranges",
+        "endA.geometry",
+        "endB.geometry",
+        "endA.neighbor",
+        "endB.neighbor",
+        "terminus",
+        "directionId",
+        "towardEnd",
+        "direction.local"
+      ]
+    },
+    {
+      "id": "d1bde687-e4cb-3c9a-9688-9a2ea12a5403",
+      "configured": false,
+      "trackId": "8bfda0c7-5818-48c6-a35a-83fb4a77b5aa",
+      "trackName": "跟随试验道",
+      "lineId": "8088f5ea-f0e4-4df8-b31e-2653f54e7672",
+      "label": "跟随试验道",
+      "directionId": null,
+      "direction": null,
+      "terminusId": null,
+      "terminus": null,
+      "endA": {
+        "key": null,
+        "geometry": null,
+        "neighborId": null,
+        "neighbor": null
+      },
+      "endB": {
+        "key": null,
+        "geometry": null,
+        "neighborId": null,
+        "neighbor": null
+      },
+      "towardEnd": null,
+      "geometry": {
+        "ranges": [],
+        "endCandidates": [],
+        "complete": false,
+        "simple": false
+      },
+      "missingFields": [
+        "geometry.ranges",
+        "endA.geometry",
+        "endB.geometry",
+        "endA.neighbor",
+        "endB.neighbor",
+        "terminus",
+        "directionId",
+        "towardEnd",
+        "direction.local"
+      ]
+    },
+    {
+      "id": "355158e3-ffde-3b0e-8d95-0ead0f4128d0",
+      "configured": false,
+      "trackId": "8bfda0c7-5818-48c6-a35a-83fb4a77b5aa",
+      "trackName": "跟随试验道",
+      "lineId": "0983052c-053e-40bf-9349-bcbc7e60f779",
+      "label": "跟随试验道",
+      "directionId": null,
+      "direction": null,
+      "terminusId": null,
+      "terminus": null,
+      "endA": {
+        "key": null,
+        "geometry": null,
+        "neighborId": null,
+        "neighbor": null
+      },
+      "endB": {
+        "key": null,
+        "geometry": null,
+        "neighborId": null,
+        "neighbor": null
+      },
+      "towardEnd": null,
+      "geometry": {
+        "ranges": [],
+        "endCandidates": [],
+        "complete": false,
+        "simple": false
+      },
+      "missingFields": [
+        "geometry.ranges",
+        "endA.geometry",
+        "endB.geometry",
+        "endA.neighbor",
+        "endB.neighbor",
+        "terminus",
+        "directionId",
+        "towardEnd",
+        "direction.local"
+      ]
+    }
+  ],
+  "station": {
+    "id": "b6d7d35f-8dda-49f7-9607-99934b619a2e",
+    "dimension": "minecraft:overworld",
+    "name": "browser-yard",
+    "names": {
+      "local": "browser-yard",
+      "zh": null,
+      "kana": null,
+      "latin": null
+    },
+    "polygon": [
+      {
+        "x": 0.0,
+        "z": 0.0
+      },
+      {
+        "x": 500.0,
+        "z": 0.0
+      },
+      {
+        "x": 500.0,
+        "z": 500.0
+      },
+      {
+        "x": 0.0,
+        "z": 500.0
+      }
+    ],
+    "numbers": {}
+  },
+  "missingFields": [],
+  "revision": "33e3ad8c521eca1f10c98ff434e1c47c51708ba858430899a2f82ceacb9fe419"
+}

@@ -14,6 +14,7 @@ import java.util.UUID;
 import jp.omiyalab.omiyasignals.model.ActiveStationRoute;
 import jp.omiyalab.omiyasignals.model.DispatchLogEntry;
 import jp.omiyalab.omiyasignals.model.RailLine;
+import jp.omiyalab.omiyasignals.model.PassengerSigns;
 import jp.omiyalab.omiyasignals.model.LineLayout;
 import jp.omiyalab.omiyasignals.model.SignalSection;
 import jp.omiyalab.omiyasignals.model.StationApproach;
@@ -387,6 +388,7 @@ public class DispatchSavedData extends SavedData {
         for (StationZone station : stations.values()) {
             CompoundTag tag = new CompoundTag();
             tag.putUUID("Id", station.id());
+            PassengerSigns.save(tag, station.passenger());
             tag.putString("Name", station.name());
             tag.putString("Color", station.color());
             tag.putString("Group", station.group());
@@ -443,6 +445,7 @@ public class DispatchSavedData extends SavedData {
         for (RailLine line : lines.values()) {
             CompoundTag tag = new CompoundTag();
             tag.putUUID("Id", line.id());
+            PassengerSigns.save(tag, line.passenger());
             tag.putString("Name", line.name());
             tag.putString("Color", line.color());
             tag.put("Edges", strings(line.edgeIds()));
@@ -612,7 +615,7 @@ public class DispatchSavedData extends SavedData {
                 tag.getString("Group"),
                 tag.getString("Dimension"), polygon,
                 tag.getDouble("MinX"), tag.getDouble("MinZ"),
-                tag.getDouble("MaxX"), tag.getDouble("MaxZ"), approaches, tracks
+                tag.getDouble("MaxX"), tag.getDouble("MaxZ"), approaches, tracks, PassengerSigns.load(tag, PassengerSigns.Station.class)
             ).normalized();
             data.stations.put(station.id(), station);
         }
@@ -621,7 +624,7 @@ public class DispatchSavedData extends SavedData {
             CompoundTag tag = (CompoundTag) raw;
             LineLayout layout = tag.contains("Layout", Tag.TAG_COMPOUND) ? LineLayout.load(tag.getCompound("Layout")) : LineLayout.EMPTY;
             RailLine line = new RailLine(tag.getUUID("Id"), tag.getString("Name"), tag.getString("Color"),
-                stringList(tag.getList("Edges", Tag.TAG_STRING)), stringList(tag.getList("Endpoints", Tag.TAG_STRING)), layout);
+                stringList(tag.getList("Edges", Tag.TAG_STRING)), stringList(tag.getList("Endpoints", Tag.TAG_STRING)), layout, PassengerSigns.load(tag, PassengerSigns.Line.class));
             data.lines.put(line.id(), line);
         }
         for (Tag raw : root.getList("SignalSections", Tag.TAG_COMPOUND)) {

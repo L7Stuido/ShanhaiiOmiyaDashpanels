@@ -50,6 +50,8 @@ public class RailSnapshotService {
     private final SignalSectionService signalSections = new SignalSectionService();
 
     private List<TrackSegmentView> overlaySegments = List.of();
+    private Map<String,List<TrackSegmentView>> signRails = Map.of();
+    public Map<String,List<TrackSegmentView>> signRails() { return signRails; }
     private List<JunctionView> overlayJunctions = List.of();
     private StateSnapshot latestState;
     private GogglesScene gogglesScene;
@@ -98,6 +100,8 @@ public class RailSnapshotService {
         }
 
         overlaySegments = List.copyOf(segments);
+        signRails = segments.stream().collect(java.util.stream.Collectors.groupingBy(TrackSegmentView::edgeId,
+                java.util.stream.Collectors.toUnmodifiableList()));
         overlayJunctions = List.copyOf(junctions);
         gogglesScene = null;
         segments.removeIf(segment -> !OVERWORLD.equals(segment.dimension()));

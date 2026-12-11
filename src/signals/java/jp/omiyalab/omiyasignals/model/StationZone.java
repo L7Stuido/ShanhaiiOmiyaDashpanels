@@ -16,7 +16,8 @@ public record StationZone(
     double maxX,
     double maxZ,
     List<StationApproach> approaches,
-    List<StationTrack> tracks
+    List<StationTrack> tracks,
+    PassengerSigns.Station passenger
 ) {
     // Create interpolates straight track positions using float fractions.
     private static final double BOUNDARY_EPSILON = 1e-6;
@@ -26,9 +27,13 @@ public record StationZone(
         approaches = List.copyOf(approaches);
         tracks = List.copyOf(tracks);
     }
+    public StationZone(UUID id, String name, String color, String group, String dimension, List<ZonePoint> polygon,
+                       double minX, double minZ, double maxX, double maxZ, List<StationApproach> approaches, List<StationTrack> tracks) {
+        this(id,name,color,group,dimension,polygon,minX,minZ,maxX,maxZ,approaches,tracks,null);
+    }
 
     public StationZone withTracks(List<StationTrack> updated) {
-        return new StationZone(id,name,color,group,dimension,polygon,minX,minZ,maxX,maxZ,approaches,updated);
+        return new StationZone(id,name,color,group,dimension,polygon,minX,minZ,maxX,maxZ,approaches,updated,passenger);
     }
     public StationZone normalized() {
         List<ZonePoint> normalizedPolygon = new ArrayList<>(polygon);
@@ -49,7 +54,7 @@ public record StationZone(
         double polygonMaxZ = normalizedPolygon.stream().mapToDouble(ZonePoint::z).max().orElse(maxZ);
         return new StationZone(
             id, name, color, group == null ? "" : group, dimension, normalizedPolygon,
-            polygonMinX, polygonMinZ, polygonMaxX, polygonMaxZ, approaches, tracks
+            polygonMinX, polygonMinZ, polygonMaxX, polygonMaxZ, approaches, tracks, passenger
         );
     }
 

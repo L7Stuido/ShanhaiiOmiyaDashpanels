@@ -2201,16 +2201,18 @@ function showStationEditor(station, draft = false) {
         </form>
       </div>`}
     `;
+  const passenger = passengerEditor(document.getElementById("stationForm"), station, true);
   document.getElementById("stationForm").addEventListener("submit", event => {
     event.preventDefault();
+    let signs;
+    try { signs=passenger(); } catch(error){notify(error.message,true);return;}
     mutate("/api/v1/stations", {
+      ...signs,
       id: draft ? null : station.id,
       name: document.getElementById("stationName").value,
       color: document.getElementById("stationColor").value,
       group: document.getElementById("stationGroup").value,
-      polygon: station.polygon || rectanglePolygon(station),
-      approaches,
-      tracks,
+      ...(draft ? {polygon: station.polygon || rectanglePolygon(station), approaches, tracks} : {}),
       minX: station.minX, minZ: station.minZ, maxX: station.maxX, maxZ: station.maxZ,
     }, "站点范围已保存", () => { state.selection = null; state.selected = null; closeInspector(); });
   });
@@ -2459,10 +2461,12 @@ function showLineEditor(line = null) {
     setMode("inspect");
     closeInspector();
   }
+  const passenger = passengerEditor(document.getElementById("lineForm"), line, false);
   document.getElementById("lineForm").addEventListener("submit", event => {
     event.preventDefault();
     if (document.getElementById("saveLine").disabled) return;
     mutate("/api/v1/lines", {
+      ...passenger(),
       id: line?.id || null,
       name: document.getElementById("lineName").value,
       color: document.getElementById("lineColor").value,

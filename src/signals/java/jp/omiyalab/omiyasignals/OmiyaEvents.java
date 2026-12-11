@@ -15,6 +15,9 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 @EventBusSubscriber(modid = OmiyaSignals.MOD_ID)
 public final class OmiyaEvents {
     private static OmiyaServerRuntime runtime;
+    public static jp.omiyalab.omiyasignals.rail.RailSnapshotService snapshotsFor(net.minecraft.server.MinecraftServer server) {
+        return runtime == null ? null : runtime.snapshotsFor(server);
+    }
 
     public static void webRequest(ServerPlayer player, WebUiPackets.Request packet) {
         if (runtime != null) runtime.webRequest(player, packet);

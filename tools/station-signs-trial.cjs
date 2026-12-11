@@ -1,0 +1,41 @@
+const assert=require("node:assert/strict");
+module.exports=async function({evaluate,until}) {
+  const ids=await evaluate(`(async()=>{
+    const st=state.live.stations.find(s=>s.name==="browser-yard"),track=st.tracks[0];
+    const {line}=await api("/api/v1/lines",{method:"POST",body:JSON.stringify({name:"空港線",color:"#123456",edgeIds:track.edgeIds})});
+    await loadState();
+    select("line",state.live.lines.find(l=>l.id===line.id));document.getElementById("lineEdit").click();
+    return {station:st.id,line:line.id,track:track.id};
+  })()`);
+  const field=async(key,value)=>evaluate(`(()=>{const e=document.querySelector('[data-sign-field="${key}"]');e.value=${JSON.stringify(value)};e.dispatchEvent(new Event("input",{bubbles:true}));})()`);
+  await field("en","Airport Line");await field("code","AP");
+  await evaluate('document.getElementById("lineForm").requestSubmit()');
+  await until(()=>evaluate('state.live.lines.some(l=>l.passenger?.code==="AP")'),'passenger line save');
+  const url="/api/v1/station-signs/"+ids.station;
+  const snap=()=>evaluate('api('+JSON.stringify(url)+')');
+  const open=async()=>{
+    await evaluate(`setMode("inspect");select("station",state.live.stations.find(s=>s.id===${JSON.stringify(ids.station)}));document.querySelector("#stationForm details").open=true`);
+  };
+  const legacy=await snap();assert.equal(legacy.station.names.local,"browser-yard");
+  await open();await field("local","中央駅");await field("kana","ちゅうおう");await field("latin","Chuo");
+  await evaluate('Array.from(document.querySelectorAll("#stationForm details button")).forEach(b=>b.click())');
+  await field("number","AP01");await field("lineId",ids.line);
+  await evaluate(`(()=>{const e=document.querySelectorAll('[data-sign-field="lineId"]')[1];e.value=${JSON.stringify(ids.line)};e.dispatchEvent(new Event("input",{bubbles:true}));})()`);
+  await field("trackId",ids.track);await field("label","2A");await field("directionId","airport");
+  await field("neighborA",ids.station);await field("terminusId",ids.station);
+  await evaluate('document.getElementById("stationForm").requestSubmit()');
+  const saved=await until(async()=>{const s=await snap();return s.platformFaces.some(f=>f.configured)&&s},'saved explicit face');
+  const face=saved.platformFaces.find(f=>f.configured);
+  assert.equal(face.trackId,ids.track);assert.equal(face.lineId,ids.line);
+  assert.equal(face.label,"2A");assert.equal(saved.station.numbers[ids.line],"AP01");
+  assert.equal(face.endA.neighbor.names.local,"中央駅");assert.equal(face.endB.neighbor,null);
+  assert.ok(face.geometry.complete&&face.endA.geometry.outward);
+  assert.equal(saved.lines.find(l=>l.id===ids.line).passenger.en,"Airport Line");
+  await until(()=>evaluate('!document.getElementById("stationForm")'),'station save completed');
+  await open();await field("label","");await field("kana","");
+  await evaluate('document.getElementById("stationForm").requestSubmit()');
+  const cleared=await until(async()=>{const s=await snap();return s.revision!==saved.revision&&s},'clear individual fields');
+  assert.equal(cleared.station.names.kana,null);assert.equal(cleared.platformFaces[0].label,cleared.platformFaces[0].trackName);
+  assert.equal(cleared.platformFaces[0].id,face.id);
+  console.log("STATION_SIGNS_WEBUI_LINE_STATION_FACE_CLEAR_REOPEN_OK");
+};

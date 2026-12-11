@@ -1,0 +1,176 @@
+{
+  "schemaVersion": 1,
+  "lines": [
+    {
+      "id": "93ae4d5f-9f41-4f06-8d70-50f97a852b34",
+      "name": "空港線",
+      "color": "#123456",
+      "passenger": {
+        "zh": "空港線",
+        "ja": null,
+        "en": "Airport Line",
+        "code": "AP"
+      }
+    }
+  ],
+  "platformFaces": [
+    {
+      "id": "2dd99029-9d13-4df1-a302-bd28a0754563",
+      "configured": true,
+      "trackId": "ceef8db7-fd1d-41eb-a149-9f5deb9154b2",
+      "trackName": "1道",
+      "lineId": "93ae4d5f-9f41-4f06-8d70-50f97a852b34",
+      "label": "2A",
+      "directionId": "airport",
+      "direction": {
+        "local": null,
+        "zh": null,
+        "ja": null,
+        "en": null
+      },
+      "terminusId": "bf000a98-edac-494b-97fc-b5e7f658d9ed",
+      "terminus": {
+        "id": "bf000a98-edac-494b-97fc-b5e7f658d9ed",
+        "names": {
+          "local": "中央駅",
+          "zh": null,
+          "kana": "ちゅうおう",
+          "latin": "Chuo"
+        },
+        "number": "AP01"
+      },
+      "endA": {
+        "key": "minecraft:overworld@320,128,200,0",
+        "geometry": {
+          "key": "minecraft:overworld@320,128,200,0",
+          "position": {
+            "x": 160.0,
+            "z": 100.0,
+            "y": 64.0
+          },
+          "outward": {
+            "x": -1.0,
+            "z": 0.0
+          }
+        },
+        "neighborId": "bf000a98-edac-494b-97fc-b5e7f658d9ed",
+        "neighbor": {
+          "id": "bf000a98-edac-494b-97fc-b5e7f658d9ed",
+          "names": {
+            "local": "中央駅",
+            "zh": null,
+            "kana": "ちゅうおう",
+            "latin": "Chuo"
+          },
+          "number": "AP01"
+        }
+      },
+      "endB": {
+        "key": "minecraft:overworld@440,128,200,0",
+        "geometry": {
+          "key": "minecraft:overworld@440,128,200,0",
+          "position": {
+            "x": 220.0,
+            "z": 100.0,
+            "y": 64.0
+          },
+          "outward": {
+            "x": 1.0,
+            "z": 0.0
+          }
+        },
+        "neighborId": null,
+        "neighbor": null
+      },
+      "towardEnd": null,
+      "geometry": {
+        "ranges": [
+          {
+            "edgeId": "minecraft:overworld@320,128,200,0~minecraft:overworld@440,128,200,0",
+            "start": 0.0,
+            "end": 1.0,
+            "points": [
+              {
+                "x": 160.0,
+                "z": 100.0,
+                "y": 64.0
+              },
+              {
+                "x": 220.0,
+                "z": 100.0,
+                "y": 64.0
+              }
+            ]
+          }
+        ],
+        "endCandidates": [
+          {
+            "key": "minecraft:overworld@320,128,200,0",
+            "position": {
+              "x": 160.0,
+              "z": 100.0,
+              "y": 64.0
+            },
+            "outward": {
+              "x": -1.0,
+              "z": 0.0
+            }
+          },
+          {
+            "key": "minecraft:overworld@440,128,200,0",
+            "position": {
+              "x": 220.0,
+              "z": 100.0,
+              "y": 64.0
+            },
+            "outward": {
+              "x": 1.0,
+              "z": 0.0
+            }
+          }
+        ],
+        "complete": true,
+        "simple": true
+      },
+      "missingFields": [
+        "endB.neighbor",
+        "towardEnd",
+        "direction.local"
+      ]
+    }
+  ],
+  "station": {
+    "id": "bf000a98-edac-494b-97fc-b5e7f658d9ed",
+    "dimension": "minecraft:overworld",
+    "name": "browser-yard",
+    "names": {
+      "local": "中央駅",
+      "zh": null,
+      "kana": "ちゅうおう",
+      "latin": "Chuo"
+    },
+    "polygon": [
+      {
+        "x": 0.0,
+        "z": 0.0
+      },
+      {
+        "x": 500.0,
+        "z": 0.0
+      },
+      {
+        "x": 500.0,
+        "z": 500.0
+      },
+      {
+        "x": 0.0,
+        "z": 500.0
+      }
+    ],
+    "numbers": {
+      "93ae4d5f-9f41-4f06-8d70-50f97a852b34": "AP01"
+    }
+  },
+  "missingFields": [],
+  "revision": "fd61adc2d89b1512b6285c2ec1d0e36131e75dcf88b6eb87f73f83fae99d33e0"
+}
