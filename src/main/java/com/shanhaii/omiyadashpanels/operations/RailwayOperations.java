@@ -13,7 +13,7 @@ public final class RailwayOperations extends SavedData {
     public static final double STOPPED_SPEED=1.0/3.6; // m/s, strict timetable threshold
     public static boolean stopped(double speed){return Math.abs(speed)<STOPPED_SPEED;}
     public enum Action { ORIGIN, STOP, PASS, REVERSE, DETACH, ATTACH, TERMINATE, LOOP;
-        public boolean passengerStop(){return this==ORIGIN || this==STOP || this==TERMINATE;}
+        public boolean passengerStop(){return this==ORIGIN || this==STOP || this==REVERSE || this==TERMINATE;}
     }
     public enum DoorSide { NONE, LEFT, RIGHT, BOTH }
     public record Step(Action action, String station, long offsetSeconds, int loopTo,
@@ -29,6 +29,7 @@ public final class RailwayOperations extends SavedData {
         public Step {
             if (doorSide == null || !action.passengerStop()) doorSide = DoorSide.NONE;
         }
+        public boolean passengerReversal(){return action==Action.REVERSE && doorSide!=DoorSide.NONE;}
         public Step(Action action,String station,long offsetSeconds,int loopTo,String edgeId,String fromNodeId,
                     UUID stationId,UUID trackId,UUID approachId,double position,long departureOffsetSeconds,
                     long minimumDwell,double speedLimit,UUID vehicleEndId,UUID targetEndId) {
@@ -239,13 +240,43 @@ public final class RailwayOperations extends SavedData {
     /** An enabled cab may collect the next service before its published departure. */
     public Run prepareNext(String number, UUID vehicle) {
         String train = CabNavigation.number(number);
+        if (standby(train,vehicle)) return null;
         if (train.isEmpty() || runs.size()>=1024 || runs.values().stream().anyMatch(r ->
                 train.equals(CabNavigation.number(r.trainNumber)) && !Set.of("COMPLETE","CANCELLED").contains(r.state))) return null;
         var chosen=nextService(train,vehicle);
         return chosen==null?null:dispatch(chosen.service(),chosen.day());
     }
 
+    boolean standby(String number,UUID vehicle) {
+        if(vehicle==null)return false;
+        String train=CabNavigation.number(number);
+        return runs.values().stream().anyMatch(r->"COMPLETE".equals(r.state) && vehicle.equals(r.vehicle)
+                && train.equals(CabNavigation.number(r.trainNumber)));
+    }
+
+    // A live binding always wins, including a paused or blocked train. A due
+    // service behind it stays queued until that binding has finished.
+    Run currentRun(String number) {
+        String train=CabNavigation.number(number);
+        Run first=null;
+        boolean tied=false;
+        for(var r:runs.values()){
+            if(Set.of("COMPLETE","CANCELLED").contains(r.state) || !train.equals(CabNavigation.number(r.trainNumber)))continue;
+            if(first==null || first.controller==null && r.controller!=null ||
+                    first.controller==null && r.controller==null && r.departure<first.departure){
+                first=r;
+                tied=false;
+            } else if(first.controller!=null && r.controller!=null ||
+                    first.controller==null && r.controller==null && r.departure==first.departure)tied=true;
+        }
+        return tied?null:first;
+    }
+
     private record NextService(Service service,long day) {}
+    Long nextDepartureTime(String number,UUID vehicle){
+        var next=nextService(CabNavigation.number(number),vehicle);
+        return next==null?null:next.day*86400+next.service.departureSecond;
+    }
     public String nextAssignedNumber(UUID vehicle) {
         if(vehicle==null)return "";
         var next=nextService("",vehicle);
@@ -315,6 +346,10 @@ public final class RailwayOperations extends SavedData {
             Long time=nextDeparture(s);
             if(time!=null)result.add(new Candidate(s.id,s.trainNumber,scheduledRoute(s.route).name,time,true));
         }
+        result.removeIf(candidate->{
+            var active=currentRun(candidate.number());
+            return active!=null && !candidate.id.equals(active.id);
+        });
         result.sort(Comparator.comparingLong(Candidate::departure));return result;
     }
     Run select(Candidate candidate){
@@ -370,7 +405,12 @@ public final class RailwayOperations extends SavedData {
         } else if(++run.step>=run.route.steps.size()) {run.step=run.route.steps.size()-1;run.state="COMPLETE";}
         else run.state="WAITING_ADAPTER";
         run.returnDirection=0;run.returnMoving=false;run.manualArrivalAction=null;run.issue=null;run.manualPairSeen=run.manualWorkDone=run.distanceKnown=false;run.arrived=-1;run.reason="";run.reversalTarget=null;run.operationStage="";run.endsSecured=false;
-        if("COMPLETE".equals(run.state))run.ignoreMissingSignal=false;
+        if("COMPLETE".equals(run.state)){
+            run.ignoreMissingSignal=false;
+            run.controller=null;
+            run.loadingChunks.clear();
+            run.automaticDirection=0;
+        }
         setDirty();return true;
     }
     public Run departNow(UUID serviceId) {

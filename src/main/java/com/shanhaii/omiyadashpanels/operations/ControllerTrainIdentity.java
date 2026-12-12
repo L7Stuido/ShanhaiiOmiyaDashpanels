@@ -102,6 +102,11 @@ public final class ControllerTrainIdentity {
                 }
             }
         for(var r:pending){
+            var current=ops.currentRun(r.trainNumber);
+            if(current!=null && current!=r){
+                result.addProperty(r.id.toString(),"排队中，等待 "+current.trainNumber+" · "+current.route.name()+" 完成后接班");
+                continue;
+            }
             String number=CabNavigation.number(r.trainNumber);
             var matching=cabs.stream().filter(c->number.equals(c.number())).toList();
             var eligible=matching.stream().filter(c->r.requiredVehicle==null||r.requiredVehicle.equals(c.vehicle())).toList();

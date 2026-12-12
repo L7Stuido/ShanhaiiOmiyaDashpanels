@@ -161,11 +161,21 @@ public final class AutomaticDriving {
                 String number=ControllerTrainIdentity.resolve(controller).number();
                 if(!controller.automatic()){
                     var choices=ops.candidates(number,currentBody.getUniqueId());
-                    if(choices.size()!=1)continue;
-                    if(run==null)run=ops.select(choices.getFirst());
-                }else if(run==null)run=ops.prepareNext(number,currentBody.getUniqueId());
+                    if(run==null){
+                        if(choices.isEmpty() || choices.stream().anyMatch(c->!CabNavigation.number(c.number()).equals(CabNavigation.number(number)))
+                                || ops.standby(number,currentBody.getUniqueId()))continue;
+                        run=ops.select(choices.getFirst());
+                    }
+                }else if(run==null){
+                    if(ops.standby(number,currentBody.getUniqueId())){
+                        if(controller.traction().full())direct(controller,0,1,0);
+                        else if(tractionType(throttle))CouplingControls.command(throttle,0);
+                        continue;
+                    }
+                    run=ops.prepareNext(number,currentBody.getUniqueId());
+                }
             }
-            if(run==null && currentBody!=null)run=ops.runs().stream().filter(r->id.equals(r.controller)&&currentBody.getUniqueId().equals(r.vehicle)&&Set.of("COMPLETE","CANCELLED").contains(r.state)).max(java.util.Comparator.comparingLong(r->r.departure)).orElse(null);
+            if(run==null && currentBody!=null)run=ops.runs().stream().filter(r->id.equals(r.controller)&&currentBody.getUniqueId().equals(r.vehicle)&&"CANCELLED".equals(r.state)).max(java.util.Comparator.comparingLong(r->r.departure)).orElse(null);
             if(run==null)continue;
             if(run.controller!=null&&!run.controller.equals(id))continue;
             if(run.controller==null && run.requiredVehicle!=null) {
@@ -276,6 +286,39 @@ public final class AutomaticDriving {
         for(var old:OWNED.getOrDefault(level,Set.of()))if(!next.contains(old)&&old.parentBlockEntity!=null&&!old.parentBlockEntity.isRemoved())CouplingControls.release(old);
         OWNED.put(level,next);
     }
+    private static void finishDoorStop(ServerLevel level,RailwayOperations ops,RailwayOperations.Run run,
+            TrainControlModule controller,List<Module> cab,List<Module> modules,Module brake,Module reverser,
+            int direction,boolean directMode) {
+        if(run.reversalTarget==null && !TimetableDoors.update(level,ops,run,controller,cab,level.getGameTime(),false,direction<0))return;
+        if(run.route.steps().get(run.step).passengerReversal()
+                && !reverseAtStop(ops,run,controller,modules,brake,reverser,direction,directMode))return;
+        run.state="DWELL";
+        ops.completeAction(run.id,run.actionId(),run.step);
+    }
+
+    private static boolean reverseAtStop(RailwayOperations ops,RailwayOperations.Run run,TrainControlModule controller,
+            List<Module> modules,Module brake,Module reverser,int direction,boolean directMode) {
+        if(run.reversalTarget==null){
+            run.reversalTarget=direction<0?1:-1;
+            ops.setDirty();
+        }
+        if(directMode){
+            direct(controller,0,1,run.reversalTarget);
+            run.automaticDirection=run.reversalTarget;
+            return true;
+        }
+        commandBrake(brake,1,false);
+        var feedback=pressures(modules);
+        if(feedback==null || feedback[1]<100){
+            state(ops,run,"BRAKING","换向前等待实时 BC ≥ 100 kPa 防溜确认");
+            return false;
+        }
+        if(!commandReverser(reverser,run.reversalTarget) || reverserSign(reverser)!=run.reversalTarget){
+            state(ops,run,"FAULT","换向器拒绝换向");
+            return false;
+        }
+        return true;
+    }
     private static Set<UUID> consistBodies(ServerLevel level,TrainControlModule lead,List<TrainControlModule> controllers){
         var ids=new HashSet<UUID>();
         for(var c:controllers){
@@ -293,8 +336,9 @@ public final class AutomaticDriving {
         var observed=BRAKES.computeIfAbsent(run,k->new BrakeObservation());
         observed.sample(level.getGameTime(),Math.abs(position.speed()));
         var platform=ManualTimetable.platform(signals,step);
-        var returnRoute=berthAction(step.action())?returnPath(position,run,step,signals):null;
-        if(berthAction(step.action()) && run.arrived<0 && run.doorsOpenedAt==null
+        boolean passengerStop=berthAction(step.action()) || step.passengerReversal();
+        var returnRoute=passengerStop?returnPath(position,run,step,signals):null;
+        if(passengerStop && run.arrived<0 && run.doorsOpenedAt==null
                 && recoverStop(level,ops,run,controller,modules,position,throttle,brake,reverser,step,driveDirection,directMode,signals,returnRoute))return;
         int planningStep=run.step;
         boolean berthed=ManualTimetable.observePlatformStop(ops,run,position,platform,true);
@@ -308,8 +352,8 @@ public final class AutomaticDriving {
         }
         if(berthed){
             halt(controller,throttle,brake);
-            if(doorStop && TimetableDoors.update(level,ops,run,controller,doorCab,level.getGameTime(),false,driveDirection<0))
-                ops.completeAction(run.id,run.actionId(),run.step);
+            if(doorStop)finishDoorStop(level,ops,run,controller,doorCab,modules,brake,reverser,driveDirection,directMode);
+            if(step.passengerReversal())return;
             // During the booked dwell, line the departure while keeping the train stopped.
             if(run.platformObstruction || run.doorsOpenedAt!=null && run.state.equals("BLOCKED"))return;
             if(++planningStep>=run.route.steps().size())return;
@@ -397,8 +441,7 @@ public final class AutomaticDriving {
             halt(controller,throttle,brake);
             if(step.trackId()!=null){state(ops,run,"BLOCKED","指定股道无法定位，等待开门");return;}
             if(run.arrived<0){run.arrived=now;ops.setDirty();}
-            if(TimetableDoors.update(level,ops,run,controller,doorCab,level.getGameTime(),false,driveDirection<0))
-                ops.completeAction(run.id,run.actionId(),run.step);
+            finishDoorStop(level,ops,run,controller,doorCab,modules,brake,reverser,driveDirection,directMode);
             return;
         }
         if(run.doorsOpenedAt!=null){
@@ -426,14 +469,8 @@ public final class AutomaticDriving {
             if(!directMode)CouplingControls.command(throttle,0);
             if(run.arrived<0){run.arrived=now;ops.setDirty();}
             if(!run.departureDue(now)){if(directMode)direct(controller,0,1,run.reversalTarget==null?driveDirection:run.reversalTarget);else commandBrake(brake,1,false);state(ops,run,"DWELL","等待出发时间与最小停站时间");return;}
-            if(step.action()==RailwayOperations.Action.REVERSE) {
-                if(directMode)direct(controller,0,1,run.reversalTarget==null?-driveDirection:run.reversalTarget);else commandBrake(brake,1,false);
-                var feedback=pressures(modules);
-                if(!directMode&&(feedback==null||feedback[1]<100)){state(ops,run,"BRAKING","换向前等待实时 BC ≥ 100 kPa 防溜确认");return;}
-                if(run.reversalTarget==null){int desired=-driveDirection;run.reversalTarget=desired==0?-1:desired;ops.setDirty();}
-                if(directMode)run.automaticDirection=run.reversalTarget;
-                if(!directMode&&(!commandReverser(reverser,run.reversalTarget)||reverserSign(reverser)!=run.reversalTarget)){state(ops,run,"FAULT","换向器拒绝换向");return;}
-            }
+            if(step.action()==RailwayOperations.Action.REVERSE
+                    && !reverseAtStop(ops,run,controller,modules,brake,reverser,driveDirection,directMode))return;
             if(step.action()!=RailwayOperations.Action.TERMINATE&&step.action()!=RailwayOperations.Action.REVERSE&&step.action()!=RailwayOperations.Action.LOOP) {
                 if(!departurePermitted(level,ops,run,controller,throttle,brake,authority))return;
                 if(!directMode) {

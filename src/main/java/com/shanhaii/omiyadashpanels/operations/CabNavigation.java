@@ -29,9 +29,7 @@ public final class CabNavigation {
     public static String number(String value){return value==null?"":value.strip().toUpperCase(Locale.ROOT);}
     public static RailwayOperations.Run matchingRun(ServerLevel level,String train) {
         if(number(train).isEmpty())return null;
-        var matches=RailwayOperations.get(level.getServer()).runs().stream()
-                .filter(r->number(r.trainNumber).equals(number(train))&&!Set.of("COMPLETE","CANCELLED").contains(r.state)).toList();
-        return matches.size()==1?matches.getFirst():null;
+        return RailwayOperations.get(level.getServer()).currentRun(train);
     }
     public static RailwayOperations.Run matchingRun(ServerLevel level,TrainControlModule controller){
         return matchingRun(level,controller,null);
@@ -61,11 +59,9 @@ public final class CabNavigation {
         }
         var number=displayNumber==null?number(ControllerTrainIdentity.resolve(controller).number()):displayNumber;
         if(number.isEmpty())return null;
-        var matches=RailwayOperations.get(level.getServer()).runs().stream().filter(r->r.controller==null
-                && (r.requiredVehicle==null||r.requiredVehicle.equals(body.getUniqueId()))
-                && (r.vehicle==null||r.vehicle.equals(body.getUniqueId())) && number.equals(number(r.trainNumber))
-                && !Set.of("COMPLETE","CANCELLED").contains(r.state)).toList();
-        return matches.size()==1?matches.getFirst():null;
+        var run=matchingRun(level,number);
+        return run!=null && run.controller==null && (run.requiredVehicle==null||run.requiredVehicle.equals(vehicle))
+                && (run.vehicle==null||run.vehicle.equals(vehicle))?run:null;
     }
     private static boolean uniqueLoadedController(ServerLevel level,UUID id){
         int found=0;
@@ -145,7 +141,7 @@ public final class CabNavigation {
         var ahead=TrackPath.forward(position,100000,signals);
         if(run!=null)for(int i=run.step;i<run.route.steps().size();i++) {
             var step=run.route.steps().get(i);
-            if(step.action()!=RailwayOperations.Action.STOP&&step.action()!=RailwayOperations.Action.TERMINATE)continue;
+            if(step.action()!=RailwayOperations.Action.STOP&&step.action()!=RailwayOperations.Action.TERMINATE&&!step.passengerReversal())continue;
             var stop=step.stationId()==null?null:signals.getStation(step.stationId());
             Double distance=TrackPath.distance(ahead,step.edgeId(),step.fromNodeId(),step.position(),true);
             if(distance!=null&&distance>=-30 && (stop!=null||!step.station().isBlank()))
@@ -204,10 +200,10 @@ public final class CabNavigation {
         var sample=sample(level,cab.id,panel,controller,train);
 
         var displayRun=sample.run;
-        if(displayRun==null && controller!=null && !train.isEmpty() && cab.body!=null){
-            var deskId=((com.shanhaii.dashpanels.reverser.content.ModuleIdentity)(Object)controller).moduleId();
-            displayRun=ops.runs().stream().filter(r->"COMPLETE".equals(r.state)&&train.equals(number(r.trainNumber))&&deskId.equals(r.controller)&&Objects.equals(cab.body,r.vehicle))
-                    .max(Comparator.comparingLong(r->r.lastObserved)).orElse(null);
+        String waiting=choices.isEmpty()?"未绑定运行实例":"在 F8 时刻表属性中选择班次";
+        if(displayRun==null && ops.standby(train,cab.body)){
+            Long next=ops.nextDepartureTime(train,cab.body);
+            waiting=train+" · 待命"+(next==null?"":" · 下一班 "+time(next));
         }
         var view=controller==null?null:com.shanhaii.dashpanels.reverser.content.TrainControlNetwork.view(level,controller);
         var atsDesk=view!=null&&view.transmitter()!=null?view.transmitter():controller;
@@ -216,7 +212,7 @@ public final class CabNavigation {
         return List.of(row("parking","停车对标",sample.parking,sample.unavailable.isEmpty()?"前方 200 m 无停车标":sample.unavailable),
                 stationRow(sample,now,level.getServer().overworld().getGameRules().getBoolean(net.minecraft.world.level.GameRules.RULE_DAYLIGHT)?ops.clockRate():0),
                 text("signal","信号",signal==null?"不可用":"信号代码 "+signal.power()),
-                text("timetable","运行时刻表",train.isEmpty()?"无车次":displayRun==null?(choices.isEmpty()?"未绑定运行实例":"在 F8 时刻表属性中选择班次"):timetable(displayRun,now)),
+                text("timetable","运行时刻表",train.isEmpty()?"无车次":displayRun==null?waiting:timetable(displayRun,now)),
                 clock,text("ats","车载 ATS-S",ats));
     }
     public static String timetable(RailwayOperations.Run r,long now){
@@ -264,7 +260,7 @@ public final class CabNavigation {
         var signals = DispatchSavedData.get(level.getServer());
         for (int i = run.step; i < run.route.steps().size(); i++) {
             var step = run.route.steps().get(i);
-            if (step.action() != RailwayOperations.Action.STOP && step.action() != RailwayOperations.Action.TERMINATE) continue;
+            if (step.action() != RailwayOperations.Action.STOP && step.action() != RailwayOperations.Action.TERMINATE && !step.passengerReversal()) continue;
             var station = step.stationId() == null ? null : signals.getStation(step.stationId());
             String name = station == null ? step.station() : station.name();
             String track = station == null ? "—" : station.tracks().stream().filter(t -> t.id().equals(step.trackId()))

@@ -8,9 +8,19 @@ public final class OperationalResourcePlanner {
     private static final long DAY=86400;
     private record Window(String resource,long start,long end){}
     public static void validate(RailwayOperations.Service candidate,Collection<RailwayOperations.Service> services,Function<UUID,RailwayOperations.Route> routes){
-        var own=windows(candidate,routes.apply(candidate.route()));
+        var route=routes.apply(candidate.route());
+        var own=windows(candidate,route);
         for(var other:services){
             if(other.id().equals(candidate.id()))continue;
+            if(CabNavigation.number(candidate.trainNumber()).equals(CabNavigation.number(other.trainNumber()))
+                    && candidate.departureSecond()>=0 && other.departureSecond()>=0){
+                var start=new Window("车次",candidate.departureSecond(),candidate.departureSecond()+1);
+                var otherStart=new Window("车次",other.departureSecond(),other.departureSecond()+1);
+                if(overlap(candidate,start,other,otherStart))
+                    throw new IllegalArgumentException("同车次在同一运营日已有相同发车时刻");
+                // One train executes its jobs serially, including a late turnback.
+                continue;
+            }
             for(var a:own)for(var b:windows(other,routes.apply(other.route())))if(a.resource.equals(b.resource)&&overlap(candidate,a,other,b))
                 throw new IllegalArgumentException("与班次 "+other.trainNumber()+" 的计划资源时间冲突："+a.resource);
         }

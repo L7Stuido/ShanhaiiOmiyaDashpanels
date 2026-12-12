@@ -34,7 +34,7 @@ public final class ManualTimetable {
         if(p==null){forget(run);return;}
         var step=run.route.steps().get(run.step);
         var data=DispatchSavedData.get(level.getServer());
-        var platform=platform(data,step);
+        var platform=step.passengerReversal()?null:platform(data,step);
         if(observePlatformStop(ops,run,p,platform,false)){
             forget(run);
             return;
@@ -123,7 +123,7 @@ public final class ManualTimetable {
         return before>=0 && after<=0 && before>after && speed>=.05 && before-after<=Math.max(2,speed*.1+1);
     }
     static jp.omiyalab.omiyasignals.model.StationTrack platform(DispatchSavedData data,RailwayOperations.Step step){
-        if(step.action()!=RailwayOperations.Action.STOP && step.action()!=RailwayOperations.Action.ORIGIN
+        if(!step.passengerReversal() && step.action()!=RailwayOperations.Action.STOP && step.action()!=RailwayOperations.Action.ORIGIN
                 && !(step.action()==RailwayOperations.Action.TERMINATE && step.doorSide()!=RailwayOperations.DoorSide.NONE))return null;
         var station=step.stationId()==null?null:data.getStation(step.stationId());
         if(station==null)return null;

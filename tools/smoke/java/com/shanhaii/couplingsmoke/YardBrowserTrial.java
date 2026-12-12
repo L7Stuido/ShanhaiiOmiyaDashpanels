@@ -3,6 +3,10 @@ import com.simibubi.create.Create;
 import com.simibubi.create.content.trains.graph.*;
 import com.simibubi.create.content.trains.track.TrackMaterial;
 import jp.omiyalab.omiyasignals.data.DispatchSavedData;
+import com.shanhaii.omiyadashpanels.operations.RailwayOperations;
+import jp.omiyalab.omiyasignals.rail.StationRouteService;
+import java.util.List;
+import java.util.UUID;
 import net.minecraft.gametest.framework.*;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.*;
@@ -36,6 +40,31 @@ public class YardBrowserTrial {
         var east=new jp.omiyalab.omiyasignals.model.StationApproach(java.util.UUID.randomUUID(),"东侧出口","up",jp.omiyalab.omiyasignals.rail.RailIds.edge(nodes[2],nodes[4]));
         var zone=data.putStation(new jp.omiyalab.omiyasignals.model.StationZone(java.util.UUID.randomUUID(),"browser-yard","#00aabb","","minecraft:overworld",java.util.List.of(),0,0,500,500,java.util.List.of(entry,west2,east),java.util.List.of(track)));
         // Put a signal interval on each branch of a manually selectable turnout.
+        var isolated=new DispatchSavedData();
+        isolated.putStation(zone);
+        var stop=new RailwayOperations.Step(RailwayOperations.Action.STOP,zone.name(),0,0,track.edgeIds().getFirst(),
+                jp.omiyalab.omiyasignals.rail.RailIds.node(nodes[1]),zone.id(),track.id(),null,.75,20,20,60,null,null);
+        var service=new StationRouteService();
+        var route=new RailwayOperations.Route(UUID.randomUUID(),"arrival",1,List.of(stop));
+        var run=new RailwayOperations.Run(UUID.randomUUID(),UUID.randomUUID(),"S10",route,0);
+        var rails=List.of(g.getConnectionsFrom(nodes[5]).get(nodes[0]),g.getConnectionsFrom(nodes[0]).get(nodes[1]),
+                g.getConnectionsFrom(nodes[1]).get(nodes[2]));
+        service.lineAutomatic(isolated,g,rails.subList(1,3),run,0,"consist-A",200,0);
+        var original=isolated.routesForStation(zone.id()).getFirst();
+        isolated.replaceStationRoute(original.withPhase("occupied",1,"consist-A"));
+        for(int tick=2;tick<=12;tick++){
+            service.lineAutomatic(isolated,g,rails.subList(tick%3,3),run,tick,"consist-A",200,0);
+            var active=isolated.routesForStation(zone.id());
+            h.assertTrue(active.size()==1 && active.getFirst().id().equals(original.id())
+                    && active.getFirst().phase().equals("occupied"),"one S10 arrival survives changing route extent");
+        }
+        try{
+            service.lineAutomatic(isolated,g,rails,run,13,"consist-B",200,0);
+            h.fail("second consist claimed the same arrival");
+        }catch(StationRouteService.RouteBlocked expected){
+            h.assertTrue(isolated.routesForStation(zone.id()).size()==1,"foreign arrival remained blocked");
+        }
+        System.out.println("SAME_RUN_STATION_RENEWAL_AND_FOREIGN_CONFLICT_OK");
         for(int i=2;i<=3;i++){
             var start=jp.omiyalab.omiyasignals.rail.RailIds.node(nodes[1]);
             var end=jp.omiyalab.omiyasignals.rail.RailIds.node(nodes[i]);

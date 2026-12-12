@@ -254,10 +254,37 @@ public class StationRouteService {
             if(existing.isPresent()){
                 var authority=existing.get();
                 if(authority.occupyingTrainId().isEmpty())data.replaceStationRoute(authority.withPhase(authority.phase(),tick,trainId));
-                if(authority.source().equals(owner))REQUESTED.computeIfAbsent(data,k->new HashMap<>()).put(authority.id(),tick);
+                if(authority.source().equals(owner)){
+                    REQUESTED.computeIfAbsent(data,k->new HashMap<>()).put(authority.id(),tick);
+                    removeCoveredRoutes(data,authority);
+                }
                 continue;
             }
             reserve(data,station.id(),entry,goal,owner,tick,planFor(path),trainId,true,coupling,couplingTrain,null,null,movement);
+        }
+    }
+
+    private static boolean covers(ActiveStationRoute full,ActiveStationRoute part){
+        if(full.id().equals(part.id()) || !full.source().startsWith("run:") || !full.source().equals(part.source())
+                || !full.stationId().equals(part.stationId()) || full.occupyingTrainId().isEmpty()
+                || !full.occupyingTrainId().equals(part.occupyingTrainId()) || !full.movement().equals(part.movement())
+                || !full.couplingTarget().equals(part.couplingTarget()) || part.terminal()!=null
+                || part.phase().equals(ActiveStationRoute.PHASE_DELAY) || part.pathEdgeIds().isEmpty()
+                || !full.switches().entrySet().containsAll(part.switches().entrySet())
+                || !full.lockedSections().containsAll(part.lockedSections())
+                || !full.overlapSections().containsAll(part.overlapSections()))return false;
+        if(!full.movement().equals("through") && !full.trackId().equals(part.trackId()))return false;
+        int at=Collections.indexOfSubList(full.pathEdgeIds(),part.pathEdgeIds());
+        return at>=0 && part.headings().size()==part.pathEdgeIds().size()
+                && full.headings().size()==full.pathEdgeIds().size()
+                && full.headings().subList(at,at+part.headings().size()).equals(part.headings());
+    }
+
+    private static void removeCoveredRoutes(DispatchSavedData data,ActiveStationRoute authority){
+        for(var other:data.routesForStation(authority.stationId())){
+            if(!covers(authority,other) || other.approachLocked() && !authority.approachLocked())continue;
+            if(other.origin()!=null && !other.origin().equals(authority.origin()))continue;
+            data.releaseStationRoute(other.id());
         }
     }
 
@@ -367,10 +394,25 @@ public class StationRouteService {
                     turnout?"":location,turnout?location:"",stationId,conflict.source());
         }
         if(!commit)return active;
-        if(source.startsWith("run:")) REQUESTED.computeIfAbsent(data,key->new HashMap<>()).put(active.id(),tick);
-        data.applyStationRoute(active);
+        ActiveStationRoute updated=active;
+        if(source.startsWith("run:")){
+            // A longer request may include a prefix just released behind the tail.
+            // Preserve the identity and phase of the original reservation.
+            for(var previous:data.routesForStation(stationId)){
+                if(!covers(active,previous))continue;
+                updated=new ActiveStationRoute(previous.id(),stationId,
+                        station.approaches().stream().anyMatch(a->a.id().equals(previous.approachId()))?previous.approachId():approachId,
+                        trackId,source,previous.phase(),plan.switches(),plan.pathEdgeIds(),plan.pathSections(),
+                        plan.lockedSections(),plan.overlapSections(),previous.changedTick(),0,allowedTrain,
+                        plan.crossingEdges(),targetTrain,plan.headings(),previous.origin()!=null?previous.origin():origin,terminal,movement);
+                break;
+            }
+            removeCoveredRoutes(data,updated);
+        }
+        if(source.startsWith("run:")) REQUESTED.computeIfAbsent(data,key->new HashMap<>()).put(updated.id(),tick);
+        data.applyStationRoute(updated);
         DispatchManager.rerouteCreateTrains();
-        return active;
+        return updated;
     }
 
     public boolean requestRelease(DispatchSavedData data, UUID routeId, long tick, boolean force) {

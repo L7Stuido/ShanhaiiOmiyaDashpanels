@@ -101,6 +101,33 @@ async function until(f,label) {for(let i=0;i<140;i++){const value=await f();if(v
     await until(async()=>await buttons()===3,'reconnect endpoints after removing via');
     assert.deepEqual(await pins(),[1,2,3]);
     console.log("TIMETABLE_THREE_CLICKS_SAVE_REOPEN_INSERT_REMOVE_OK railSteps="+saved.steps.length);
+    await evaluate('document.querySelectorAll("#opSteps [data-step]")[1].click();document.querySelector("#opInsertBefore").click()');
+    await pickAt(195,4);
+    await evaluate('document.querySelectorAll("#opSteps [data-step]")[1].click();document.querySelector("#opRemove").click()');
+    await until(async()=>await buttons()===3,'remove inserted previous point');
+    await evaluate('document.querySelector("#opSteps [data-step]").click();document.querySelector("#opInsertBefore").click()');
+    await pickAt(70,4);
+    const prepended=await evaluate('RailwayTimetable.overview().draft.steps.filter(s=>!s.transit)');
+    assert.deepEqual(prepended.map(s=>s.action),["ORIGIN","STOP","PASS","TERMINATE"]);
+    assert.equal(prepended[0].offsetSeconds,0);
+    assert.ok(prepended[1].offsetSeconds>0);
+    assert.equal(prepended[1].stationId,saved.steps[0].stationId);
+    await evaluate('document.querySelector("#opSteps [data-step]").click();document.querySelector("#opRemove").click()');
+    await until(async()=>await buttons()===3,'restore original origin');
+    await evaluate(`(()=>{
+      document.querySelectorAll("#opSteps [data-step]")[1].click();
+      const action=document.querySelector("#opAction");
+      action.value="REVERSE";action.dispatchEvent(new Event("change"));
+      const door=document.querySelector("#opDoorSide");
+      if(door.closest(".field").hidden)throw Error("turnback door side is hidden");
+      door.value="RIGHT";document.querySelector("#opPointForm").requestSubmit();
+    })()`);
+    await until(()=>evaluate('RailwayTimetable.overview().draft.steps.some(s=>s.action==="REVERSE"&&s.doorSide==="RIGHT")'),'turnback door choice');
+    await call('Page.reload',{ignoreCache:true});await ready();
+    await evaluate('setMode("operations")');
+    await until(()=>evaluate('Array.from(document.querySelector("#opRoute")?.options||[]).some(o=>o.value==='+JSON.stringify(routeId)+')'),'reload original route');
+    await evaluate('(()=>{const sel=document.querySelector("#opRoute");sel.value='+JSON.stringify(routeId)+';sel.dispatchEvent(new Event("change"))})()');
+    console.log("TIMETABLE_INSERT_BEFORE_ORIGIN_VIA_AND_REVERSAL_DOORS_OK");
     await evaluate('(()=>{const mode=document.querySelector("#opTiming");mode.value="untimed";mode.dispatchEvent(new Event("change"))})()');
     for(const [at,side] of [[0,"LEFT"],[2,"RIGHT"]]){
       await evaluate(`(()=>{document.querySelectorAll("#opSteps [data-step]")[${at}].click();

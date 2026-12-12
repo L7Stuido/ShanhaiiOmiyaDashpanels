@@ -109,7 +109,7 @@ public class AutomaticOperationsSmoke {
         var later=new RailwayOperations.Service(overlap.id(),routeId,"001",100,false,7,127,7,0,0,vehicle);
         OperationalResourcePlanner.validate(later,java.util.List.of(expired),id->route);
         var sameTime=new RailwayOperations.Service(overlap.id(),routeId,"001",150,false,0,127,0,0,0,null);
-        try{OperationalResourcePlanner.validate(sameTime,java.util.List.of(expired),id->route);throw new AssertionError("overlapping same-number service accepted");}catch(IllegalArgumentException expected){}
+        OperationalResourcePlanner.validate(sameTime,java.util.List.of(expired),id->route);
         h.succeed();
     }
     @GameTest(template="empty",timeoutTicks=100)

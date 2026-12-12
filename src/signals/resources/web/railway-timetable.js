@@ -23,7 +23,8 @@ window.RailwayTimetable = (() => {
     });
   }
   const selectedForSpeed=new WeakSet();
-  let insertAfter=null,showGeometry=false;
+  let insertion=null,showGeometry=false;
+  const doorActions=new Set(["ORIGIN","STOP","REVERSE","TERMINATE"]);
   function visiblePoints(steps){return showGeometry?steps.map((_,i)=>i):controlPoints(steps);}
   // A waypoint limit applies from the previous waypoint (exclusive) through this one.
   function setApproachLimit(steps,start,end,limit){
@@ -140,7 +141,6 @@ window.RailwayTimetable = (() => {
       ${field("opName","路径名称",d.name)}
       ${select("opTiming","运行方式",[["timed","按时刻运行"],["untimed","无时刻 · 按经由与停站时长运行"]],d.untimed?"untimed":"timed")}
       <div class="action-row"><button class="secondary" id="opNew">新建</button><button class="secondary" id="opReload">重新载入</button></div>
-      <p class="list-empty">依次点选起点、经由点和终点，相邻两点按最短路径连接。要在两点之间指定经由，选中前一点，再点「在此点后插入」。</p>
       <details ${d.untimed?"hidden":""}><summary>车辆性能与建议时刻</summary>
         ${field("opAcceleration","平均加速度 m/s²",performanceProfile.acceleration,"number")}
         ${field("opDeceleration","常用减速度 m/s²",performanceProfile.deceleration,"number")}
@@ -195,7 +195,7 @@ window.RailwayTimetable = (() => {
       const result=await post("clock",changes);
       if(result){model.snapshot=result;length.value="";time.value="";live();notify("服务器时钟已更新");}
     };
-    el("opGeometry").onchange=()=>{showGeometry=el("opGeometry").checked;insertAfter=null;model.index=-1;render();draw();};
+    el("opGeometry").onchange=()=>{showGeometry=el("opGeometry").checked;insertion=null;model.index=-1;render();draw();};
     el("opRoute").onchange=()=>load(el("opRoute").value);
     el("opNew").onclick=()=>load("");el("opReload").onclick=async()=>{await refresh();load(d.id);};
     el("opTiming").onchange=async()=>{
@@ -205,7 +205,7 @@ window.RailwayTimetable = (() => {
       if(!d.untimed && d.steps.length)await estimateTimes();
     };
     el("opName").oninput=()=>{d.name=el("opName").value;model.dirty=true;};
-    inspector.querySelectorAll("[data-step]").forEach(b=>b.onclick=()=>{insertAfter=null;model.index=Number(b.dataset.step);pointEditor();el("opPoint").scrollIntoView({block:"nearest"});draw();});
+    inspector.querySelectorAll("[data-step]").forEach(b=>b.onclick=()=>{insertion=null;model.index=Number(b.dataset.step);pointEditor();el("opPoint").scrollIntoView({block:"nearest"});draw();});
     bindBatchLimit(d,indices);
     el("opSave").onclick=save;
     el("opValidate").onclick=()=>validate(false);el("opPublish").onclick=()=>validate(true);
@@ -239,7 +239,7 @@ window.RailwayTimetable = (() => {
   }
   function load(id) {
     if(model.dirty&&!window.confirm("放弃当前未保存的路径修改？")){el("opRoute").value=model.draft.id;return;}
-    insertAfter=null;showGeometry=false;model.validationEdge=null;model.tab="route";model.draft=structuredClone(model.snapshot?.routes.find(r=>r.id===id)||empty());model.dirty=false;model.index=-1;render();draw();
+    insertion=null;showGeometry=false;model.validationEdge=null;model.tab="route";model.draft=structuredClone(model.snapshot?.routes.find(r=>r.id===id)||empty());model.dirty=false;model.index=-1;render();draw();
     const recording=model.snapshot?.recordings?.find(r=>r.routeId===id);if(recording)showRecording(recording.id,0);
   }
   async function save() {
@@ -300,7 +300,7 @@ window.RailwayTimetable = (() => {
     const container=el("opPoint"),s=model.draft.steps[model.index];if(!container)return;if(!s){container.replaceChildren();return;}
     const controls=controlPoints(model.draft.steps);
     const ordinal=controls.indexOf(model.index);
-    const canInsert=controls.includes(model.index) && model.index!==controls.at(-1);
+    const canInsert=ordinal>=0 && model.index!==controls.at(-1);
     const station=(state.live.stations||[]).find(t=>t.id===s.stationId);
     container.innerHTML=`<form id="opPointForm" class="station-subform"><div class="station-section-title"><b>路径点 ${ordinal>=0?ordinal+1:"（中间轨段）"}</b><span>${esc(shortId(s.edgeId||""))}</span></div>
       ${select("opAction","作业类型",Object.entries(labels),s.action)}${select("opStation","站点",stationOptions(),s.stationId||"")}
@@ -313,7 +313,9 @@ window.RailwayTimetable = (() => {
       ${select("opVehicleEnd","本务端部",[["","未绑定"],...(model.snapshot?.vehicleEnds||[]).map(e=>[e.id,e.name+" · "+shortId(e.id)])],s.vehicleEndId||"")}
       ${select("opTargetEnd","目标端部",[["","未绑定"],...(model.snapshot?.vehicleEnds||[]).map(e=>[e.id,e.name+" · "+shortId(e.id)])],s.targetEndId||"")}
       <p class="list-empty">在插座扳手配置中开启端部自动作业，填写车钩、BP 接口、空气模块、物料箱相对方块坐标及防溜制动元件名。这里只列出已加载端部。</p>
-      <div class="action-row"><button class="action">确认属性</button>${canInsert?`<button class="secondary" type="button" id="opInsert">${insertAfter===s?"取消插入":"在此点后插入"}</button>`:""}<button class="secondary" type="button" id="opReverse">反转方向</button><button class="danger" type="button" id="opRemove">移除</button></div></form>`;
+      ${ordinal>=0?`<div class="action-row"><button class="secondary" type="button" id="opInsertBefore">在此点前新增</button>
+        ${canInsert?'<button class="secondary" type="button" id="opInsert">在此点后插入</button>':""}</div>`:""}
+      <div class="action-row"><button class="action">确认属性</button><button class="secondary" type="button" id="opReverse">反转方向</button><button class="danger" type="button" id="opRemove">移除</button></div></form>`;
     const dwell=el("opDwell"),realDwell=el("opRealDwell");
     dwell.min=realDwell.min="0";dwell.max="86400";dwell.required=realDwell.required=true;
     realDwell.step="any";
@@ -326,10 +328,17 @@ window.RailwayTimetable = (() => {
       el(id).oninput=()=>window.LineOverview?.update(true);
       el(id).required=true;el(id).pattern="[0-9]+:[0-5][0-9]:[0-5][0-9]";el(id).title="例如 01:05:30，小时可超过 24";
     }
-    if(canInsert)el("opInsert").onclick=()=>{
-      insertAfter=insertAfter===s?null:s;
-      if(insertAfter)notify("请在地图上点击要插入的经由点");pointEditor();
-    };
+    for(const id of ["opInsertBefore","opInsert"]){
+      const button=el(id);
+      if(!button)continue;
+      const selected=insertion?.point===s && insertion.button===id;
+      if(selected)button.textContent="取消插入";
+      button.onclick=()=>{
+        insertion=selected?null:{point:s,button:id};
+        if(insertion)notify(id==="opInsertBefore" && ordinal===0?"请在地图上点选新始发点":"请在地图上点选经由点");
+        pointEditor();
+      };
+    }
     el("opLoop").min="1";el("opLoop").max=String(Math.max(1,ordinal));
     el("opLoop").disabled=s.action!=="LOOP";
     el("opLimit").min="0";el("opLimit").max="400";el("opLimit").step="any";el("opLimit").required=true;
@@ -341,7 +350,8 @@ window.RailwayTimetable = (() => {
     };
     const actionFields=()=>{
       const action=el("opAction").value;
-      el("opDoorSide").closest(".field").hidden=!["ORIGIN","STOP","TERMINATE"].includes(action);
+      el("opDoorSide").closest(".field").hidden=!doorActions.has(action);
+      el("opPointForm").querySelector('label[for="opDoorSide"]').textContent=action==="REVERSE"?"停车开门（按到达方向）":"停车开门（按行驶方向）";
       el("opLoop").closest(".field").hidden=action!=="LOOP";el("opLoop").disabled=action!=="LOOP";
       for(const id of ["opVehicleEnd","opTargetEnd"])
         el(id).closest(".field").hidden=!(action==="ATTACH"||action==="DETACH");
@@ -353,7 +363,7 @@ window.RailwayTimetable = (() => {
       const replan=s.action!==el("opAction").value || s.minimumDwell!==Number(el("opDwell").value) || s.speedLimit!==Number(el("opLimit").value) || s.position!==Number(el("opPosition").value);
       Object.assign(s,{station:(state.live.stations||[]).find(t=>t.id===el("opStation").value)?.name||"",action:el("opAction").value,stationId:el("opStation").value||null,
       trackId:el("opTrack").value||null,approachId:el("opApproach").value||null,offsetSeconds:readElapsed("opArrival"),departureOffsetSeconds:readElapsed("opLeave"),
-      doorSide:["ORIGIN","STOP","TERMINATE"].includes(el("opAction").value)?el("opDoorSide").value:"NONE",
+      doorSide:doorActions.has(el("opAction").value)?el("opDoorSide").value:"NONE",
       minimumDwell:Number(el("opDwell").value),speedLimit:Number(el("opLimit").value),position:Number(el("opPosition").value),loopTo:controls[Number(el("opLoop").value)-1]??0,transit:false,
       vehicleEndId:el("opVehicleEnd").value||null,targetEndId:el("opTargetEnd").value||null});
       const previous=controls.findLast(i=>i<model.index)??-1;
@@ -373,8 +383,41 @@ window.RailwayTimetable = (() => {
     if(!writable()||model.busy||model.tab!=="route")return;
     const pick=routePick(p);if(!pick){notify("请点选亮起的轨道或节点");return;}
     const target={...pointFor(pick.seg.edgeId),fromNodeId:pick.seg.fromNodeId,position:pick.position,transit:false};
-    if(insertAfter)await replaceLeg(insertAfter,target);
-    else await appendPoint({...target,action:"TERMINATE"},false);
+    if(!insertion)return appendPoint({...target,action:"TERMINATE"},false);
+    const {point,button}=insertion, steps=model.draft.steps;
+    if(!steps.includes(point)){insertion=null;return;}
+    if(button==="opInsert")return replaceLeg(point,target);
+    if(steps[0]===point)return prependOrigin(target);
+    const previous=controlPoints(steps).findLast(i=>i<steps.indexOf(point));
+    if(previous!=null)return replaceLeg(steps[previous],target,point);
+  }
+  async function prependOrigin(target){
+    const draft=model.draft, steps=draft.steps, old=steps[0], signature=JSON.stringify(steps);
+    const start={...target,action:"ORIGIN",offsetSeconds:0,departureOffsetSeconds:0};
+    const result=await post("pathfind",{start,end:old,allowStartReverse:true,targetDirected:steps.length>1});
+    if(!result?.points.length)return;
+    Object.assign(start,result.start);
+    const added=legSteps(result,old);
+    const former=added.at(-1);
+    former.action=old.station || old.minimumDwell || old.departureOffsetSeconds || old.doorSide && old.doorSide!=="NONE"?"STOP":"PASS";
+    const prefix=[start,...added];
+    const estimate=draft.untimed?null:await post("estimate",{steps:prefix,...performanceProfile});
+    if(!draft.untimed && !estimate || model.draft!==draft || JSON.stringify(steps)!==signature)return;
+    const shift=estimate?.times.at(-1).arrival??0;
+    if((steps.at(-1).departureOffsetSeconds??0)+shift>604800){notify("顺延后的时刻超过 7 天",true);return;}
+    prefix.slice(0,-1).forEach((row,i)=>{
+      row.offsetSeconds=estimate?.times[i].arrival??0;
+      row.departureOffsetSeconds=estimate?.times[i].departure??0;
+    });
+    Object.assign(old,former);
+    for(const row of steps){
+      row.departureOffsetSeconds=(row.departureOffsetSeconds??row.offsetSeconds)+shift;
+      row.offsetSeconds+=shift;
+    }
+    draft.steps=prefix.slice(0,-1).concat(steps);
+    remapLoops(steps,draft.steps);
+    model.index=0;model.validationEdge=null;insertion=null;model.dirty=true;render();draw();
+    notify("已新增始发点"+(shift?"，后续时刻顺延 "+shift+" 秒":""));
   }
   function legSteps(result,target){
     return result.points.map((p,i)=>({
@@ -403,7 +446,7 @@ window.RailwayTimetable = (() => {
       const shift=steps[0].offsetSeconds;steps[0].action="ORIGIN";
       for(const row of steps){row.offsetSeconds-=shift;row.departureOffsetSeconds-=shift;}
     }
-    remapLoops(before,steps);insertAfter=null;model.index=-1;model.dirty=true;render();draw();
+    remapLoops(before,steps);insertion=null;model.index=-1;model.dirty=true;render();draw();
   }
   async function replaceLeg(start,via,endOverride){
     const draft=model.draft,steps=draft.steps,left=steps.indexOf(start);
@@ -441,7 +484,7 @@ window.RailwayTimetable = (() => {
     added[added.length-1]=end;
     draft.steps=steps.slice(0,left+1).concat(added,steps.slice(right+1));
     remapLoops(before,draft.steps);model.index=via?left+firstLeg.length:left;
-    model.validationEdge=null;insertAfter=null;model.dirty=true;render();draw();
+    model.validationEdge=null;insertion=null;model.dirty=true;render();draw();
     notify((via?"已插入经由点，已重算相邻两段最短路径":"已移除路径点并重新连接")+(extra?`，后续时刻顺延 ${extra} 秒`:""));
   }
   async function appendPoint(target,targetDirected) {
@@ -633,7 +676,7 @@ window.RailwayTimetable = (() => {
   function context(p){
     const pins=routePins(),hit=pins.find(v=>Math.hypot(v.x-p.x,v.y-p.y)<=13);
     if(!hit)return;
-    showTab("route");insertAfter=null;model.index=hit.i;pointEditor();el("opPoint")?.scrollIntoView({block:"start",behavior:"smooth"});draw();
+    showTab("route");insertion=null;model.index=hit.i;pointEditor();el("opPoint")?.scrollIntoView({block:"start",behavior:"smooth"});draw();
   }
   function drawRoute() {
     if(state.mode!=="operations"||!model.draft)return;
@@ -853,7 +896,7 @@ window.RailwayTimetable = (() => {
     }
     if(model.draft?.id!==route.id && model.dirty && !window.confirm("切换路径会丢弃当前未保存的修改，继续？"))return false;
     if(model.draft?.id!==route.id){model.dirty=false;model.draft=structuredClone(current);}
-    model.index=index;model.tab="route";insertAfter=null;
+    model.index=index;model.tab="route";insertion=null;
     if(state.mode!=="operations")setMode("operations");else render();
     const input=el(field);input?.focus();input?.scrollIntoView({block:"nearest"});return true;
   }

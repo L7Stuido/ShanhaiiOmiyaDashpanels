@@ -188,6 +188,7 @@ public class ThreeStationTrial {
                 var row=item.getAsJsonObject();
                 if(row.get("action").getAsString().equals("STOP"))
                     row.addProperty("doorSide",List.of("LEFT","RIGHT","BOTH","LEFT","NONE").get(i++));
+                if(row.get("action").getAsString().equals("REVERSE"))row.addProperty("doorSide","RIGHT");
             }
         }
         var ops=RailwayOperations.get(level.getServer());
@@ -317,7 +318,8 @@ public class ThreeStationTrial {
         boolean lc=leftClose!=null && Boolean.TRUE.equals(CouplingControls.read(leftClose));
         boolean rc=rightClose!=null && Boolean.TRUE.equals(CouplingControls.read(rightClose));
         if(left||right||lc||rc){
-            h.assertTrue(run.route.steps().get(run.step).action()==RailwayOperations.Action.STOP && RailwayOperations.stopped(run.lastSpeed),"commands only while stopped at a scheduled stop");
+            var step=run.route.steps().get(run.step);
+            h.assertTrue((step.action()==RailwayOperations.Action.STOP || step.passengerReversal()) && RailwayOperations.stopped(run.lastSpeed),"commands only while stopped at a scheduled stop");
             boolean wantL=side==RailwayOperations.DoorSide.LEFT||side==RailwayOperations.DoorSide.BOTH;
             boolean wantR=side==RailwayOperations.DoorSide.RIGHT||side==RailwayOperations.DoorSide.BOTH;
             if(left||right){
@@ -408,13 +410,36 @@ public class ThreeStationTrial {
                 if(platformDoors!=null)h.assertTrue(platformDoors.finished,"station screen door obstruction, pause, clearance and departure");
                 if(overrunTrial)h.assertTrue(verifiedReturn,"returned to missed stop before completing service");
                 if(doorTrial){
-                    h.assertTrue(opened.size()==4 && closed.equals(opened) && wired.equals(opened),"four scheduled door cycles including return trips: "+opened+" / "+closed);
+                    h.assertTrue(opened.size()==6 && closed.equals(opened) && wired.equals(opened),"six scheduled door cycles including two reversals: "+opened+" / "+closed);
                     System.out.println("DOOR_TRIAL confirmed "+opened.size()+" stops, split="+splitDoors);
+                    verifyHandoff(h);
+                    return;
                 }
                 h.succeed();
             }else h.fail("Three-station run stalled: "+state);
             return;
         }
         h.runAfterDelay(doorTrial?1:5,()->monitor(h));
+    }
+    private void verifyHandoff(GameTestHelper h){
+        var ops=RailwayOperations.get(level.getServer());
+        var service=new JsonObject();
+        service.addProperty("route",run.route.id().toString());
+        service.addProperty("trainNumber",run.trainNumber);
+        service.addProperty("departureSecond",((long)ops.seconds()+450)%86400);
+        var next=ops.putService(service);
+        var body=run.vehicle;
+        h.assertTrue(run.controller==null && body!=null,"completed service releases cab");
+        h.runAfterDelay(65,()->{
+            var at=RailPosition.sample(level,cab.getParentPos(),Direction.SOUTH,0);
+            h.assertTrue(at!=null && Math.abs(at.speed())<.03 && cab.automatic(),"standby holds train stopped");
+            h.assertTrue(ops.runs().stream().noneMatch(r->r.service.equals(next.id())),"does not collect early after completing a service");
+            h.runAfterDelay(90,()->{
+                var claimed=ops.runs().stream().filter(r->r.service.equals(next.id())).findFirst().orElse(null);
+                h.assertTrue(claimed!=null && claimed.controller!=null && body.equals(claimed.vehicle),"same train collects next dispatch");
+                System.out.println("AUTOMATIC_STANDBY_AND_NEXT_SERVICE_OK");
+                h.succeed();
+            });
+        });
     }
 }
