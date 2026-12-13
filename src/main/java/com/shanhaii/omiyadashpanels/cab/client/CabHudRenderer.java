@@ -109,6 +109,8 @@ public final class CabHudRenderer {
             g.renderOutline(4,18,WIDTH-8,63,0xff7a8178);
             if (texture != null) g.blit(texture, 7, 21, WIDTH-14, 57, 0, 0, 1, 1, 1, 1);
             else centered(g,row.imageUrl().isBlank()?"无图片信号":"图片加载中",46,0xffc7bc99);
+        } else if (a.type().getPath().startsWith("instrument_") && !row.imageUrl().isEmpty()) {
+            com.shanhaii.omiyadashpanels.instrument.client.InstrumentClient.hud(g, row);
         } else if (parts.isEmpty()) {
             var type = ModulesRegistry.MODULE_REGISTRY.get(a.type());
             if (type != null && type.associatedItem != null) {

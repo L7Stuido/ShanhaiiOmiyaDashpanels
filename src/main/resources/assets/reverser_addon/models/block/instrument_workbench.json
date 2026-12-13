@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/cube_bottom_top",
+  "textures": {
+    "top": "reverser_addon:block/instrument_workbench",
+    "bottom": "minecraft:block/polished_deepslate",
+    "side": "minecraft:block/smithing_table_side"
+  }
+}

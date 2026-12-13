@@ -9,6 +9,7 @@ public final class VehiclePackInstaller {
     private VehiclePackInstaller() { }
     public static void checkDependencies(VehiclePack.Contents pack)throws IOException {
         for(var asset:pack.assets())require(switch(asset.kind()){
+            case INSTRUMENT->"com.shanhaii.omiyadashpanels.instrument.InstrumentPack";
             case BOGEY->"com.crystaelix.simurail.addon.bbmodel.BbModelServerStore";
             case DOOR->"jp.omiyalab.omiyadoors.asset.DoorAssetStore";
             case SKIN->"moe.plushie.armourers_workshop.core.data.DataManager";
@@ -23,6 +24,10 @@ public final class VehiclePackInstaller {
     public static void installFiles(VehiclePack.Contents pack,Path game,Path world)throws IOException {
         Map<Path,byte[]> plan=new LinkedHashMap<>();
         for(var asset:pack.assets())switch(asset.kind()){
+            case INSTRUMENT -> {
+                var dir = com.shanhaii.omiyadashpanels.instrument.InstrumentPack.directory(world == null ? game : world, asset.id());
+                for (var file : asset.files().entrySet()) plan.put(VehiclePack.inside(dir,file.getKey()),file.getValue());
+            }
             case BOGEY->{for(var f:asset.files().entrySet()){
                 plan.put(VehiclePack.inside(game,"config/omiya_simurail/models/"+asset.id()+"/"+f.getKey()),f.getValue());
                 plan.put(VehiclePack.inside(game,"config/omiya_simurail/shared/"+asset.id()+"/"+f.getKey()),f.getValue());

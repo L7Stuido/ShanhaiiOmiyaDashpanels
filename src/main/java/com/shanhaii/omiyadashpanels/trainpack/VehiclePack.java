@@ -1,5 +1,7 @@
 package com.shanhaii.omiyadashpanels.trainpack;
 
+import com.shanhaii.omiyadashpanels.instrument.InstrumentPack;
+
 import com.google.gson.*;
 import net.minecraft.nbt.*;
 import java.io.*;
@@ -14,16 +16,16 @@ public final class VehiclePack {
     public static final int MAX_ZIP = 64 * 1024 * 1024, MAX_FILE = 32 * 1024 * 1024;
     public static final int MAX_TOTAL = 128 * 1024 * 1024, MAX_BLUEPRINT = 16 * 1024 * 1024;
     public static final int MAX_ASSETS = 256, MAX_FILES = 2048;
-    public enum Kind { BOGEY, DOOR, SKIN, WHEEL }
+    public enum Kind { BOGEY, DOOR, SKIN, WHEEL, INSTRUMENT }
     public record Asset(Kind kind, String id, Map<String, byte[]> files) { }
     public record Contents(String name, byte[] blueprint, List<Asset> assets) {
         public String summary() {
             return "转向架 " + count(Kind.BOGEY) + " · 门资源 " + count(Kind.DOOR)
-                    + " · 时装 " + count(Kind.SKIN) + " · 轮组 " + count(Kind.WHEEL);
+                    + " · 时装 " + count(Kind.SKIN) + " · 轮组 " + count(Kind.WHEEL) + " · 仪表 " + count(Kind.INSTRUMENT);
         }
         private long count(Kind kind) { return assets.stream().filter(a -> a.kind == kind).count(); }
     }
-    public record References(Set<String> bogeys, Map<String, byte[]> doors, Set<String> skins, Set<String> wheels) { }
+    public record References(Set<String> bogeys, Map<String, byte[]> doors, Set<String> skins, Set<String> wheels, Set<String> instruments) { }
     private VehiclePack() { }
 
     public static CompoundTag readBlueprint(byte[] bytes) throws IOException {
@@ -39,15 +41,20 @@ public final class VehiclePack {
         return out.toByteArray();
     }
     public static References references(CompoundTag blueprint) throws IOException {
-        var refs = new References(new TreeSet<>(), new TreeMap<>(), new TreeSet<>(), new TreeSet<>());
+        var refs = new References(new TreeSet<>(), new TreeMap<>(), new TreeSet<>(), new TreeSet<>(), new TreeSet<>());
         scan(blueprint.get("sub_levels"), refs, false, false, 0);
-        if (refs.bogeys.size()+refs.doors.size()+refs.skins.size()+refs.wheels.size()>MAX_ASSETS)
+        if (refs.bogeys.size()+refs.doors.size()+refs.skins.size()+refs.wheels.size()+refs.instruments.size()>MAX_ASSETS)
             throw new IOException("车包引用超过 256 项");
         return refs;
     }
     private static void scan(Tag tag, References refs, boolean door, boolean skin, int depth) throws IOException {
         if (depth > 64) throw new IOException("蓝图数据嵌套过深");
         if (tag instanceof CompoundTag c) {
+            if (c.contains("instrument_hash", Tag.TAG_STRING)) {
+                String hash = c.getString("instrument_hash");
+                if (!hash.matches("[a-f0-9]{64}")) throw new IOException("仪表哈希无效");
+                refs.instruments.add(hash);
+            }
             if (c.contains("bbmodel_id", Tag.TAG_STRING) && !c.getString("bbmodel_id").isBlank()) {
                 String id=c.getString("bbmodel_id"); checkId(id); refs.bogeys.add(id);
             }
@@ -108,6 +115,10 @@ public final class VehiclePack {
             assets.add(new Asset(Kind.DOOR,e.getKey(),Map.of("data.bin",data)));
         }
         for(String id:refs.skins)if(!serverExport || !id.startsWith("db:"))assets.add(new Asset(Kind.SKIN,id,Map.of("skin.armour",findSkin(id,game,preferredWorld))));
+        if (!serverExport) for (String hash : refs.instruments) {
+            Path root = preferredWorld != null && Files.isDirectory(InstrumentPack.directory(preferredWorld, hash)) ? preferredWorld : game;
+            assets.add(new Asset(Kind.INSTRUMENT, hash, InstrumentPack.load(root, hash).files()));
+        }
         for(String id:refs.wheels){
             Path file=game.resolve("no_horizon_custom_wheels/models").resolve(id+".bbmodel");
             if(!Files.isRegularFile(file)&&preferredWorld!=null)file=preferredWorld.resolve("no_horizon_custom_wheels/models").resolve(id+".bbmodel");
@@ -121,7 +132,14 @@ public final class VehiclePack {
         var assets=new ArrayList<>(draft.assets());
         long used=draft.blueprint().length;
         for(var a:assets)for(var bytes:a.files().values())used+=bytes.length;
-        for(String id:references(readBlueprint(draft.blueprint())).skins()){
+        var refs = references(readBlueprint(draft.blueprint()));
+        for (String hash : refs.instruments()) {
+            var instrument = InstrumentPack.load(world, hash);
+            used += instrument.model().length + instrument.files().get(InstrumentPack.SPEC).length;
+            if (used > MAX_TOTAL) throw new IOException("车包过大");
+            assets.add(new Asset(Kind.INSTRUMENT, hash, instrument.files()));
+        }
+        for(String id:refs.skins()){
             if(!id.startsWith("db:"))continue;
             String key=id.substring(3);checkId(key);
             Path file=inside(world.normalize(),"skin-database/objects/"+key+"/1");
@@ -202,7 +220,7 @@ public final class VehiclePack {
     }
     public static byte[] encode(Contents pack,boolean draft)throws IOException {
         validate(pack,draft);Map<String,byte[]> entries=new LinkedHashMap<>();entries.put("blueprint/vehicle.nbt",pack.blueprint);
-        JsonObject manifest=new JsonObject();manifest.addProperty("format",draft?"omiya-export-draft":"omiya-vehicle-pack");manifest.addProperty("version",1);
+        JsonObject manifest=new JsonObject();manifest.addProperty("format",draft?"omiya-export-draft":"omiya-vehicle-pack");manifest.addProperty("version",pack.assets.stream().anyMatch(a -> a.kind == Kind.INSTRUMENT) ? 2 : 1);
         manifest.addProperty("name",pack.name);manifest.addProperty("minecraft","1.21.1");manifest.addProperty("blueprint_sha256",hash(pack.blueprint));
         JsonArray assets=new JsonArray();int index=0;
         for(Asset a:pack.assets){JsonObject object=new JsonObject();object.addProperty("kind",a.kind.name());object.addProperty("id",a.id);
@@ -220,7 +238,7 @@ public final class VehiclePack {
             Map<String,byte[]> entries=unzip(bytes);byte[] manifestBytes=entries.remove("manifest.json");
             if(manifestBytes==null||manifestBytes.length>1024*1024)throw new IOException("缺少或过大的车包清单");
             JsonObject m=JsonParser.parseString(new String(manifestBytes,StandardCharsets.UTF_8)).getAsJsonObject();
-            if(!m.get("format").getAsString().equals(draft?"omiya-export-draft":"omiya-vehicle-pack")||m.get("version").getAsInt()!=1)throw new IOException("不支持的车包格式版本");
+            if(!m.get("format").getAsString().equals(draft?"omiya-export-draft":"omiya-vehicle-pack")||!Set.of(1,2).contains(m.get("version").getAsInt()))throw new IOException("不支持的车包格式版本");
             if(!m.get("minecraft").getAsString().equals("1.21.1"))throw new IOException("车包游戏版本不匹配");
             byte[] blueprint=entries.remove("blueprint/vehicle.nbt");
             if(blueprint==null||!hash(blueprint).equals(m.get("blueprint_sha256").getAsString()))throw new IOException("蓝图校验失败");
@@ -249,6 +267,7 @@ public final class VehiclePack {
             if(a.id.length()>512||!seen.add(a.kind+":"+a.id))throw new IOException("重复或无效资源 ID");
             if(a.kind!=Kind.SKIN)checkId(a.id);
             if(a.kind==Kind.BOGEY)validateModelFiles(a.files);
+            if(a.kind==Kind.INSTRUMENT)InstrumentPack.read(a.id,a.files);
             String single=switch(a.kind){case DOOR->"data.bin";case SKIN->"skin.armour";case WHEEL->"model.bbmodel";default->null;};
             if(single!=null&&(a.files.size()!=1||!a.files.containsKey(single)))throw new IOException("资源文件布局无效");
             for(var f:a.files.entrySet()){
@@ -260,6 +279,7 @@ public final class VehiclePack {
                 var b=java.nio.ByteBuffer.wrap(digest);if(!new UUID(b.getLong(),b.getLong()).toString().equals(a.id))throw new IOException("轮组 UUID 与内容不符");}
         }
         Set<String> needed=new HashSet<>();refs.bogeys.forEach(id->needed.add(Kind.BOGEY+":"+id));refs.skins.stream().filter(id->!draft || !id.startsWith("db:")).forEach(id->needed.add(Kind.SKIN+":"+id));
+        if(!draft)refs.instruments.forEach(id->needed.add(Kind.INSTRUMENT+":"+id));
         refs.doors.keySet().forEach(id->needed.add(Kind.DOOR+":"+id));refs.wheels.forEach(id->needed.add(Kind.WHEEL+":"+id));
         if(!seen.equals(needed))throw new IOException("车包资源与蓝图引用不匹配，存在缺失或多余资源");
     }

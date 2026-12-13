@@ -158,6 +158,7 @@ public final class VehiclePackClient {
                 if(!expected.equals(job))return;if(mc().getConnection()!=connection){cancel();return;}
                 try{
                     refresh(pack,result.skins());
+                    com.shanhaii.omiyadashpanels.instrument.client.InstrumentClient.refresh();
                     Path path=VehiclePackInstaller.saveBlueprint(pack,result.skins(),game);lastImported=path;BlueprintPackSidebar.selectImported(path);
                     cancel();status="导入完成："+path.getFileName()+"\n已选中蓝图，可关闭侧栏按原方式放置。";
                 }catch(Exception e){fail(expected,e);}

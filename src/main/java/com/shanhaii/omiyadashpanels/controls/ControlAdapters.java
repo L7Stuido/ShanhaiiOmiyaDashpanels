@@ -43,6 +43,7 @@ public final class ControlAdapters {
         if (module instanceof JoystickModule) return List.of("left", "right", "up", "down", "press");
         // Schema must exist before saved button-count config is loaded.
         if (module instanceof PushButtonModule) return BUTTONS;
+        if (module instanceof com.shanhaii.omiyadashpanels.instrument.Instruments.Control custom && custom.lever()) return STEP;
         if (module instanceof KnobModule || module instanceof ControlLeverModule
                 || module instanceof ThrottleModule || module instanceof ElectricControllerModule
                 || module instanceof MNotchControllerModule
@@ -70,7 +71,15 @@ public final class ControlAdapters {
                 com.shanhaii.dashpanels.reverser.content.TrainControlMonitor.open(player, controller);
             return;
         }
-        if (module instanceof JoystickModule stick) {
+        if (module instanceof com.shanhaii.omiyadashpanels.instrument.Instruments.Control custom) {
+            if (custom.lever()) {
+                int next = position(now, old, repeat, custom.position(), 0, custom.instrument().steps.length - 1, 1);
+                if (next != custom.position()) custom.change(0, next);
+            } else if (edge(now, old, "press")) {
+                custom.change(0, custom.getAnalog() == 0 || custom.instrument().definition.template
+                        == com.shanhaii.omiyadashpanels.instrument.Instrument.Template.BUTTON ? 1 : 0);
+            }
+        } else if (module instanceof JoystickModule stick) {
             float x = now.getOrDefault("axis_x", value(now, "right") - value(now, "left"));
             float y = now.getOrDefault("axis_y", value(now, "up") - value(now, "down"));
             boolean trigger = down(now, "press");

@@ -83,7 +83,8 @@ public final class PanelGeometry {
     /** Native shapes are in pre-model-flip coordinates; sockets were authored in model coordinates. */
     public static Matrix4f shape(Module m) {
         var matrix = model(m);
-        return m instanceof CouplingSocketModule || m instanceof ElectronicDisplayModule ? matrix : matrix.mul(modelFlip(m).invert());
+        return m instanceof CouplingSocketModule || m instanceof ElectronicDisplayModule
+                || m instanceof com.shanhaii.omiyadashpanels.instrument.Fitted ? matrix : matrix.mul(modelFlip(m).invert());
     }
     public record Hit(double distanceSquared, Vec3 local, Vec3 panelPoint, Direction face) {}
     public static Hit clip(VoxelShape shape, Matrix4f matrix, Vec3 eye, Vec3 end) {

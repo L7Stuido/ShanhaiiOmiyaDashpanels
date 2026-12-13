@@ -47,7 +47,20 @@ public final class CabTelemetry {
         boolean active = Boolean.TRUE.equals(control) || Boolean.TRUE.equals(CouplingControls.invoke(module, "isActive"));
         int detail = 0;
         Component state = CouplingModuleStatus.describe(module);
-        if (module instanceof SpeedometerModule) {
+        if (module instanceof com.shanhaii.omiyadashpanels.instrument.Fitted fitted) {
+            state = Component.literal(fitted.instrument().definition.name);
+            var data = fitted.instrument();
+            first = (float) data.value(module, 0);
+            second = (float) data.value(module, 1);
+            int index = 0;
+            for (var channel : data.definition.channels) {
+                if (!data.definition.template.receiver() || index == 8) break;
+                double value = channel.min + data.values[index++] * (channel.max - channel.min);
+                if (module instanceof FloatReadingStore store && store.readings$values().containsKey(channel.name))
+                    reading(readings, module, channel.name, channel.name, value, channel.type.unit(), channel.max);
+                else readings.add(new Reading(channel.name, value, channel.type.unit(), channel.min, channel.max));
+            }
+        } else if (module instanceof SpeedometerModule) {
             double speed = physicalSpeedKmh!=null&&Double.isFinite(physicalSpeedKmh)
                     ?Math.abs(physicalSpeedKmh):number(CouplingControls.invoke(module, "getSpeed"));
             first = (float) (speed / 300);
@@ -99,7 +112,8 @@ public final class CabTelemetry {
                 module instanceof ShellColoredModule shell && shell.blackShell(), angle, first, second,
                 present,ready,active,detail,lamp == null ? 1 : (float)lamp.diameter(),
                 rectangle ? (float)lamp.lengthMeters() : 0, rectangle ? (float)lamp.widthMeters() : 0,
-                lamp == null ? 0 : (float)lamp.flashHz()),module instanceof ElectronicDisplayModule display?display.hudImageUrl():"",
+                lamp == null ? 0 : (float)lamp.flashHz()),module instanceof ElectronicDisplayModule display ? display.hudImageUrl()
+                        : module instanceof com.shanhaii.omiyadashpanels.instrument.Fitted fitted ? fitted.instrument().hash : "",
                 module instanceof com.shanhaii.omiyadashpanels.controls.ModuleBindings bindings?bindings.controls$bindings().entrySet().stream().filter(e->e.getValue().get()>=0).limit(16).collect(java.util.stream.Collectors.toMap(Map.Entry::getKey,e->e.getValue().get())):Map.of(),module instanceof TrainControlModule desk ? desk.display : null);
     }
     private static String alias(Module module, String primary, String alternate) {

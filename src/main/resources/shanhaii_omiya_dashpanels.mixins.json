@@ -3,6 +3,8 @@
   "package": "com.shanhaii.dashpanels.reverser.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
+    "MixinInstrumentDrops",
+    "MixinInstrumentPick",
     "MixinHoseTrackOcclusion",
     "MixinKineticTolerance",
     "MixinSubLevelAssemblyHelper",
@@ -34,6 +36,8 @@
     "MixinPanelInteractionReach"
   ],
   "client": [
+    "MixinInstrumentPlacement",
+    "MixinWorkshopLights",
     "MixinInstrumentEditorMouse",
     "MixinVehiclePackFileDrop",
     "MixinFancySubLevelRenderDispatcher",

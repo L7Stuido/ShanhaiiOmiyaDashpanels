@@ -51,6 +51,7 @@ public final class VehiclePackPackets {
                     try{
                         if(!p.id.equals(BUSY.get(user))||server.getPlayerList().getPlayer(user)!=player||!allowed(player))return;
                         VehiclePackInstaller.installFiles(pack,net.neoforged.fml.loading.FMLPaths.GAMEDIR.get(),server.getWorldPath(LevelResource.ROOT));
+                        com.shanhaii.omiyadashpanels.instrument.WorkshopNetwork.installed(server,pack);
                         Map<String,String> map=VehiclePackInstaller.installSkins(pack);
                         confirmStorage(player,p.id,pack,map,System.nanoTime()+15_000_000_000L);
                     }catch(Exception e){BUSY.remove(user,p.id);send(player,p.id,false,message(e),Map.of());}

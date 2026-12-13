@@ -33,7 +33,7 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 import java.util.function.BiConsumer;
 
 /** Nine-position brake or six-position throttle; both retain the original 80-degree sweep. */
-public final class MNotchControllerModule extends TransformableModule
+public class MNotchControllerModule extends TransformableModule
         implements IExternalUpdatable, IInput, IModuleLuaObject {
     public enum Kind { BRAKE, THROTTLE }
 
@@ -52,7 +52,7 @@ public final class MNotchControllerModule extends TransformableModule
     private float lastRenderAngle;
     private float renderAngle;
 
-    private MNotchControllerModule(ModuleType<?> type, Kind kind, int x, int y) {
+    protected MNotchControllerModule(ModuleType<?> type, Kind kind, int x, int y) {
         super(type, x, y);
         this.kind = kind;
     }
@@ -85,7 +85,7 @@ public final class MNotchControllerModule extends TransformableModule
     @Override
     public boolean saveData(CompoundTag tag, HolderLookup.Provider registries) {
         tag.putInt("position", this.position);
-        tag.putInt("traction_notches", 5);
+        tag.putInt("traction_notches", getMaxPosition());
         tag.putFloat("render_angle", this.renderAngle);
         tag.putFloat("last_render_angle", this.lastRenderAngle);
         return super.saveData(tag, registries);
@@ -94,7 +94,10 @@ public final class MNotchControllerModule extends TransformableModule
     @Override
     public boolean loadData(CompoundTag tag, HolderLookup.Provider registries) {
         int saved = tag.getInt("position");
-        if (isThrottle() && tag.getInt("traction_notches") != 5) saved = Math.round(Mth.clamp(saved, 0, 8) * 5F / 8F);
+        if (isThrottle()) {
+            int previous = tag.contains("traction_notches") ? Math.max(1, tag.getInt("traction_notches")) : 8;
+            saved = Math.round(Mth.clamp(saved, 0, previous) * (float) getMaxPosition() / previous);
+        }
         this.position = Mth.clamp(saved, 0, getMaxPosition());
         this.renderAngle = tag.contains("render_angle") ? tag.getFloat("render_angle") : this.targetAngle();
         this.lastRenderAngle = tag.contains("last_render_angle")
@@ -168,7 +171,7 @@ public final class MNotchControllerModule extends TransformableModule
     }
 
     public boolean isThrottle() { return kind == Kind.THROTTLE; }
-    public int getMaxPosition() { return isThrottle() ? 5 : 8; }
+    public int getMaxPosition() { return signals().length - 1; }
 
     public int getPosition() {
         return this.position;
@@ -187,7 +190,7 @@ public final class MNotchControllerModule extends TransformableModule
         }
     }
 
-    private int[] signals() {
+    protected int[] signals() {
         return this.kind == Kind.BRAKE ? BRAKE_SIGNALS : THROTTLE_SIGNALS;
     }
 

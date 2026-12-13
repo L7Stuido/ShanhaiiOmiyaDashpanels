@@ -1,0 +1,7 @@
+{
+  "variants": {
+    "": {
+      "model": "reverser_addon:block/instrument_workbench"
+    }
+  }
+}

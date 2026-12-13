@@ -51,7 +51,15 @@ public abstract class MixinInstrumentMappings implements InstrumentMappings {
             if (!value.getId().startsWith("instrument_mapping_")) mappings$add(builder, value);
         }
         for (String channel : FloatInstrumentBridge.channels((Module) (Object) this)) {
-            InstrumentChannelConfig mapping = mappings$values.computeIfAbsent(channel, c->new InstrumentChannelConfig(c,vehicleController));
+            InstrumentChannelConfig mapping = mappings$values.computeIfAbsent(channel, c -> {
+                var result = new InstrumentChannelConfig(c, vehicleController);
+                if ((Object)this instanceof com.shanhaii.omiyadashpanels.instrument.Fitted fitted) {
+                    for (var spec : fitted.instrument().definition.channels) {
+                        if (spec.name.equals(c)) result.configure(spec.type.getSerializedName(), spec.source, spec.min, spec.max);
+                    }
+                }
+                return result;
+            });
             if(vehicleController){
                 var controller=(com.shanhaii.dashpanels.reverser.content.TrainControlModule)(Object)this;
                 for(var input:controller.vehicleParameters().inputs())if(input.channel().equals(channel))mapping.configure(input.type(),input.source(),input.minimum(),input.maximum());

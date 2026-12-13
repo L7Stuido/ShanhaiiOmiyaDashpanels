@@ -17,6 +17,7 @@ import net.neoforged.fml.common.Mod;
 @Mod(value = ReverserAddon.MOD_ID, dist = Dist.CLIENT)
 public class ReverserAddonClient {
     public ReverserAddonClient(IEventBus modEventBus) {
+        com.shanhaii.omiyadashpanels.instrument.client.InstrumentClient.register(modEventBus);
         com.shanhaii.omiyadashpanels.controls.client.ControlClient.register(modEventBus);
         com.shanhaii.omiyadashpanels.cab.client.CabHud.register(modEventBus);
         com.shanhaii.omiyadashpanels.cab.client.ParkingMarkerRenderer.register();

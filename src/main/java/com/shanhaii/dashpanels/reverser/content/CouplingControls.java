@@ -24,6 +24,10 @@ public final class CouplingControls {
         return true;
     }
     public static Object read(Module module) {
+        if (module instanceof com.shanhaii.omiyadashpanels.instrument.Instruments.Control custom) {
+            if (custom.lever()) return custom.position();
+            return custom.getAnalog() > 0;
+        }
         if (module instanceof MNotchControllerModule lever) return lever.getPosition();
         if (module instanceof ThrottleModule lever) return lever.getPosition();
         if (module instanceof ElectricControllerModule lever) return lever.getPosition();
@@ -47,6 +51,8 @@ public final class CouplingControls {
     }
     public static boolean copy(Module source, Module target) {
         if (!compatible(source, target) || !ready(source) || !ready(target)) return false;
+        if (source instanceof MNotchControllerModule a && target instanceof MNotchControllerModule b)
+            return apply(target, Math.round((float) a.getPosition() * b.getMaxPosition() / a.getMaxPosition()));
         Object state = read(source);
         if (state == null) return false;
         return apply(target, state);
@@ -82,6 +88,11 @@ public final class CouplingControls {
     public static boolean compatible(Module source, Module target) {
         // Boolean switches/buttons share a state. Numeric controls keep their own
         // units/detent semantics (a brake notch is not a throttle notch).
+        if (source instanceof MNotchControllerModule a && target instanceof MNotchControllerModule b)
+            return a.isThrottle() == b.isThrottle();
+        if (source instanceof SingleValveModule && target instanceof SingleValveModule
+                || source instanceof MultiValveModule && target instanceof MultiValveModule
+                || source instanceof KeyedReverserModule && target instanceof KeyedReverserModule) return true;
         return source.type == target.type || read(source) instanceof Boolean && read(target) instanceof Boolean;
     }
     /** A shared name may have several agreeing sources, but never last-writer-wins. */
@@ -102,7 +113,9 @@ public final class CouplingControls {
         if (module.parentBlockEntity == null || module.parentBlockEntity.getLevel() == null || module.parentBlockEntity.getLevel().isClientSide()) return false;
         if (Objects.equals(read(module), state)) return true;
         boolean accepted = true;
-        if (module instanceof MNotchControllerModule || module instanceof ThrottleModule
+        if (module instanceof com.shanhaii.omiyadashpanels.instrument.Instruments.Control custom) {
+            custom.change(0, state instanceof Integer value ? value : Boolean.TRUE.equals(state) ? 1 : 0);
+        } else if (module instanceof MNotchControllerModule || module instanceof ThrottleModule
                 || module instanceof ElectricControllerModule || module instanceof KeyedReverserModule
                 || module instanceof MultiValveModule || module instanceof SingleValveModule) {
             accepted = Boolean.TRUE.equals(invoke(module, "setPosition", state));

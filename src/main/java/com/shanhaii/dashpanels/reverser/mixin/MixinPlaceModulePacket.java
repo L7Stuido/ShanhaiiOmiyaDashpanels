@@ -51,7 +51,8 @@ public abstract class MixinPlaceModulePacket {
         }
 
         ItemStack inHandStack = context.player().getMainHandItem();
-        if (inHandStack.isEmpty() || inHandStack.getCount() < 1
+        module = com.shanhaii.omiyadashpanels.instrument.Workshop.placement(module, inHandStack, packet.moduleInfo().x(), packet.moduleInfo().y(), level.registryAccess());
+        if (module == null || inHandStack.isEmpty() || inHandStack.getCount() < 1
                 || module.type == null || !inHandStack.is(module.type.associatedItem)
                 || !PanelPacketValidation.fitsContentArea(panel, module)
                 || panel.collidesWithOther(module)

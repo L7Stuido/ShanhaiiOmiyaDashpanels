@@ -28,6 +28,7 @@ public final class ReverserCreativeTabs {
                 output.accept(ReverserItems.M_BRAKE_CONTROLLER.get());
                 output.accept(ReverserItems.M_THROTTLE_CONTROLLER.get());
                 output.accept(ReverserItems.TRAIN_CONTROL.get());
+                output.accept(com.shanhaii.omiyadashpanels.instrument.Workshop.block.get());
                 output.accept(ReverserItems.COUPLING_SOCKET.get());
                 output.accept(ReverserItems.DUAL_COUPLING_SOCKET.get());
                 output.accept(ReverserItems.COUPLING_CABLE.get());
