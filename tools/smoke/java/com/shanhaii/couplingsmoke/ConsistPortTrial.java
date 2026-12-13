@@ -238,7 +238,14 @@ public class ConsistPortTrial extends AtsCouplingTrial {
                         masses+=tonnes;
                     }
                     System.out.println("PORT_BP_VERIFIED reload="+reloaded+" front="+first.getBpPressure()+" rear="+second.getBpPressure()+" UUIDs="+front.body()+","+rear.body()+" tonnes="+masses+" cars="+frame.cars());
-                    if(reloaded) h.succeed(); else { verifyTakeovers(); separate(); }
+                    if(reloaded){
+                        mechanics.detach(front,rear);
+                        h.startSequence().thenWaitUntil(()->{
+                            h.assertTrue(!line() && !hose() && !mechanics.paired(front,rear),"reloaded consist separated");
+                            checkNumber(front,"MU149",false);
+                            checkNumber(rear,"B",false);
+                        }).thenSucceed();
+                    }else { verifyTakeovers(); separate(); }
                 });
     }
     void verifyTakeovers() {

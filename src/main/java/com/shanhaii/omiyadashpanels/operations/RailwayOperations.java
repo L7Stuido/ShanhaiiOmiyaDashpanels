@@ -73,6 +73,8 @@ public final class RailwayOperations extends SavedData {
         public int maxCycles;
         public long minimumCycleInterval;
         public UUID requiredVehicle;
+        public UUID numberVehicle, releasedVehicle;
+        public String couplingOwner, couplingPartner;
         public Set<Long> loadingChunks=new HashSet<>();
         public Integer reversalTarget;
         public int automaticDirection;
@@ -272,6 +274,69 @@ public final class RailwayOperations extends SavedData {
         return tied?null:first;
     }
 
+    /** A later job collected before coupling may yield while still waiting at its origin. */
+    public boolean preselected(Run run){
+        return !run.pathOnly && run.departure>seconds && run.cycle==0 && run.step==0 && stopped(run.lastSpeed)
+                && !run.paused && run.doorsOpenedAt==null && run.operationStage.isEmpty()
+                && Set.of("DWELL","WAITING_TIME","WAITING_ADAPTER").contains(run.state);
+    }
+
+    /** Only jobs for members of this control network may change its working number. */
+    public Run consistRun(String lead,Set<String> numbers,Set<UUID> bodies){
+        Run selected=null;
+        var waiting=new ArrayList<Run>();
+        for(var run:runs.values()){
+            if(run.controller==null || run.vehicle==null || !bodies.contains(run.vehicle)
+                    || Set.of("COMPLETE","CANCELLED").contains(run.state))continue;
+            String activeNumber=CabNavigation.number(run.trainNumber);
+            if(!numbers.contains(activeNumber))return null;
+            // A paused job from before a local renumber is not a new request to borrow the rear number.
+            if(run.paused && run.numberVehicle==null && !activeNumber.equals(CabNavigation.number(lead)))return null;
+            if(preselected(run))waiting.add(run);
+            else if(selected==null)selected=run;
+            else return null;
+        }
+        if(selected==null)selected=dueConsistRun(lead,numbers,bodies);
+        if(selected==null && waiting.size()==1)return waiting.getFirst();
+        for(var future:waiting){
+            releaseDesk(future,null);
+            future.arrived=-1;
+            future.state="WAITING_TIME";
+        }
+        return selected;
+    }
+
+    public Run dueConsistRun(String lead,Set<String> numbers,Set<UUID> bodies){
+        Run selected=null;
+        for(String number:numbers){
+            var run=currentRun(number);
+            if(run==null || run.controller!=null || run.paused || !run.route.published()
+                    || Set.of("FAULT","EMERGENCY").contains(run.state)
+                    || run.vehicle!=null && !bodies.contains(run.vehicle)
+                    || run.requiredVehicle!=null && !bodies.contains(run.requiredVehicle)
+                    || !run.pathOnly && run.departure>(long)seconds)continue;
+            if(selected==null || run.departure<selected.departure
+                    || run.departure==selected.departure && number.equals(CabNavigation.number(lead)))selected=run;
+        }
+        return selected;
+    }
+
+    void releaseDesk(Run run,UUID nextVehicle){
+        run.releasedVehicle=run.vehicle;
+        run.vehicle=nextVehicle;
+        run.numberVehicle=null;
+        run.controller=null;
+        run.entryPath=null;
+        run.loadingChunks.clear();
+        run.automaticDirection=0;
+        run.returnDirection=0;
+        run.returnMoving=false;
+        run.distanceKnown=false;
+        run.state="WAITING_ADAPTER";
+        run.reason="";
+        setDirty();
+    }
+
     private record NextService(Service service,long day) {}
     Long nextDepartureTime(String number,UUID vehicle){
         var next=nextService(CabNavigation.number(number),vehicle);
@@ -397,6 +462,8 @@ public final class RailwayOperations extends SavedData {
             run.actual.add(new ActionResult(actionId,run.cycle,run.step,run.arrived<0?now:run.arrived,now));
             if(run.actual.size()>4096)run.actual.removeFirst();
         }
+        run.couplingOwner=null;
+        run.couplingPartner=null;
         if(step.action==Action.LOOP) {
             long period=Math.max(run.minimumCycleInterval,step.departureOffsetSeconds-run.route.steps.get(step.loopTo).offsetSeconds);
             if(!run.route.untimed() && period<=0)throw new IllegalStateException("循环周期无效");

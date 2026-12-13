@@ -155,7 +155,9 @@ public final class AutomaticDriving {
                         &&!Set.of("COMPLETE","CANCELLED").contains(r.state)).toList();
                 if(bound.size()>1)continue;
                 if(bound.size()==1){
-                    run=bound.getFirst();run.controller=id;run.vehicle=currentBody.getUniqueId();ManualTimetable.forget(run);ops.setDirty();
+                    run=bound.getFirst();
+                    if(controller.selectedRun(run.id))run.numberVehicle=controller.numberVehicle();
+                    run.controller=id;run.vehicle=currentBody.getUniqueId();ManualTimetable.forget(run);ops.setDirty();
                 }
             }
             if(collecting && currentBody!=null&&(run==null||run.controller==null)){
@@ -168,7 +170,7 @@ public final class AutomaticDriving {
                         run=ops.select(choices.getFirst());
                     }
                 }else if(run==null){
-                    if(ops.standby(number,currentBody.getUniqueId())){
+                    if(controller.mixedNumbers() || ops.standby(number,currentBody.getUniqueId())){
                         if(controller.traction().full())direct(controller,0,1,0);
                         else if(tractionType(throttle))CouplingControls.command(throttle,0);
                         continue;
@@ -179,9 +181,14 @@ public final class AutomaticDriving {
             if(run==null && currentBody!=null)run=ops.runs().stream().filter(r->id.equals(r.controller)&&currentBody.getUniqueId().equals(r.vehicle)&&"CANCELLED".equals(r.state)).max(java.util.Comparator.comparingLong(r->r.departure)).orElse(null);
             if(run==null)continue;
             if(run.controller!=null&&!run.controller.equals(id))continue;
+            if(lead && controller.automatic() && currentBody!=null
+                    && AutomaticCoupling.waitingPartner(level,run,currentBody.getUniqueId())){
+                halt(controller,throttle,brake);
+                continue;
+            }
             if(run.controller==null && run.requiredVehicle!=null) {
                 var body=CouplingPanels.body(controller);
-                if(body==null || !run.requiredVehicle.equals(body.getUniqueId())) continue;
+                if(body==null || !run.requiredVehicle.equals(body.getUniqueId()) && !controller.selectedRun(run.id)) continue;
             }
             // Continue observing a bound body after manual takeover or cancellation so tickets can drain.
             if(id.equals(run.controller) && run.vehicle!=null) {
@@ -221,7 +228,7 @@ public final class AutomaticDriving {
             // from the backend instead of falling back to stale handles.
             boolean directMode=controller.traction().full();
             if(controller.status()!=TrainControlModule.TRANSMITTING||!controller.isTransmitter()) {
-                if(run.controller==null && !controller.isTransmitter())continue;
+                if(run.controller==null && (!controller.isTransmitter() || view.transmitter()!=null && view.transmitter()!=controller))continue;
                 if(directMode)direct(controller,0,0,0);else stop(throttle,brake);
                 AutomaticCoupling.hold(level,ops,run);state(ops,run,"BLOCKED","总控发射权未独占");continue;
             }
@@ -242,7 +249,23 @@ public final class AutomaticDriving {
             if(travelSign<0)direction=direction.getOpposite();
             var p=RailPosition.sample(level,controller.getParentPos(),direction,controller.frontOffset.get());
             if(p==null){halt(controller,throttle,brake);AutomaticCoupling.hold(level,ops,run);state(ops,run,"BLOCKED","实际轨道定位不可用");continue;}
-            if(run.requiredVehicle!=null&&!run.requiredVehicle.equals(p.vehicle())&&!consistBodies(level,controller,controllers).contains(run.requiredVehicle)||run.vehicle!=null&&!run.vehicle.equals(p.vehicle())){halt(controller,throttle,brake);state(ops,run,"FAULT","运行实例的机车身份不匹配");continue;}
+            if(id.equals(run.controller) && run.numberVehicle!=null && !run.numberVehicle.equals(p.vehicle())
+                    && !finishingSplit(run) && !consistBodies(level,controller,controllers).contains(run.numberVehicle)){
+                halt(controller,throttle,brake);
+                if(!run.paused && run.operationStage.isEmpty() && run.doorsOpenedAt==null && RailwayOperations.stopped(p.speed())
+                        && !Set.of("CANCELLED","EMERGENCY","FAULT").contains(run.state)
+                        && physicallySeparate(level,controllers,controller,run.numberVehicle)){
+                    ops.releaseDesk(run,run.numberVehicle);
+                }
+                continue;
+            }
+            boolean missingRequired=run.requiredVehicle!=null && !run.requiredVehicle.equals(p.vehicle())
+                    && !consistBodies(level,controller,controllers).contains(run.requiredVehicle);
+            if(missingRequired && !finishingSplit(run) || run.vehicle!=null && !run.vehicle.equals(p.vehicle())){
+                halt(controller,throttle,brake);
+                state(ops,run,"FAULT","运行实例的机车身份不匹配");
+                continue;
+            }
             if(run.controller==null){
                 var candidateRun=run;
                 long competing=controllers.stream().filter(c->(c.automatic()||ManualTimetable.occupied(level,c)) && c.status()==TrainControlModule.TRANSMITTING
@@ -250,6 +273,9 @@ public final class AutomaticDriving {
                 if(competing!=1){halt(controller,throttle,brake);state(ops,run,"BLOCKED","同车次存在多个自动总控，请明确车次");continue;}
                 if(!run.route.published()){halt(controller,throttle,brake);state(ops,run,"BLOCKED","路径尚未发布或来自旧版本草稿",RailwayOperations.Issue.track("路径",run.route.steps().get(run.step).edgeId()));continue;}
                 run.controller=id;run.vehicle=p.vehicle();run.dimension=level.dimension().location().toString();ops.setDirty();
+                if(controller.selectedRun(run.id))run.numberVehicle=controller.numberVehicle();
+                StationRouteService.handOverCompletedRoutes(level.getServer(),run,
+                        jp.omiyalab.omiyasignals.compat.PhysicalSignalBridge.trainId(level,controller.getParentPos()));
             }
             if(run.vehicle==null && id.equals(run.controller)){
                 run.vehicle=p.vehicle();run.dimension=level.dimension().location().toString();ops.setDirty();
@@ -356,6 +382,31 @@ public final class AutomaticDriving {
             }
         }
         return 0;
+    }
+    private static boolean physicallySeparate(ServerLevel level,List<TrainControlModule> controllers,
+                                              TrainControlModule lead,UUID other){
+        var owner=jp.omiyalab.omiyasignals.compat.PhysicalSignalBridge.trainId(level,lead.getParentPos());
+        if(owner==null)return false;
+        for(var desk:controllers){
+            var body=CouplingPanels.body(desk);
+            if(body==null || !other.equals(body.getUniqueId()))continue;
+            var partner=jp.omiyalab.omiyasignals.compat.PhysicalSignalBridge.trainId(level,desk.getParentPos());
+            return partner!=null && !owner.equals(partner);
+        }
+        return false;
+    }
+
+    // The trainline disconnects before the DETACH dwell ends. Finish the verified
+    // operation and its co-located terminal with the same desk and reference point.
+    private static boolean finishingSplit(RailwayOperations.Run run){
+        if(run.numberVehicle==null)return false;
+        var step=run.route.steps().get(run.step);
+        if(step.action()==RailwayOperations.Action.DETACH)
+            return Set.of("MU_DISCONNECT","MECHANICAL_DISCONNECT","DONE").contains(run.operationStage);
+        if(run.step==0 || step.action()!=RailwayOperations.Action.TERMINATE)return false;
+        var prior=run.route.steps().get(run.step-1);
+        return prior.action()==RailwayOperations.Action.DETACH && step.edgeId().equals(prior.edgeId())
+                && step.fromNodeId().equals(prior.fromNodeId()) && step.position()==prior.position();
     }
     private static Set<UUID> consistBodies(ServerLevel level,TrainControlModule lead,List<TrainControlModule> controllers){
         var ids=new HashSet<UUID>();

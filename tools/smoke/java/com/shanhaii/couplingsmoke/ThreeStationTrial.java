@@ -231,6 +231,9 @@ public class ThreeStationTrial {
         publishSteps("南岸—中央—北港 · 两端折返",steps,1);
     }
     void publishSteps(String name,JsonArray steps,int cycles){
+        publishSteps(name,steps,cycles,number,650,null);
+    }
+    void publishSteps(String name,JsonArray steps,int cycles,String serviceNumber,int after,UUID requiredVehicle){
         var data=DispatchSavedData.get(level.getServer());
         if(cycleService){var end=steps.get(steps.size()-1).getAsJsonObject();end.addProperty("action","LOOP");end.addProperty("loopTo",0);cycles=2;}
         var request=new JsonObject();request.addProperty("name",name);request.add("steps",steps);
@@ -254,8 +257,9 @@ public class ThreeStationTrial {
         var route=ops.putRoute(request);var valid=OperationalRouteValidator.validate(route,data,ops.clockRate());
         if(!valid.valid())throw new IllegalStateException(valid.errors().toString());
         route=ops.publish(route.id(),route.revision());
-        var service=new JsonObject();service.addProperty("route",route.id().toString());service.addProperty("trainNumber",number);service.addProperty("maxCycles",cycles);
-        service.addProperty("departureSecond",((long)ops.seconds()+650)%86400);
+        var service=new JsonObject();service.addProperty("route",route.id().toString());service.addProperty("trainNumber",serviceNumber);service.addProperty("maxCycles",cycles);
+        service.addProperty("departureSecond",((long)ops.seconds()+after)%86400);
+        if(requiredVehicle!=null)service.addProperty("requiredVehicle",requiredVehicle.toString());
         var scheduled=ops.putService(service);
         if(overrunTrial){
             run=ops.departNow(scheduled.id());

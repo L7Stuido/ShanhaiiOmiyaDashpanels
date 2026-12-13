@@ -40,4 +40,17 @@ class CabAtsAlarmTest {
         step(1300,green,false,true,true,true);assertEquals(0,ats.soundMask());
         step(2000,new TrainSignal("Y",6,"train"),false,false,false,false);assertEquals(0,ats.soundMask());
     }
+    @Test void aClearedRedReminderCannotHideANewStopOnACouplingApproach(){
+        startup();
+        step(200,red,false,false,false,false);
+        step(300,red,true,false,true,false);
+        var permission=new TrainSignal("Y",6,"train");
+        step(400,permission,false,false,true,false);
+        ats.approachingStop("连挂实测");
+        assertTrue(ats.description().contains("接近停车站"));
+        step(500,permission,true,false,true,false);
+        assertTrue(ats.description().contains("红灯已确认"));
+        step(600,permission,false,true,true,true);
+        assertEquals(0,ats.soundMask());
+    }
 }

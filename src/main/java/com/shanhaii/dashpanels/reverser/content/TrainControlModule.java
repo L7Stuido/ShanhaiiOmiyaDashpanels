@@ -17,6 +17,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import net.neoforged.api.distmarker.*;
 import java.util.List;
+import java.util.UUID;
 import com.shanhaii.dashpanels.reverser.traction.ControllerInputMapping;
 import java.util.function.BiConsumer;
 
@@ -68,6 +69,47 @@ public final class TrainControlModule extends TransformableModule implements IMu
     }
     private boolean confirmHigh, resetHigh, confirmPressed, resetPressed;
     private boolean noTrainNumber;
+    // The displayed train number belongs to the working consist. Keep the local
+    // identity across a coupling and a server restart, including explicit "none".
+    private String separateNumber;
+    private boolean separateDisabled;
+    // Recomputed each server tick from the live trainline. Only the transmitting desk may claim it.
+    private boolean mixedNumbers;
+    private UUID consistRun,numberVehicle;
+    private boolean consistLead;
+    public UUID numberVehicle(){return numberVehicle;}
+    void selectConsistRun(boolean mixed,UUID run,UUID vehicle){
+        mixedNumbers=mixed;
+        consistRun=run;
+        numberVehicle=vehicle;
+    }
+    public boolean mixedNumbers(){return mixedNumbers;}
+    public boolean selectedRun(UUID id){return id.equals(consistRun);}
+    boolean consistLead(){return consistLead;}
+    void consistLead(boolean lead){
+        if(consistLead==lead)return;
+        consistLead=lead;
+        parentBlockEntity.setChanged();
+    }
+    String separateNumber(){return separateNumber==null?trainNumber.get():separateNumber;}
+    boolean separateDisabled(){return separateNumber==null?noTrainNumber:separateDisabled;}
+    void showConsistNumber(String number,boolean disabled){
+        if(separateNumber==null){
+            separateNumber=trainNumber.get();
+            separateDisabled=noTrainNumber;
+            parentBlockEntity.setChanged();
+        }
+        receiveTrainNumber(number,disabled);
+    }
+    void assignLocalNumber(String number,boolean disabled){
+        separateNumber=null;
+        parentBlockEntity.setChanged();
+        receiveTrainNumber(number,disabled);
+    }
+    void restoreLocalNumber(){
+        consistLead(false);
+        if(separateNumber!=null)assignLocalNumber(separateNumber,separateDisabled);
+    }
     public boolean noTrainNumber(){return noTrainNumber;}
     public void setTrainNumber(String number, boolean disabled){
         noTrainNumber = disabled;
@@ -174,6 +216,12 @@ public final class TrainControlModule extends TransformableModule implements IMu
      * edge state starts from the normal waiting state.
      */
     public void resetAfterBlueprintPlacement() {
+        consistLead=false;
+        selectConsistRun(false,null,null);
+        if(separateNumber!=null){
+            setTrainNumber(separateNumber,separateDisabled);
+            separateNumber=null;
+        }
         display = com.shanhaii.omiyadashpanels.cab.DeskDisplay.WAIT;
         observedSignal = null;
         transmitter = false;
@@ -232,6 +280,11 @@ public final class TrainControlModule extends TransformableModule implements IMu
     @Override public boolean saveData(CompoundTag tag, HolderLookup.Provider registries) {
         tag.put("physical_traction",traction.save());tag.putInt("traction_revision",tractionRevision);
         tag.put("vehicle_parameters",vehicleParameters().save());
+        if(separateNumber!=null){
+            tag.putString("separate_train_number",separateNumber);
+            tag.putBoolean("separate_no_train_number",separateDisabled);
+            tag.putBoolean("consist_lead",consistLead);
+        }
         // Switch power is re-sampled by Drive after load; never restore an unpowered transmitter.
         tag.put("cab_ats",protection.save());tag.putBoolean("ats_confirm_high",confirmHigh);tag.putBoolean("ats_reset_high",resetHigh);
         tag.putBoolean("emergency_latched",emergencyLatched);tag.putBoolean("acknowledge_high",acknowledgeHigh);
@@ -245,6 +298,9 @@ public final class TrainControlModule extends TransformableModule implements IMu
         return super.saveData(tag, registries);
     }
     @Override public boolean loadData(CompoundTag tag, HolderLookup.Provider registries) {
+        separateNumber=tag.contains("separate_train_number",net.minecraft.nbt.Tag.TAG_STRING)?tag.getString("separate_train_number"):null;
+        separateDisabled=tag.getBoolean("separate_no_train_number");
+        consistLead=tag.getBoolean("consist_lead");
         traction=com.shanhaii.dashpanels.reverser.traction.TractionSettings.load(tag.getCompound("physical_traction"));tractionRevision=tag.getInt("traction_revision");
         if(tag.contains("vehicle_parameters",net.minecraft.nbt.Tag.TAG_COMPOUND)) vehicleParameters(VehicleParameters.load(tag.getCompound("vehicle_parameters")));
         else {

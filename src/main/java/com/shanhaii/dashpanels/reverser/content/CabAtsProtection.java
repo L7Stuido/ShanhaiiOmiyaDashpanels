@@ -64,6 +64,10 @@ public final class CabAtsProtection {
     private String instruction(){
         if(tripped())return redConfirmed?"紧急锁定 · 停稳后点按 ATS 复位":"紧急锁定 · 请点按 ATS 确认";
         if(phase==Phase.WINDOW)return "红灯警告 · 请点按 ATS 确认 · "+((remaining()+19)/20)+" 秒";
+        // Once the signal has cleared, a pending stop acknowledgement takes priority
+        // over the reminder to reset a previously confirmed red at standstill.
+        if(!restrictive && !startup && !stationWarning.isEmpty() && !stationConfirmed)
+            return stationWarning+" · 接近停车站，请点按 ATS 确认";
         if(redActive)return "红灯已确认 · 全列停稳后点按 ATS 复位";
         if(startup)return startupBrake?"启动检查 · 请点按 ATS 确认":"启动检查 · 先操作制动手柄，再按 ATS 确认";
         if(!stationWarning.isEmpty())return stationWarning+(stationConfirmed?" · 目标股道停妥后点按 ATS 复位":" · 接近停车站，请点按 ATS 确认");

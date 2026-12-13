@@ -60,7 +60,9 @@ public final class CabNavigation {
         var number=displayNumber==null?number(ControllerTrainIdentity.resolve(controller).number()):displayNumber;
         if(number.isEmpty())return null;
         var run=matchingRun(level,number);
-        return run!=null && run.controller==null && (run.requiredVehicle==null||run.requiredVehicle.equals(vehicle))
+        if(run==null || run.controller!=null)return null;
+        if(controller.mixedNumbers())return controller.selectedRun(run.id)?run:null;
+        return (run.requiredVehicle==null||run.requiredVehicle.equals(vehicle))
                 && (run.vehicle==null||run.vehicle.equals(vehicle))?run:null;
     }
     private static boolean uniqueLoadedController(ServerLevel level,UUID id){

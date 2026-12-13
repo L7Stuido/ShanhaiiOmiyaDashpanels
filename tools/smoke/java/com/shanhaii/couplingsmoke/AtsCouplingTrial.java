@@ -98,12 +98,22 @@ public class AtsCouplingTrial {
                 b.publishSteps("手操到站",steps,1);
                 manualRun=ops.departNow(UUID.fromString(ops.snapshot().getAsJsonArray("services").get(0).getAsJsonObject().get("id").getAsString()));
                 manualRun.step=1; manualRun.controller=((ModuleIdentity)(Object)b.cab).moduleId();manualRun.vehicle=b.train.getUniqueId();
+                manualRun.dimension=level.dimension().location().toString();
                 if(automatic)b.enableAutomatic();
                 drive(0);
             });
         });
     }
-    void joined(VehicleEnds.End front,VehicleEnds.End rear) { h.succeed(); }
+    void joined(VehicleEnds.End front,VehicleEnds.End rear) {
+        if(!automatic){h.succeed();return;}
+        h.startSequence().thenWaitUntil(()->{
+            h.assertTrue(manualRun.state.equals("COMPLETE"),"after hook: "+manualRun.operationStage+" "+manualRun.reason);
+            h.assertTrue(!b.cab.protection.tripped() && MechanicalCoupling.get().secured(front,rear)
+                    && front.port().linkedEndpoint()!=null,"automatic hook and trainline at terminal");
+            try {h.assertTrue(PneumaticAutomation.paired(front,rear),"BP connected at terminal");}
+            catch(ReflectiveOperationException e){throw new IllegalStateException(e);}
+        }).thenSucceed();
+    }
     void drive(int tick){
         var level=h.getLevel();var f=VehicleEnds.resolve(level,b.endId);var r=VehicleEnds.resolve(level,a.endId);
         var mech=MechanicalCoupling.get();double gap=mech.distance(f,r);

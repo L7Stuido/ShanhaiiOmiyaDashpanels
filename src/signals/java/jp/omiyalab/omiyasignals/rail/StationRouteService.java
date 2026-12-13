@@ -290,6 +290,49 @@ public class StationRouteService {
 
     private static final Map<DispatchSavedData,List<TrainPosition>> TRAFFIC = new java.util.WeakHashMap<>();
 
+    /** A stopped train can still occupy the final edge when its next duty starts. */
+    public static void handOverCompletedRoutes(MinecraftServer server, RailwayOperations.Run run, String train) {
+        if(train==null || train.isBlank() || run.vehicle==null)return;
+        var data=DispatchSavedData.get(server);
+        if(data.activeStationRoutes().isEmpty())return;
+        var completed=new HashSet<String>();
+        for(var previous:RailwayOperations.get(server).runs()){
+            if(run.vehicle.equals(previous.vehicle) && previous.state.equals("COMPLETE")
+                    || run.vehicle.equals(previous.releasedVehicle))
+                completed.add("run:"+previous.id);
+        }
+        for(var route:List.copyOf(data.activeStationRoutes().values())){
+            if(!completed.contains(route.source()) || !train.equals(route.occupyingTrainId())
+                    || !route.couplingTarget().isEmpty() || route.phase().equals(ActiveStationRoute.PHASE_DELAY))continue;
+            transferRoute(data,route,"run:"+run.id,train);
+        }
+    }
+
+    private static void transferRoute(DispatchSavedData data,ActiveStationRoute route,String owner,String train){
+        data.replaceStationRoute(new ActiveStationRoute(route.id(),route.stationId(),route.approachId(),route.trackId(),
+                owner,route.phase(),route.switches(),route.pathEdgeIds(),route.pathSections(),route.lockedSections(),
+                route.overlapSections(),route.changedTick(),route.releaseAtTick(),train,route.crossingEdges(),"",
+                route.headings(),route.origin(),route.terminal(),route.movement()));
+    }
+
+    /** Keep the original locks and travel direction when the physical consist changes. */
+    public static void rebindCoupling(MinecraftServer server, RailwayOperations.Run run, String train, boolean joined) {
+        var data=DispatchSavedData.get(server);
+        String owner="run:"+run.id;
+        for(var route:List.copyOf(data.activeStationRoutes().values())){
+            if(!route.occupyingTrainId().equals(run.couplingOwner) || route.phase().equals(ActiveStationRoute.PHASE_DELAY))continue;
+            boolean designated=joined && route.couplingTarget().equals(run.couplingPartner);
+            if(!owner.equals(route.source()) && !(designated && route.source().equals("coupling")))continue;
+            if(!route.couplingTarget().isEmpty() && !designated)continue;
+            transferRoute(data,route,owner,train);
+        }
+        var snapshots=jp.omiyalab.omiyasignals.OmiyaEvents.snapshotsFor(server);
+        if(snapshots!=null){
+            snapshots.updateSignals(server,data);
+            TRAFFIC.put(data,List.copyOf(collectTrains(snapshots.physicalTrains())));
+        }
+    }
+
     private SignalPoint boundOrigin(StationZone station,UUID approach,UUID track,RoutePlan plan,String source){
         if(station==null)return null;
         boolean dep=source.equals("departure");
@@ -480,7 +523,7 @@ public class StationRouteService {
         }
     }
 
-    private List<TrainPosition> collectTrains(List<PhysicalTrainView> physicalTrains) {
+    private static List<TrainPosition> collectTrains(List<PhysicalTrainView> physicalTrains) {
         List<TrainPosition> trains = new ArrayList<>();
         for (Train train : Create.RAILWAYS.trains.values()) {
             TrainPosition position = createPosition(train);
@@ -786,7 +829,7 @@ public class StationRouteService {
         return train.occupiedEdges().isEmpty() && groups.stream().anyMatch(route.pathSections()::contains);
     }
 
-    private TrainPosition createPosition(Train train) {
+    private static TrainPosition createPosition(Train train) {
         if (train.graph == null || train.carriages.isEmpty()) {
             return null;
         }

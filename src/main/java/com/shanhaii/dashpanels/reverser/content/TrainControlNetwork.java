@@ -8,6 +8,8 @@ import moth.boxxed.panels.content.modules.SwitchModule;
 import moth.boxxed.panels.content.modules.key_switch.KeySwitchModule;
 import moth.boxxed.panels.content.modules.momentary_switch.MomentarySwitchModule;
 import com.shanhaii.dashpanels.reverser.traction.PhysicalTraction;
+import com.shanhaii.omiyadashpanels.operations.CabNavigation;
+import com.shanhaii.omiyadashpanels.operations.RailwayOperations;
 import net.minecraft.server.level.ServerLevel;
 import org.joml.Vector3d;
 import java.util.*;
@@ -65,27 +67,87 @@ public final class TrainControlNetwork {
         var component=CouplingGraph.components(graph).stream().filter(ids->ids.contains(vehicleId)).findFirst().orElseThrow();
         for (var panel:CouplingPanels.loaded(level)) for (var module:panel.getModules().values()) {
             if (module instanceof TrainControlModule peer && component.contains(CouplingPanels.vehicle(peer)))
-                peer.receiveTrainNumber(number,disabled);
+                peer.assignLocalNumber(number,disabled);
         }
-        source.receiveTrainNumber(number,disabled);
+        source.assignLocalNumber(number,disabled);
     }
 
-    private static void synchronizeTrainNumbers(List<Vehicle> cars,TrainControlModule transmitter) {
-        if (cars.size()<2) return;
+    /** An automatic attaching locomotive keeps the desk until separation, even between duties. */
+    private static void selectAutomaticLead(ServerLevel level,List<TrainControlModule> transmitters){
+        if(transmitters.size()<2)return;
+        var byBody=new HashMap<UUID,TrainControlModule>();
+        var numbers=new TreeSet<String>();
+        for(var desk:transmitters){
+            var body=CouplingPanels.body(desk);
+            if(!desk.automatic() || desk.separateDisabled() || desk.separateNumber().isBlank() || body==null)return;
+            if(byBody.put(body.getUniqueId(),desk)!=null)return;
+            numbers.add(CabNavigation.number(desk.separateNumber()));
+        }
+        if(numbers.size()<2)return;
+        TrainControlModule active=null;
+        var ops=RailwayOperations.get(level.getServer());
+        for(var run:ops.runs()){
+            if(run.controller==null || !byBody.containsKey(run.vehicle)
+                    || ops.preselected(run) || Set.of("COMPLETE","CANCELLED").contains(run.state))continue;
+            if(active!=null)return;
+            active=byBody.get(run.vehicle);
+        }
+        if(active==null){
+            var leads=transmitters.stream().filter(TrainControlModule::consistLead).toList();
+            if(leads.size()==1)active=leads.getFirst();
+            else {
+                // Manually coupled in standby: only a unique due desk can establish a new lead.
+                var due=ops.dueConsistRun("",numbers,byBody.keySet());
+                if(due==null)return;
+                var eligible=transmitters.stream().filter(desk->CabNavigation.number(desk.separateNumber())
+                        .equals(CabNavigation.number(due.trainNumber))).toList();
+                if(eligible.size()!=1)return;
+                active=eligible.getFirst();
+            }
+        }
+        transmitters.clear();
+        transmitters.add(active);
+    }
+
+    private static void synchronizeTrainNumbers(ServerLevel level,List<Vehicle> cars,TrainControlModule transmitter) {
+        if(cars.size()<2){
+            for(var car:cars)car.controllers.forEach(TrainControlModule::restoreLocalNumber);
+            return;
+        }
         var source=transmitter;
+        if(transmitter!=null)for(var car:cars)for(var peer:car.controllers)peer.consistLead(peer==transmitter);
         if (source==null) {
             // In standby there may be one already configured consist and an unconfigured trailer.
             // Two independently configured consists need a lead cab or an explicit edit.
             for (var car:cars) for (var peer:car.controllers) {
-                if (!peer.noTrainNumber() && peer.trainNumber.get().isBlank()) continue;
-                if (source!=null && (peer.noTrainNumber()!=source.noTrainNumber()
-                        || !peer.trainNumber.get().equals(source.trainNumber.get()))) return;
+                if (!peer.separateDisabled() && peer.separateNumber().isBlank()) continue;
+                if (source!=null && (peer.separateDisabled()!=source.separateDisabled()
+                        || !peer.separateNumber().equals(source.separateNumber()))) return;
                 source=peer;
             }
         }
         if (source==null) return;
-        for (var car:cars) for (var peer:car.controllers)
-            peer.receiveTrainNumber(source.trainNumber.get(),source.noTrainNumber());
+        String working=source.separateNumber();
+        boolean disabled=source.separateDisabled();
+        if(transmitter!=null && transmitter.automatic()){
+            var numbers=new TreeMap<String,UUID>();
+            var bodies=new HashSet<UUID>();
+            for(var car:cars)for(var peer:car.controllers){
+                var body=CouplingPanels.body(peer);
+                if(body==null || !car.isolated.isEmpty())continue;
+                bodies.add(body.getUniqueId());
+                if(!peer.separateDisabled() && !peer.separateNumber().isBlank())
+                    numbers.putIfAbsent(CabNavigation.number(peer.separateNumber()),body.getUniqueId());
+            }
+            if(numbers.size()>1 && !disabled){
+                var scheduled=RailwayOperations.get(level.getServer()).consistRun(working,numbers.keySet(),bodies);
+                if(scheduled!=null)working=scheduled.trainNumber;
+                UUID home=scheduled!=null && scheduled.requiredVehicle!=null
+                        ?scheduled.requiredVehicle:numbers.get(CabNavigation.number(working));
+                transmitter.selectConsistRun(true,scheduled==null?null:scheduled.id,home);
+            }
+        }
+        for(var car:cars)for(var peer:car.controllers)peer.showConsistNumber(working,disabled);
     }
 
     private static Map<String, Set<String>> vehicleGraph(ServerLevel level, Set<String> vehicleIds) {
@@ -193,11 +255,13 @@ public final class TrainControlNetwork {
         return Set.copyOf(targets);
     }
     public static void tick(ServerLevel level) {
+        com.shanhaii.omiyadashpanels.operations.AutomaticCoupling.refreshRouteOwners(level);
         Map<String, Vehicle> vehicles = new LinkedHashMap<>();
         for (var panel : CouplingPanels.loaded(level)) for (Module module : panel.getModules().values()) {
             Vehicle vehicle = vehicles.computeIfAbsent(CouplingPanels.vehicle(module), ignored -> new Vehicle());
             vehicle.modules.add(module);
             if (module instanceof TrainControlModule controller) {
+                controller.selectConsistRun(false,null,null);
                 controller.refreshSwitch(level);
                 vehicle.controllers.add(controller);
             }
@@ -248,6 +312,7 @@ public final class TrainControlNetwork {
                         && !com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.cabModules(c, vehicle.modules).isEmpty())
                         .forEach(transmitters::add);
             }
+            if(!duplicateCab)selectAutomaticLead(level,transmitters);
             // Multiple controllers on one body are valid when they belong to different
             // cabs. Duplicate cab ownership or multiple transmitters still conflict.
             boolean duplicate = duplicateCab || transmitters.size() > 1;
@@ -261,7 +326,7 @@ public final class TrainControlNetwork {
             boolean armed = sourceController != null && (CouplingPanels.body(sourceController) == null
                     || CabOutputAuthority.arm(level, sourceController, sourceModules));
             var allCars=component.stream().map(vehicles::get).filter(Objects::nonNull).toList();
-            if (!duplicate) synchronizeTrainNumbers(allCars,sourceController);
+            if (!duplicate) synchronizeTrainNumbers(level,allCars,sourceController);
             var connected=allCars.stream().filter(v->v.isolated.isEmpty()).toList();
             boolean audibleCab = armed && sourceController != null && sourceController.atsEnabled() && sourceController.internalAts();
             boolean wasSounding = audibleCab && sourceController.protection.soundMask() != 0;

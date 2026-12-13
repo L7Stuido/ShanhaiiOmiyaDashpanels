@@ -1,6 +1,8 @@
 package com.shanhaii.omiyadashpanels.operations;
 
 import com.shanhaii.dashpanels.reverser.content.*;
+import jp.omiyalab.omiyasignals.compat.PhysicalSignalBridge;
+import jp.omiyalab.omiyasignals.rail.StationRouteService;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
@@ -16,6 +18,54 @@ public final class AutomaticCoupling {
     }
     public static boolean owns(moth.boxxed.panels.api.module.Module m){return m!=null && CouplingPanels.root(m) instanceof ServerLevel level && LEASES.getOrDefault(level,Set.of()).contains(m);}
     public static void clear(){LEASES.clear();}
+    /** A scheduled target must stay secured while its partner is still fitting the trainline. */
+    static boolean waitingPartner(ServerLevel level,RailwayOperations.Run run,UUID body){
+        if(run.controller!=null || run.step!=0 || run.cycle!=0)return false;
+        for(var step:run.route.steps()){
+            if(step.action()!=RailwayOperations.Action.ATTACH && step.action()!=RailwayOperations.Action.DETACH)continue;
+            if(step.action()!=RailwayOperations.Action.DETACH)return false;
+            var partner=VehicleEnds.resolve(level,step.targetEndId());
+            return partner!=null && body.equals(partner.body());
+        }
+        return false;
+    }
+    /** Reconcile before the first ATS sample of the new consist, even before the MU cable is fitted. */
+    public static void refreshRouteOwners(ServerLevel level){
+        var ops=RailwayOperations.get(level.getServer());
+        for(var run:ops.runs()){
+            if(run.controller==null || !level.dimension().location().toString().equals(run.dimension)
+                    || run.state.equals("COMPLETE") || run.state.equals("CANCELLED"))continue;
+            var step=run.route.steps().get(run.step);
+            boolean attach=step.action()==RailwayOperations.Action.ATTACH;
+            if(!attach && step.action()!=RailwayOperations.Action.DETACH)continue;
+            var a=VehicleEnds.resolve(level,step.vehicleEndId());
+            var b=VehicleEnds.resolve(level,step.targetEndId());
+            var mechanical=MechanicalCoupling.get();
+            if(a==null || b==null || mechanical==null || a.body()==null || !a.body().equals(run.vehicle)
+                    || b.body()==null || a.body().equals(b.body()))continue;
+            try{
+                if(mechanical.occupied(a,b))continue;
+                boolean paired=mechanical.secured(a,b);
+                String lead=PhysicalSignalBridge.trainId(level,a.port().module().getParentPos());
+                String target=PhysicalSignalBridge.trainId(level,b.port().module().getParentPos());
+                if(lead==null || target==null)continue;
+                if(run.couplingOwner==null){
+                    if(paired==attach || paired!=lead.equals(target))continue;
+                    run.couplingOwner=lead;
+                    run.couplingPartner=target;
+                    ops.setDirty();
+                }else if(paired==attach && lead.equals(target)==attach && !lead.equals(run.couplingOwner)
+                        && (attach || !mechanical.paired(a,b) && !linked(a,b))){
+                    StationRouteService.rebindCoupling(level.getServer(),run,lead,attach);
+                    run.couplingOwner=lead;
+                    run.couplingPartner=target;
+                    ops.setDirty();
+                }
+            }catch(IllegalArgumentException unavailable){
+                // The normal operation check reports missing equipment without moving any route.
+            }
+        }
+    }
     public static void refreshLeases(ServerLevel level){
         var locked=Collections.newSetFromMap(new IdentityHashMap<moth.boxxed.panels.api.module.Module,Boolean>());
         var ops=RailwayOperations.get(level.getServer());
@@ -69,6 +119,8 @@ public final class AutomaticCoupling {
             if(mechanical.occupied(a,b)||PneumaticAutomation.occupied(a,b)||foreign(a,b)||foreign(b,a))return fault("端部已被其他机械、电气或气路连接占用");
             if(a.port().holder()!=null||b.port().holder()!=null)return waitFor("插头正被玩家手持");
             boolean attach=step.action()==RailwayOperations.Action.ATTACH;
+            if(!attach && run.operationStage.isEmpty() && !mechanical.secured(a,b))
+                return fault("解挂前未确认指定两端的机械连接");
             if(run.operationStage.isEmpty())phase(ops,run,attach?"APPROACH":"SECURE");
             refreshLeases(level);
             if(run.operationStage.equals("APPROACH")) {
@@ -140,6 +192,7 @@ public final class AutomaticCoupling {
             if(run.operationStage.equals("MECHANICAL_DISCONNECT")) {
                 if(!a.held()||!b.held()||!a.stationary()||!b.stationary())return waitFor("机械解挂前重新确认两侧防溜");
                 mechanical.detach(a,b);if(mechanical.paired(a,b)||mechanical.conducting(a,b))return waitFor("等待机械车钩解挂及触点断开");phase(ops,run,"DONE");
+                refreshRouteOwners(level);
             }
             if(run.operationStage.equals("DONE")&&!departureDue(ops,run,step))return new Result(false,false,"DWELL","作业完成，保持制动等待出发时间与最小停留时间");
             return new Result(run.operationStage.equals("DONE"),false,"WORKING",run.operationStage);

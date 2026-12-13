@@ -256,7 +256,6 @@ public class SimurailIntegration implements PhysicalTrainProvider {
     ) {
         boolean active = identity.active();
         String number=identity.trainNumber();
-        String name=identity.trainName().isBlank()?number:identity.trainName();
         String driver = identity.driverName();
         for (var body : consist.bodies()) {
             if (!(body.getLevel() instanceof net.minecraft.server.level.ServerLevel level)) continue;
@@ -267,8 +266,14 @@ public class SimurailIntegration implements PhysicalTrainProvider {
                     .filter(c -> com.shanhaii.dashpanels.reverser.content.CouplingPanels.body(c) == body
                             && c.status() == com.shanhaii.dashpanels.reverser.content.TrainControlModule.TRANSMITTING)
                     .findFirst();
-            if (activeCab.isPresent()) { driver = activeCab.get().currentDriver(); break; }
+            if (activeCab.isPresent()) {
+                var cab=activeCab.get();
+                driver=cab.currentDriver();
+                if(cab.mixedNumbers())number=cab.trainNumber.get();
+                break;
+            }
         }
+        String name=identity.trainName().isBlank()?number:identity.trainName();
         return new PhysicalTrainView(
             consist.id(), consist.ticketOwner(), name, driver, number,
             SimurailConsist.displayColor(identity), active, dimension,
