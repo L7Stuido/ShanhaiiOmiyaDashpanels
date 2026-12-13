@@ -111,14 +111,20 @@ public final class Instruments {
         }
         private void publish() {
             parentBlockEntity.setChanged();
-            parentBlockEntity.networkUpdate(parentBlockEntity.getOrCreate());
+            var network = parentBlockEntity.getOrCreate();
+            if (network != null) parentBlockEntity.networkUpdate(network);
             parentBlockEntity.blockChanged();
         }
+        public void releasePulse() {
+            if (data.pulse == 0) return;
+            data.pulse = 0;
+            java.util.Arrays.fill(data.values, 0);
+            if (parentBlockEntity != null) publish();
+        }
         @Override public void tick(Level level, BlockPos pos, BlockState state) {
-            if (!level.isClientSide && data.pulse > 0 && --data.pulse == 0) {
-                java.util.Arrays.fill(data.values, 0);
-                publish();
-            }
+            if (level.isClientSide || data.pulse == 0) return;
+            if (data.pulse == 1) releasePulse();
+            else data.pulse--;
         }
     }
 

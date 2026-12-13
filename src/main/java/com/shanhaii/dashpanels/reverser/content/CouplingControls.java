@@ -1,6 +1,7 @@
 package com.shanhaii.dashpanels.reverser.content;
 
 import com.shanhaii.dashpanels.reverser.mixin.*;
+import com.shanhaii.omiyadashpanels.instrument.Instruments;
 import moth.boxxed.panels.api.module.Module;
 import moth.boxxed.panels.compat.computercraft.*;
 import moth.boxxed.panels.content.modules.*;
@@ -24,7 +25,7 @@ public final class CouplingControls {
         return true;
     }
     public static Object read(Module module) {
-        if (module instanceof com.shanhaii.omiyadashpanels.instrument.Instruments.Control custom) {
+        if (module instanceof Instruments.Control custom) {
             if (custom.lever()) return custom.position();
             return custom.getAnalog() > 0;
         }
@@ -113,7 +114,7 @@ public final class CouplingControls {
         if (module.parentBlockEntity == null || module.parentBlockEntity.getLevel() == null || module.parentBlockEntity.getLevel().isClientSide()) return false;
         if (Objects.equals(read(module), state)) return true;
         boolean accepted = true;
-        if (module instanceof com.shanhaii.omiyadashpanels.instrument.Instruments.Control custom) {
+        if (module instanceof Instruments.Control custom) {
             custom.change(0, state instanceof Integer value ? value : Boolean.TRUE.equals(state) ? 1 : 0);
         } else if (module instanceof MNotchControllerModule || module instanceof ThrottleModule
                 || module instanceof ElectricControllerModule || module instanceof KeyedReverserModule
@@ -153,6 +154,8 @@ public final class CouplingControls {
         else if (module instanceof MomentarySwitchModule || module instanceof ATSButtonModule) apply(module, false);
         else if (module instanceof KeySwitchModule key && !key.togglable.get()) apply(module, false);
         else if (module instanceof JoystickModule) apply(module, new Stick(0, 0, false));
+        else if (module instanceof Instruments.Control custom)
+            custom.releasePulse();
         // Generic knobs/levers may represent brakes. Their last position is deliberately retained.
     }
     public static Object invoke(Module module, String method, Object... values) {

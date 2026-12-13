@@ -8,6 +8,7 @@ import moth.boxxed.panels.content.modules.SwitchModule;
 import moth.boxxed.panels.content.modules.key_switch.KeySwitchModule;
 import moth.boxxed.panels.content.modules.momentary_switch.MomentarySwitchModule;
 import com.shanhaii.dashpanels.reverser.traction.PhysicalTraction;
+import com.shanhaii.omiyadashpanels.instrument.Instruments;
 import com.shanhaii.omiyadashpanels.operations.CabNavigation;
 import com.shanhaii.omiyadashpanels.operations.RailwayOperations;
 import net.minecraft.server.level.ServerLevel;
@@ -648,7 +649,8 @@ public final class TrainControlNetwork {
     private static boolean namedModeSelector(Module module) {
         if (!(module instanceof SwitchModule || module instanceof MomentarySwitchModule
                 || module instanceof KeySwitchModule || module instanceof PushButtonModule
-                || module instanceof BlackSwitchModule || module instanceof ATSButtonModule)) return false;
+                || module instanceof BlackSwitchModule || module instanceof ATSButtonModule
+                || module instanceof Instruments.Control custom && !custom.lever())) return false;
         String name = module.getName();
         if (name == null || name.isBlank()) return false;
         return name.contains("本务") || name.contains("本務") || name.contains("重联") || name.contains("重聯");

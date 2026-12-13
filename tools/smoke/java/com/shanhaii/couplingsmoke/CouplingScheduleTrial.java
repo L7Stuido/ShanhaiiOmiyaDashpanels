@@ -1,13 +1,23 @@
 package com.shanhaii.couplingsmoke;
 
 import com.google.gson.JsonArray;
+import com.shanhaii.dashpanels.reverser.content.CouplingControls;
 import com.shanhaii.dashpanels.reverser.content.TrainControlModule;
+import com.shanhaii.dashpanels.reverser.content.TrainControlNetwork;
+import com.shanhaii.omiyadashpanels.instrument.Instrument;
+import com.shanhaii.omiyadashpanels.instrument.Instrument.Template;
+import com.shanhaii.omiyadashpanels.instrument.InstrumentPack;
+import com.shanhaii.omiyadashpanels.instrument.Instruments.Control;
+import com.shanhaii.omiyadashpanels.instrument.Workshop;
 import com.shanhaii.omiyadashpanels.operations.*;
 import jp.omiyalab.omiyasignals.data.DispatchSavedData;
 import jp.omiyalab.omiyasignals.model.StationZone;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.*;
 import net.neoforged.neoforge.gametest.*;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 /** Two powered cabs, four scheduled duties, no switch changes after starting. */
@@ -15,6 +25,7 @@ import java.util.*;
 @PrefixGameTestTemplate(false)
 public class CouplingScheduleTrial extends AtsCouplingTrial {
     private boolean movedTogether,splitScheduled;
+    private Control leadMode, partnerMode, modeButton, partnerLever;
 
     @GameTest(template="empty",timeoutTicks=2400)
     public static void mixed_numbers_and_independent_departures(GameTestHelper helper){
@@ -44,6 +55,7 @@ public class CouplingScheduleTrial extends AtsCouplingTrial {
         b.stations.put("乙",stop);
         b.assemble();
         a.assemble();
+        installInstruments();
         var lead=VehicleEnds.resolve(level,b.endId);
         var partner=VehicleEnds.resolve(level,a.endId);
         MechanicalCoupling.get().prepare(lead,partner);
@@ -59,6 +71,48 @@ public class CouplingScheduleTrial extends AtsCouplingTrial {
             a.enableAutomatic();
             observe(0,lead,partner);
         });
+    }
+
+    private Control control(TrainControlModule cab, Template template, String name, int x, boolean spring) {
+        var spec = new Instrument();
+        spec.template = template;
+        spec.width = spec.height = 1;
+        spec.spring = spring;
+        spec.sound = "";
+        var model = """
+                {"elements":[{"type":"cube","from":[0,0,0],"to":[1,1,1]}]}
+                """;
+        var module = (Control) CouplingSmoke.module(cab.parentBlockEntity, Workshop.type(template), name, x);
+        try {
+            module.instrument().bind(InstrumentPack.create(spec, model.getBytes(StandardCharsets.UTF_8)));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        return module;
+    }
+
+    private void installInstruments() {
+        leadMode = control(b.cab, Template.SWITCH, "本务开关", 15, false);
+        partnerMode = control(a.cab, Template.SWITCH, "本务开关", 15, false);
+        modeButton = control(a.cab, Template.BUTTON, "重聯按钮", 16, false);
+        var spring = control(a.cab, Template.LEVER, "弹簧手柄", 17, true);
+        var leadLever = control(b.cab, Template.LEVER, "重联辅助手柄", 18, false);
+        partnerLever = control(a.cab, Template.LEVER, "重联辅助手柄", 18, false);
+        leadMode.change(0, 1);
+        modeButton.change(0, 1);
+        spring.change(0, 2);
+        leadLever.change(0, 3);
+        h.assertTrue(modeButton.getAnalog() == 15 && spring.position() == 2, "momentary commands active");
+        for (var module : List.of(leadMode, modeButton, spring, leadLever)) CouplingControls.release(module);
+        h.assertTrue(modeButton.getAnalog() == 0 && spring.position() == 0, "momentary commands released");
+        h.assertTrue(leadMode.getAnalog() == 15 && leadLever.position() == 3, "latching controls retained");
+    }
+
+    private void verifyModes() {
+        var selectors = TrainControlNetwork.view(h.getLevel(), a.cab).modeSelectors();
+        h.assertTrue(selectors.containsAll(List.of(leadMode, partnerMode, modeButton)), "local mode selectors");
+        h.assertTrue(leadMode.getAnalog() == 15 && partnerMode.getAnalog() == 0, "independent mode switches");
+        h.assertTrue(!selectors.contains(partnerLever) && partnerLever.position() == 3, "remote lever follows lead");
     }
 
     private void work(JsonArray steps,String action,int z){
@@ -105,12 +159,15 @@ public class CouplingScheduleTrial extends AtsCouplingTrial {
                     && a.cab.trainNumber.get().equals(a.number),"whole consist runs W from the lead");
             h.assertTrue(b.cab.status()==TrainControlModule.TRANSMITTING && a.cab.status()==TrainControlModule.RECEIVING,
                     "only the attaching desk transmits");
+            verifyModes();
             movedTogether=true;
         }
         if(completed.size()==2 && !splitScheduled){
             h.assertTrue(movedTogether && !hose && !mech.paired(lead,partner) && lead.port().linkedEndpoint()==null,
                     "verified W departure and release");
             h.assertTrue(b.cab.trainNumber.get().equals(b.number) && a.cab.trainNumber.get().equals(a.number),"restored numbers");
+            h.assertTrue(leadMode.getAnalog() == 15 && partnerMode.getAnalog() == 0 && partnerLever.position() == 3,
+                    "local modes and lever positions retained after split");
             depart(b.number,36,55,1);
             depart(a.number,25,5,-1);
             splitScheduled=true;
