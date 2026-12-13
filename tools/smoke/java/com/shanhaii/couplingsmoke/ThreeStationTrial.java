@@ -163,6 +163,8 @@ public class ThreeStationTrial {
         String[] names={"中央","北港","北折返线","北港","中央","南岸","南折返线","南岸"};
         String[] actions={"STOP","STOP","REVERSE","STOP","STOP","STOP","REVERSE","TERMINATE"};
         int[] zs={STOPS[1],96,120,96,STOPS[1],16,-8,16};
+        // Keep the stopped cab inside the platform edge for the next departure.
+        if(doorTrial)zs[zs.length-1]=20;
         if(fastApproach){names=new String[]{NAMES[2]};actions=new String[]{"TERMINATE"};zs=new int[]{STOPS[2]};}
         boolean reverse=false;int dir=1;
         for(int i=0;i<names.length;i++){
@@ -421,10 +423,44 @@ public class ThreeStationTrial {
         }
         h.runAfterDelay(doorTrial?1:5,()->monitor(h));
     }
+    private RailwayOperations.Route returnService(RailwayOperations ops){
+        var data=DispatchSavedData.get(level.getServer());
+        String destination="南折返线";
+        var end=point(-8,-1);
+        var terminal=new StationTrack(UUID.randomUUID(),"折返线",List.of(end.edgeId()),"");
+        var station=data.putStation(new StationZone(UUID.randomUUID(),destination,"#5ca394","","minecraft:overworld",
+                List.of(),X-3,-13,X+7,-5,List.of(),List.of(terminal)));
+        stations.put(destination,station.id());
+        // Exercise both a matching origin edge and a mark further along the same berth.
+        var origin=point(splitDoors?20:8,-1);
+        if(!splitDoors){
+            var yard=data.getStation(stations.get(NAMES[0]));
+            var track=yard.tracks().getFirst();
+            var extended=new StationTrack(track.id(),track.name(),List.of(point(20,1).edgeId(),origin.edgeId()),"");
+            data.putStation(yard.withTracks(List.of(extended)));
+        }
+        var steps=new JsonArray();
+        steps.add(step("ORIGIN",NAMES[0],origin));
+        if(splitDoors)steps.add(step("PASS","",point(8,-1)));
+        steps.add(step("TERMINATE",destination,end));
+        var request=new JsonObject();
+        request.addProperty("name","南岸反向发车");
+        request.add("steps",steps);
+        request.addProperty("untimed",splitDoors);
+        if(!splitDoors){
+            steps.get(0).getAsJsonObject().addProperty("offsetSeconds",0);
+            steps.get(1).getAsJsonObject().addProperty("offsetSeconds",600);
+        }
+        var route=ops.putRoute(request);
+        return ops.publish(route.id(),route.revision());
+    }
     private void verifyHandoff(GameTestHelper h){
         var ops=RailwayOperations.get(level.getServer());
+        var reverse=PhysicalTraction.cabModules(cab).stream().filter(KeyedReverserModule.class::isInstance)
+                .map(KeyedReverserModule.class::cast).findFirst().orElseThrow();
+        h.assertTrue(reverse.getPosition()==1,"previous service finished facing forward");
         var service=new JsonObject();
-        service.addProperty("route",run.route.id().toString());
+        service.addProperty("route",returnService(ops).id().toString());
         service.addProperty("trainNumber",run.trainNumber);
         service.addProperty("departureSecond",((long)ops.seconds()+450)%86400);
         var next=ops.putService(service);
@@ -438,8 +474,36 @@ public class ThreeStationTrial {
                 var claimed=ops.runs().stream().filter(r->r.service.equals(next.id())).findFirst().orElse(null);
                 h.assertTrue(claimed!=null && claimed.controller!=null && body.equals(claimed.vehicle),"same train collects next dispatch");
                 System.out.println("AUTOMATIC_STANDBY_AND_NEXT_SERVICE_OK");
-                h.succeed();
+                verifyDeparture(h,claimed,reverse,0,false);
             });
         });
+    }
+    private void verifyDeparture(GameTestHelper h,RailwayOperations.Run next,KeyedReverserModule lever,int ticks,boolean departed){
+        var p=RailPosition.sample(level,cab.getParentPos(),Direction.SOUTH,0);
+        h.assertTrue(p!=null && p.speed()<.3,"next service never drives out in the old direction");
+        if(ticks%100==0)System.out.println("HANDOFF_DIRECTION ticks="+ticks+" lever="+lever.getPosition()
+                +" drive="+next.automaticDirection+" speed="+p.speed()+" step="+next.step+" "+next.state+" "+next.reason);
+        boolean moving=departed || p.speed()<-.5;
+        if(moving && !departed){
+            var sample=AutomaticDriving.atsSample(level,cab);
+            h.assertTrue(lever.getPosition()==-1 && next.automaticDirection==-1,"automatic cab and lever reversed");
+            h.assertTrue(sample!=null && sample.headingNodeId().equals(RailIds.node(p.edge().node1)),"ATS follows return direction");
+        }
+        if(next.state.equals("COMPLETE")){
+            h.assertTrue(moving && RailwayOperations.stopped(p.speed()),"return train stopped at completion");
+            h.runAfterDelay(15,()->{
+                var parked=RailPosition.sample(level,cab.getParentPos(),Direction.NORTH,0);
+                var mark=next.route.steps().getLast();
+                h.assertTrue(parked!=null && RailIds.edge(parked.edge()).equals(mark.edgeId())
+                        && RailIds.node(parked.edge().node1).equals(mark.fromNodeId()),"arrived on return track");
+                double error=Math.abs(parked.position()-mark.position()*parked.edge().getLength());
+                System.out.println("AUTOMATIC_REVERSE_HANDOFF_COMPLETE error="+error+" speed="+parked.speed());
+                h.assertTrue(error<=.75 && Math.abs(parked.speed())<.03,"return cab stopped at the published mark");
+                h.succeed();
+            });
+            return;
+        }
+        h.assertTrue(ticks<650,"opposite service stalled: "+next.state+" "+next.reason);
+        h.runAfterDelay(5,()->verifyDeparture(h,next,lever,ticks+5,moving));
     }
 }

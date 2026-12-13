@@ -5,6 +5,7 @@ import com.shanhaii.omiyadashpanels.cab.CabTelemetry;
 import com.shanhaii.dashpanels.reverser.traction.PhysicalTraction;
 import jp.omiyalab.omiyasignals.SignalRuntimeAccess;
 import jp.omiyalab.omiyasignals.data.DispatchSavedData;
+import jp.omiyalab.omiyasignals.model.StationTrack;
 import jp.omiyalab.omiyasignals.rail.StationRouteService;
 import moth.boxxed.panels.api.module.Module;
 import moth.boxxed.panels.api.panel.AbstractPanelBlock;
@@ -302,9 +303,17 @@ public final class AutomaticDriving {
             run.reversalTarget=direction<0?1:-1;
             ops.setDirty();
         }
+        return selectDirection(ops,run,controller,modules,brake,reverser,run.reversalTarget,directMode);
+    }
+
+    private static boolean selectDirection(RailwayOperations ops,RailwayOperations.Run run,TrainControlModule controller,
+            List<Module> modules,Module brake,Module reverser,int target,boolean directMode) {
         if(directMode){
-            direct(controller,0,1,run.reversalTarget);
-            run.automaticDirection=run.reversalTarget;
+            direct(controller,0,1,target);
+            run.automaticDirection=target;
+            ops.setDirty();
+            // A full-control desk can work without a lever. Mirror the command when fitted.
+            if(reverser!=null && CouplingControls.ready(reverser))commandReverser(reverser,target);
             return true;
         }
         commandBrake(brake,1,false);
@@ -313,11 +322,40 @@ public final class AutomaticDriving {
             state(ops,run,"BRAKING","换向前等待实时 BC ≥ 100 kPa 防溜确认");
             return false;
         }
-        if(!commandReverser(reverser,run.reversalTarget) || reverserSign(reverser)!=run.reversalTarget){
+        if(!commandReverser(reverser,target) || reverserSign(reverser)!=target){
             state(ops,run,"FAULT","换向器拒绝换向");
             return false;
         }
         return true;
+    }
+
+    // The cab and the published origin can be on different edges of one curved platform.
+    // Follow only that berth, in either direction, to compare their directed edges.
+    private static int originAlignment(RailPosition position,StationTrack berth,RailwayOperations.Step origin){
+        if(RailIds.edge(position.edge()).equals(origin.edgeId())){
+            if(matches(position.edge(),origin))return 1;
+            return RailIds.node(position.edge().node2).equals(origin.fromNodeId())?-1:0;
+        }
+        if(!ManualTimetable.atPlatform(position,berth) || !berth.edgeIds().contains(origin.edgeId()))return 0;
+        var allowed=new HashSet<>(berth.edgeIds());
+        var reverse=TrackPath.reversed(position);
+        if(reverse==null)return 0;
+        record Visit(TrackEdge edge,int sign) {}
+        var pending=new ArrayDeque<Visit>();
+        pending.add(new Visit(position.edge(),1));
+        pending.add(new Visit(reverse.edge(),-1));
+        var seen=new HashSet<TrackEdge>();
+        while(!pending.isEmpty()){
+            var visit=pending.removeFirst();
+            var edge=visit.edge();
+            if(!seen.add(edge))continue;
+            if(RailIds.edge(edge).equals(origin.edgeId()))return matches(edge,origin)?visit.sign():-visit.sign();
+            for(var next:position.graph().getConnectionsFrom(edge.node2).values()){
+                if(allowed.contains(RailIds.edge(next)) && OperationalPathfinder.canFollow(edge,next))
+                    pending.addLast(new Visit(next,visit.sign()));
+            }
+        }
+        return 0;
     }
     private static Set<UUID> consistBodies(ServerLevel level,TrainControlModule lead,List<TrainControlModule> controllers){
         var ids=new HashSet<UUID>();
@@ -336,6 +374,23 @@ public final class AutomaticDriving {
         var observed=BRAKES.computeIfAbsent(run,k->new BrakeObservation());
         observed.sample(level.getGameTime(),Math.abs(position.speed()));
         var platform=ManualTimetable.platform(signals,step);
+        // A berthed train skips entry pathfinding. Align before doors, dwell completion
+        // or route reservation, including saved runs already blocked just after ORIGIN.
+        if(run.step<=1 && run.returnDirection==0 && run.reversalTarget==null && run.doorsOpenedAt==null
+                && RailwayOperations.stopped(position.speed())){
+            var origin=run.route.steps().getFirst();
+            var berth=run.step==0?platform:ManualTimetable.platform(signals,origin);
+            int alignment=originAlignment(position,berth,origin);
+            boolean neutral=reverserSign(reverser)==0 && (!directMode || run.automaticDirection==0);
+            if(alignment<0 || alignment>0 && neutral){
+                halt(controller,throttle,brake);
+                if(selectDirection(ops,run,controller,modules,brake,reverser,alignment*driveDirection,directMode)){
+                    run.entryPath=null;
+                    state(ops,run,"BRAKING","已按始发方向换向，重新确认进路");
+                }
+                return;
+            }
+        }
         boolean passengerStop=berthAction(step.action()) || step.passengerReversal();
         var returnRoute=passengerStop?returnPath(position,run,step,signals):null;
         if(passengerStop && run.arrived<0 && run.doorsOpenedAt==null
@@ -706,15 +761,12 @@ public final class AutomaticDriving {
                 }
                 if(!result.start().fromNodeId().equals(from)){
                     halt(controller,throttle,brake);
-                    var feedback=pressures(modules);
-                    if(!RailwayOperations.stopped(position.speed()) || !controller.traction().full() && (feedback==null || feedback[1]<100))
+                    if(!RailwayOperations.stopped(position.speed()))
                         throw new VehicleUnavailable("驶向始发点前等待停稳并制动换向");
-                    int desired=reverserSign(reverser)<0?1:-1;
-                    if(controller.traction().full()){
-                        run.automaticDirection=run.automaticDirection==0?-travelDirection(reverser):-run.automaticDirection;
-                        ops.setDirty();
-                    }else if(!commandReverser(reverser,desired))
-                        throw new VehicleUnavailable("始发点在反方向，换向器未就绪");
+                    boolean directMode=controller.traction().full();
+                    int currentSign=directMode && run.automaticDirection!=0?run.automaticDirection:travelDirection(reverser);
+                    if(!selectDirection(ops,run,controller,modules,brake,reverser,-currentSign,directMode))
+                        throw new VehicleUnavailable(run.reason);
                     throw new VehicleUnavailable("已换向，重新确认始发进路");
                 }
                 run.entryPath=new ArrayList<>();
