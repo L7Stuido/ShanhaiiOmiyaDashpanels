@@ -15,6 +15,7 @@ import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import jp.omiyalab.omiyasignals.data.DispatchSavedData;
 import jp.omiyalab.omiyasignals.model.*;
 import jp.omiyalab.omiyasignals.rail.RailIds;
+import net.createmod.catnip.data.Couple;
 import moth.boxxed.panels.api.panel.AbstractPanelBlockEntity;
 import moth.boxxed.panels.index.PanelBlocks;
 import net.minecraft.core.*;
@@ -47,11 +48,18 @@ public class ThreeStationTrial {
     final Map<String,UUID> stations=new HashMap<>();
     String last="";
     boolean observedReservation;
+    boolean releasedTestTickets, observedUnloadedTrack;
+    boolean observedCurve, routedThroughYard, usedLoop, heldAtExit, clearedYard, injectedEarlyPass;
+    int turnoutMarker;
+    String exitNode;
+    UUID remoteYard;
     BlackSwitchModule leftDoor,rightDoor,leftClose,rightClose;
     int missingDoorTicks;
     final Set<Integer> opened=new HashSet<>(),closed=new HashSet<>(),wired=new HashSet<>();
     PlatformDoorTrial platformDoors;
     final boolean fastApproach=Boolean.getBoolean("fastApproachTrial");
+    final boolean legacyTurnout=Boolean.getBoolean("legacyTurnoutTrial");
+    final boolean slowTurnout=Boolean.getBoolean("slowTurnoutTrial") || legacyTurnout;
     double peakKmh,firstBrakeDistance=-1;
     final String overrunMode=System.getProperty("overrunTrial","");
     final boolean overrunTrial=!overrunMode.isEmpty();
@@ -64,11 +72,15 @@ public class ThreeStationTrial {
         var trial=new ThreeStationTrial();
         trial.level=h.getLevel();
         if(trial.overrunTrial)trial.spawnZ=trial.overrunMode.equals("ORIGIN") || trial.overrunMode.equals("TERMINATE")?30:70;
-        if(trial.fastApproach)trial.STOPS[2]=1296;
+        if(trial.fastApproach){
+            trial.STOPS[2]=1296;
+            trial.level.getGameRules().getRule(net.minecraft.world.level.GameRules.RULE_SPAWN_CHUNK_RADIUS)
+                    .set(0,trial.level.getServer());
+        }
         trial.build();
         h.runAfterDelay(30,()->{
             trial.publish();
-            if(Boolean.getBoolean("platformDoorTrial"))trial.platformDoors=new PlatformDoorTrial(trial);
+            if(Boolean.getBoolean("platformDoorTrial") && !trial.fastApproach)trial.platformDoors=new PlatformDoorTrial(trial);
             trial.assemble();
             h.runAfterDelay(40,()->{
                 if(Boolean.getBoolean("stationAuthorityTrial"))trial.startProtected(h);
@@ -102,6 +114,14 @@ public class ThreeStationTrial {
             for(int x=-2;x<=2;x++)level.setBlockAndUpdate(pos(x,-1,z),Blocks.STONE.defaultBlockState());
             level.setBlockAndUpdate(pos(0,0,z),track);
         }
+        if(fastApproach){
+            for(int z=352;z<=383;z++){
+                level.setBlockAndUpdate(pos(8,-1,z),Blocks.STONE.defaultBlockState());
+                level.setBlockAndUpdate(pos(8,0,z),track);
+            }
+            curve(pos(0,0,191),pos(8,0,352),track);
+            curve(pos(8,0,383),pos(0,0,544),track);
+        }
         for(int i=0;i<3;i++)for(int z=STOPS[i]-7;z<=STOPS[i]+7;z++)for(int x=3;x<=6;x++)
             level.setBlockAndUpdate(pos(x,0,z),(x==3?Blocks.YELLOW_CONCRETE:Blocks.SMOOTH_STONE).defaultBlockState());
         for(int i=0;i<3;i++){
@@ -120,6 +140,20 @@ public class ThreeStationTrial {
         }
         for(int z:List.of(-27,fastApproach?1319:139))for(int x=-1;x<=1;x++)level.setBlockAndUpdate(pos(x,1,z),Blocks.RED_CONCRETE.defaultBlockState());
         level.setDefaultSpawnPos(pos(5,1,16),90);
+    }
+    private void curve(BlockPos start,BlockPos end,BlockState track){
+        var state=track.setValue(TrackBlock.HAS_BE,true);
+        level.setBlockAndUpdate(start,state);
+        level.setBlockAndUpdate(end,state);
+        var rail=(ITrackBlock)state.getBlock();
+        var along=new Vec3(0,0,1);
+        var back=along.scale(-1);
+        var up=new Vec3(0,1,0);
+        var bend=new BezierConnection(Couple.create(start,end),
+                Couple.create(rail.getCurveStart(level,start,state,along),rail.getCurveStart(level,end,state,back)),
+                Couple.create(along,back),Couple.create(up,up),true,false,TrackMaterial.ANDESITE);
+        ((TrackBlockEntity)level.getBlockEntity(start)).addConnection(bend);
+        ((TrackBlockEntity)level.getBlockEntity(end)).addConnection(bend.secondary());
     }
     OperationalPathfinder.Point point(int z,int dir){
         return pointAt(trackX,z,dir);
@@ -165,15 +199,32 @@ public class ThreeStationTrial {
         int[] zs={STOPS[1],96,120,96,STOPS[1],16,-8,16};
         // Keep the stopped cab inside the platform edge for the next departure.
         if(doorTrial)zs[zs.length-1]=20;
-        if(fastApproach){names=new String[]{NAMES[2]};actions=new String[]{"TERMINATE"};zs=new int[]{STOPS[2]};}
+        if(fastApproach){
+            remoteYard=UUID.randomUUID();
+            var loop=new StationTrack(UUID.randomUUID(),"侧线",List.of(pointAt(X+8,365,1).edgeId()),"");
+            data.putStation(new StationZone(remoteYard,"无人岔区","#5ca394","","minecraft:overworld",
+                    List.of(),X-4,177,X+12,557,List.of(),List.of(loop)));
+            names=new String[]{"",NAMES[2]};
+            actions=new String[]{"PASS","TERMINATE"};
+            zs=new int[]{365,STOPS[2]};
+        }
+        String turnout=fastApproach?point(192,1).fromNodeId():"";
+        if(fastApproach)exitNode=point(545,1).fromNodeId();
         boolean reverse=false;int dir=1;
         for(int i=0;i<names.length;i++){
             if(reverse)dir=-dir;
-            var end=point(zs[i],dir);
+            var end=fastApproach && i==0?pointAt(X+8,zs[i],dir):point(zs[i],dir);
             var path=OperationalPathfinder.find(start,end,reverse,false,true);
             for(int j=0;j<path.points().size();j++){
                 var p=path.points().get(j);boolean last=j==path.points().size()-1;
-                steps.add(step(last?actions[i]:"PASS",last?names[i]:"",new OperationalPathfinder.Point(p.edgeId(),p.fromNodeId(),p.position())));
+                var row=step(last?actions[i]:"PASS",last?names[i]:"",new OperationalPathfinder.Point(p.edgeId(),p.fromNodeId(),p.position()));
+                // A through marker just past the points must not retire on the approach edge.
+                if(fastApproach && i==0 && !last && p.fromNodeId().equals(turnout)){
+                    turnoutMarker=steps.size();
+                    row.addProperty("position",.0001);
+                    if(slowTurnout)row.addProperty("speedLimit",1.4);
+                }
+                steps.add(row);
             }
             start=end;reverse=actions[i].equals("REVERSE");
         }
@@ -183,6 +234,7 @@ public class ThreeStationTrial {
         var data=DispatchSavedData.get(level.getServer());
         if(cycleService){var end=steps.get(steps.size()-1).getAsJsonObject();end.addProperty("action","LOOP");end.addProperty("loopTo",0);cycles=2;}
         var request=new JsonObject();request.addProperty("name",name);request.add("steps",steps);
+        if(fastApproach && slowTurnout)request.addProperty("untimed",true);
         request.addProperty("acceleration",.45);request.addProperty("deceleration",.5);request.addProperty("maxKmh",fastApproach?100:15);
         if(doorTrial){
             int i=0;
@@ -351,6 +403,20 @@ public class ThreeStationTrial {
             h.runAfterDelay(5,()->monitor(h));return;
         }
         int now=level.getServer().getTickCount();
+        if(fastApproach && !releasedTestTickets && run.controller!=null && !run.loadingChunks.isEmpty()){
+            h.assertTrue(level.players().isEmpty(),"remote operation without players");
+            for(int cx=-1;cx<=1;cx++)for(int cz=-3;cz<=83;cz++)level.setChunkForced(cx,cz,false);
+            dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer container=
+                    dev.ryanhcode.sable.api.sublevel.SubLevelContainer.getContainer(level);
+            container.removeForceLoadTicket(train,dev.ryanhcode.sable.api.sublevel.ticket.SubLevelLoadingTicketType.COMMAND_FORCED,net.minecraft.util.Unit.INSTANCE);
+            releasedTestTickets=true;
+            System.out.println("REMOTE_DRIVER_RELEASED_TEST_TICKETS tick="+(now-firstTick));
+        }
+        if(fastApproach && releasedTestTickets && !observedUnloadedTrack && !level.isLoaded(pos(0,0,STOPS[2]))
+                && !level.isLoaded(pos(0,0,191)) && !level.isLoaded(pos(0,0,544))){
+            observedUnloadedTrack=true;
+            System.out.println("REMOTE_DRIVER_DESTINATION_UNLOADED tick="+(now-firstTick));
+        }
         var p=RailPosition.sample(level,cab.getParentPos(),Direction.SOUTH,0);
         var xyz=train.logicalPose().position();var state=run.state+" "+run.reason;
         if(!last.equals(state)||run.step!=previousStep||(now-firstTick)%100==0){
@@ -374,16 +440,66 @@ public class ThreeStationTrial {
                 if(observedReservation)System.out.println("AUTOMATIC_AUTHORITY train="+number+" movement="+route.get().movement()+" rails="+route.get().pathEdgeIds().size()+" ATS="+aspect.power());
             }
         }
-        if(fastApproach && p!=null){
+        if(fastApproach && releasedTestTickets){
+            h.assertTrue(p!=null,"lost bogey attachment during remote operation at "+xyz.z());
+            h.assertTrue(!run.state.equals("BLOCKED") && !run.state.equals("FAULT"),"remote operation at "+xyz.z()+" "+state);
+            if(legacyTurnout && !injectedEarlyPass && run.step==turnoutMarker && run.distanceKnown
+                    && run.remaining>.7 && run.remaining<.85 && !p.edge().isTurn()){
+                var ops=RailwayOperations.get(level.getServer());
+                h.assertTrue(ops.completeAction(run.id,run.actionId(),run.step),"simulate early PASS recorded by 1.1.165");
+                injectedEarlyPass=true;
+                System.out.println("REMOTE_LEGACY_EARLY_PASS z="+xyz.z());
+            }
+            if(!legacyTurnout && previousStep==turnoutMarker && run.step==turnoutMarker+1)
+                h.assertTrue(p.edge().isTurn(),"turnout marker recorded before the train committed to its branch");
+            var data=DispatchSavedData.get(level.getServer());
+            var yardRoutes=data.routesForStation(remoteYard);
+            if(!routedThroughYard && xyz.z()<177 && yardRoutes.stream().anyMatch(r->r.source().equals("run:"+run.id)
+                    && r.switches().size()==2 && r.switches().entrySet().stream()
+                    .allMatch(e->e.getValue().equals(data.getSwitchRoute(e.getKey()))))){
+                routedThroughYard=true;
+                System.out.println("REMOTE_YARD_SWITCHES_LOCKED_BEFORE_ENTRY z="+xyz.z());
+            }
+            if(xyz.z()>356 && xyz.z()<378 && Math.abs(xyz.x()-(X+8.5))<.5
+                    && yardRoutes.stream().anyMatch(r->r.source().equals("run:"+run.id)
+                    && r.phase().equals(ActiveStationRoute.PHASE_OCCUPIED)))usedLoop=true;
+            if(xyz.z()>544 && xyz.z()<547){
+                h.assertTrue(yardRoutes.stream().anyMatch(r->r.source().equals("run:"+run.id)
+                                && r.switches().containsKey(exitNode)
+                                && r.switches().get(exitNode).equals(data.getSwitchRoute(exitNode))),
+                        "route released with the rear bogey still on the exit turnout");
+                if(!heldAtExit)System.out.println("REMOTE_EXIT_SWITCH_LOCKED z="+xyz.z());
+                heldAtExit=true;
+            }
+            if(!clearedYard && xyz.z()>620 && xyz.z()<700 && yardRoutes.isEmpty() && data.getSwitchRoute(exitNode)==null){
+                clearedYard=true;
+                System.out.println("REMOTE_YARD_EXIT_CLEAR z="+xyz.z()+" usedLoop="+usedLoop);
+            }
+            if(!observedCurve && xyz.z()>240 && xyz.z()<300){
+                observedCurve=true;
+                h.assertTrue(p.edge().isTurn() && level.isLoaded(pos(0,0,191)) && level.isLoaded(pos(8,0,352)),
+                        "both remote curve endpoints must be loaded during traversal");
+                System.out.println("REMOTE_LONG_CURVE start="+level.isLoaded(pos(0,0,191))+" end="+level.isLoaded(pos(8,0,352))
+                        +" onCurve="+p.edge().isTurn());
+            }
             peakKmh=Math.max(peakKmh,Math.abs(p.speed())*3.6);
             h.assertTrue(run.returnDirection==0,"first approach must stop without reversing");
             var axle=p.edge().getPosition(p.graph(),p.position()/p.edge().getLength());
-            if(PhysicalTraction.status(cab).brakeKN()>.015 && p.speed()>10 && firstBrakeDistance<0)
+            if(xyz.z()>600 && PhysicalTraction.status(cab).brakeKN()>.015 && p.speed()>10 && firstBrakeDistance<0)
                 firstBrakeDistance=STOPS[2]+.5-axle.z;
             if(run.state.equals("COMPLETE")){
+                h.assertTrue(observedUnloadedTrack && level.players().isEmpty(),"drove into unloaded territory without players");
+                h.assertTrue(!level.isLoaded(pos(0,0,191)) && !level.isLoaded(pos(8,0,352))
+                        && !level.isLoaded(pos(8,0,383)) && !level.isLoaded(pos(0,0,544)),
+                        "old curve endpoints must unload after clearing the station");
+                h.assertTrue(turnoutMarker>0 && routedThroughYard && observedCurve && usedLoop && heldAtExit && clearedYard,
+                        "turnouts, siding and yard release");
+                h.assertTrue(injectedEarlyPass==legacyTurnout && run.actual.size()==run.route.steps().size()
+                        && run.actual.stream().map(RailwayOperations.ActionResult::step).distinct().count()==run.actual.size(),
+                        "each marker recorded once");
                 double error=Math.abs(STOPS[2]+.5-axle.z);
                 System.out.printf(Locale.ROOT,"FAST_APPROACH peak=%.1f km/h brake=%.1f m error=%.3f m%n",peakKmh,firstBrakeDistance,error);
-                h.assertTrue(peakKmh>=72 && firstBrakeDistance>150 && error<=.75 && RailwayOperations.stopped(p.speed()),
+                h.assertTrue((slowTurnout || peakKmh>=72) && firstBrakeDistance>150 && error<=.75 && RailwayOperations.stopped(p.speed()),
                         "high-speed first stop on the correct mark");
             }
         }
@@ -421,7 +537,7 @@ public class ThreeStationTrial {
             }else h.fail("Three-station run stalled: "+state);
             return;
         }
-        h.runAfterDelay(doorTrial?1:5,()->monitor(h));
+        h.runAfterDelay(doorTrial || fastApproach?1:5,()->monitor(h));
     }
     private RailwayOperations.Route returnService(RailwayOperations ops){
         var data=DispatchSavedData.get(level.getServer());

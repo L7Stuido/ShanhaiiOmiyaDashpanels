@@ -82,6 +82,8 @@ neoForge {
             if (providers.gradleProperty('nov8Smoke').isPresent()) systemProperty 'railbrakes.nov8Fixtures', providers.gradleProperty('nov8Fixtures').get()
             if (providers.gradleProperty('platformDoorTrial').isPresent()) systemProperty 'platformDoorTrial','true'
             if (providers.gradleProperty('fastApproachTrial').isPresent()) systemProperty 'fastApproachTrial','true'
+            if (providers.gradleProperty('slowTurnoutTrial').isPresent()) systemProperty 'slowTurnoutTrial','true'
+            if (providers.gradleProperty('legacyTurnoutTrial').isPresent()) systemProperty 'legacyTurnoutTrial','true'
             if (providers.gradleProperty('overrunTrial').isPresent()) systemProperty 'overrunTrial',providers.gradleProperty('overrunTrial').get().trim() ?: 'STOP'
             if (providers.gradleProperty('stationDoorTrial').isPresent()) systemProperty 'stationDoorTrial','true'
             if (providers.gradleProperty('reverseDoorTrial').isPresent()) systemProperty 'reverseDoorTrial','true'

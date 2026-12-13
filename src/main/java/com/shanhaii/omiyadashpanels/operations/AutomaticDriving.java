@@ -419,6 +419,7 @@ public final class AutomaticDriving {
                     && returnRoute.meters()<=.75 && !matches(position.edge(),step);
             planned=atEndOfLeg?List.of(position.edge()):plannedEdges(ops,run,position,modules,throttle,brake,reverser,controller,level.getGameTime(),planningStep);
             var train=jp.omiyalab.omiyasignals.compat.PhysicalSignalBridge.trainId(level,controller.getParentPos());
+            OperationalChunkTickets.approach(level,run,position,planned,train);
             int operationIndex=planningStep;
             var steps=run.route.steps();
             while(operationIndex+1<steps.size() && steps.get(operationIndex).action()==RailwayOperations.Action.PASS)operationIndex++;
@@ -484,7 +485,10 @@ public final class AutomaticDriving {
                 run.state="WORKING";ops.completeAction(run.id,run.actionId(),run.step);
             }return;
         }
-        if(step.action()==RailwayOperations.Action.PASS&&distance<=1) {
+        // The one-metre tolerance must never remove the next branch from the itinerary
+        // while the reference point is still on the approach to a switch.
+        if(step.action()==RailwayOperations.Action.PASS && (passedOnItinerary || distance<0
+                || distance<=1 && matches(position.edge(),step))) {
             if(distance < -10 && !passedOnItinerary && !matches(position.edge(),step)){halt(controller,throttle,brake);state(ops,run,"FAULT","通过点越过范围");return;}
             run.state="RUNNING";ops.completeAction(run.id,run.actionId(),run.step);return;
         }
@@ -548,6 +552,11 @@ public final class AutomaticDriving {
         if(!directMode&&pressure==null){halt(controller,throttle,brake);state(ops,run,"BLOCKED","BP / BC 实时反馈不可用");return;}
         if(!directMode&&pressure[0]<300){CouplingControls.command(throttle,0);commandBrake(brake,1,true);state(ops,run,"FAULT","制动管压力异常降低，请检查断管与紧急制动");return;}
         double limit=step.speedLimit()/3.6;
+        if(run.step>0 && planned.size()>1){
+            var previous=run.route.steps().get(run.step-1);
+            if(previous.action()==RailwayOperations.Action.PASS && matches(planned.get(1),previous))
+                limit=Math.min(limit,previous.speedLimit()/3.6);
+        }
         int signalPower=signal==null?0:signal.power();
         if(signal!=null && signal.coupling())limit=Math.min(limit,SignalRuntimeAccess.TrainSignal.COUPLING_KMH/3.6);
         else if(signalPower>=4)limit=Math.min(limit,25/3.6);else if(signalPower>=3)limit=Math.min(limit,45/3.6);
@@ -714,6 +723,7 @@ public final class AutomaticDriving {
             run.returnMoving=true;ops.setDirty();
         }
         var train=jp.omiyalab.omiyasignals.compat.PhysicalSignalBridge.trainId(level,controller.getParentPos());
+        OperationalChunkTickets.approach(level,run,path.reverse(),path.edges(),train);
         try{
             ROUTES.lineAutomatic(signals,p.graph(),path.edges(),run,level.getGameTime(),train==null?"":train,
                     meters,path.reverse().position(),null,step);
@@ -733,6 +743,22 @@ public final class AutomaticDriving {
             CouplingControls.command(throttle,demand==0 && speed<target-.015 && charged(modules)?1:0);
         }
         state(ops,run,"RUNNING",String.format(Locale.ROOT,"低速倒回经停标位，剩余 %.2f m",meters));return true;
+    }
+
+    // Older runs could record a PASS up to one metre before entering its edge.
+    // Reinsert just that directed connection, without repeating the recorded action.
+    private static TrackEdge earlyPassEdge(RailwayOperations.Run run,RailPosition position){
+        var steps=run.route.steps();
+        if(run.step<2 || !matches(position.edge(),steps.get(run.step-2)))return null;
+        var marker=steps.get(run.step-1);
+        var approach=position.edge();
+        double remaining=approach.getLength()-position.position();
+        if(marker.action()!=RailwayOperations.Action.PASS || remaining>1 || matches(approach,marker))return null;
+        for(var branch:position.graph().getConnectionsFrom(approach.node2).values()){
+            if(matches(branch,marker) && OperationalPathfinder.canFollow(approach,branch)
+                    && remaining+marker.position()*branch.getLength()<=1.000001)return branch;
+        }
+        return null;
     }
 
     /** Follow the published edge sequence. Only the approach to its first point is freely planned. */
@@ -786,6 +812,13 @@ public final class AutomaticDriving {
         }
         var edges=new ArrayList<com.simibubi.create.content.trains.graph.TrackEdge>();
         edges.add(current);
+        if(planningStep==run.step){
+            var branch=earlyPassEdge(run,position);
+            if(branch!=null){
+                edges.add(branch);
+                current=branch;
+            }
+        }
         for(int i=0;i<ids.size();i++){
             String next=ids.get(i), dir=directions.get(i);
             if(jp.omiyalab.omiyasignals.rail.RailIds.edge(current).equals(next) &&

@@ -37,6 +37,11 @@ public final class SignalSectionService {
     private List<StationZone> smallestZonesFirst = List.of();
     private final Map<UUID, UUID> stationOwners = new HashMap<>();
 
+    public TrackEdge trackForLoading(ServerLevel level, String id) {
+        var edge = edges.get(id);
+        return edge != null && edge.dimension.equals(level.dimension().location().toString()) ? edge.track : null;
+    }
+
     private record Edge(String id, String a, String b, TrackGraph graph, TrackEdge track,
                         String dimension, List<Vec3> samples, Set<UUID> groups) {
         String other(String node) { return a.equals(node) ? b : a; }
