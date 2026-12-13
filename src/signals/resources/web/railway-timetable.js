@@ -766,8 +766,13 @@ window.RailwayTimetable = (() => {
     const next=controls.findIndex(index=>index>=r.step);
     const step=r.route.steps[controls[next]],issue=r.issue,loc=issueLocation(issue);
     const station=(state.live.stations||[]).find(s=>s.id===issue?.station);
-    const owner=issue?.owner?.startsWith("run:")?model.snapshot.runs.find(v=>v.id===issue.owner.slice(4))?.trainNumber:null;
-    const where=[station?.name,loc.section?.name,owner?"冲突车次 "+owner:""].filter(Boolean).map(esc).join(" · ");
+    const owner=issue?.owner?.startsWith("run:")?model.snapshot.runs.find(v=>v.id===issue.owner.slice(4)):null;
+    let conflict=owner?"冲突车次 "+owner.trainNumber:"";
+    if(owner && owner.trainNumber===r.trainNumber){
+      const ownerState=runStates[owner.state]?.[0]||owner.state;
+      conflict+=owner.id===r.id?"（本班次）":`（另一班次 · ${owner.route.name} · ${clock(owner.departure)} · ${ownerState}）`;
+    }
+    const where=[station?.name,loc.section?.name,conflict].filter(Boolean).map(esc).join(" · ");
     const located=loc.node||loc.segments.length, observed=r.lastObserved>=0;
     const pending=model.snapshot?.pendingMatches?.[r.id];
     const routes=(state.live.activeStationRoutes||[]).filter(route=>route.source==="run:"+r.id);

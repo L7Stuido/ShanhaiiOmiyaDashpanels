@@ -552,7 +552,11 @@ public class StationRouteService {
             boolean ownerMissing = !route.occupyingTrainId().isEmpty()
                     && trains.stream().noneMatch(train -> train.id().equals(route.occupyingTrainId()) && !train.occupiedEdges().isEmpty());
             boolean delayed=ActiveStationRoute.PHASE_DELAY.equals(route.phase());
-            if((previouslyEntered || delayed) && (!delayed || tick>=route.releaseAtTick())
+            // Without an entrance mast, the first edge can itself be part of a
+            // multi-edge berth. A stopped arrival may never leave APPROACH.
+            boolean unboundArrival = route.origin() == null && route.source().startsWith("run:")
+                    && "arrival".equals(route.movement());
+            if ((previouslyEntered || delayed || unboundArrival) && (!delayed || tick >= route.releaseAtTick())
                     && berthedOwner(route,station,occupant,trains)){
                 data.releaseStationRoute(route.id());
                 autoLastSeen.remove(route.id());
