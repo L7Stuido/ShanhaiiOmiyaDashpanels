@@ -30,6 +30,7 @@ import java.util.Deque;
 import java.util.List;
 import java.util.function.IntConsumer;
 
+import com.shanhaii.omiyadashpanels.crew.PlatformPlan;
 import static com.shanhaii.omiyadashpanels.crew.client.CrewDraft.*;
 
 @EventBusSubscriber(modid = ReverserAddon.MOD_ID, value = Dist.CLIENT)
@@ -327,17 +328,48 @@ public final class CrewScreen extends Screen {
         button(g, right+6, row+step+1, width-right-12, step-2, "重置坐姿", false, () -> editPose(Pose.initial(role)));
     }
 
+    private void publish(boolean enabled) {
+        var connection = Minecraft.getInstance().getConnection();
+        if (connection==null || !connection.hasChannel(PlatformPlan.Apply.TYPE)) {
+            message("服务器未启用站台客流",true);
+            return;
+        }
+        if (enabled && draft.marks().stream().noneMatch(m -> m.tool()==Tool.SPAWN)) {
+            message("请在站内绘制生成区、候车区、排队区和离开区",true);
+            return;
+        }
+        try {
+            var f = draft.flow();
+            var areas = draft.marks().stream().filter(m -> m.tool().area())
+                    .map(m -> new PlatformPlan.Area(PlatformPlan.Kind.valueOf(m.tool().name()),m.x(),m.z(),m.endX(),m.endZ())).toList();
+            var plan = enabled ? new PlatformPlan(draft.floorOffset(),f.perMinute(),f.capacity(),f.alighting(),
+                    f.speedTenths(),f.morning()==null?f.perMinute():f.morning(),f.evening()==null?f.perMinute():f.evening(),areas) : null;
+            net.neoforged.neoforge.network.PacketDistributor.sendToServer(PlatformPlan.Apply.of(anchor,plan));
+            message("已提交，请查看服务器消息",false);
+        } catch (IllegalArgumentException invalid) {
+            message(invalid.getMessage(),true);
+        }
+    }
+
     private void mapProperties(GuiGraphics g) {
         int w = width-right;
         if (tab == 2) {
             title(g, "客流参数", right, HEADER+4, w);
             Flow f = draft.flow();
             int rate = f.perMinute(), max = f.capacity(), share = f.alighting(), speed = f.speedTenths();
-            number(g, "人/分", ""+rate, rate, 0, 120, v -> change(draft.traffic(new Flow(v,max,share,speed))));
-            number(g, "上限", ""+max, max, 1, 500, v -> change(draft.traffic(new Flow(rate,v,share,speed))));
-            number(g, "下车", share+"%", share, 0, 100, v -> change(draft.traffic(new Flow(rate,max,v,speed))));
-            number(g, "步速", ""+(speed/10.0), speed, 5, 30, v -> change(draft.traffic(new Flow(rate,max,share,v))));
-            row += 4;
+            int morning = f.morning()==null ? rate : f.morning();
+            int evening = f.evening()==null ? rate : f.evening();
+            step = Math.clamp((end-row-3)/9,14,28);
+            number(g, "人/分", ""+rate, rate, 0, 120, v -> change(draft.traffic(new Flow(v,max,share,speed,f.morning(),f.evening()))));
+            number(g, "上限", ""+max, max, 1, 500, v -> change(draft.traffic(new Flow(rate,v,share,speed,f.morning(),f.evening()))));
+            number(g, "下车", share+"%", share, 0, 100, v -> change(draft.traffic(new Flow(rate,max,v,speed,f.morning(),f.evening()))));
+            number(g, "步速", ""+(speed/10.0), speed, 5, 30, v -> change(draft.traffic(new Flow(rate,max,share,v,f.morning(),f.evening()))));
+            number(g,"7–9时",""+morning,morning,0,120,v -> change(draft.traffic(new Flow(rate,max,share,speed,v,f.evening()))));
+            number(g,"17–19时",""+evening,evening,0,120,v -> change(draft.traffic(new Flow(rate,max,share,speed,f.morning(),v))));
+            number(g,"高度",""+draft.floorOffset(),draft.floorOffset(),-128,128,v -> change(draft.floor(v)));
+            button(g,right+6,row+1,w-12,step-2,"应用到站台",true,() -> publish(true));
+            button(g,right+6,row+step+1,w-12,step-2,"停用客流",false,() -> publish(false));
+            return;
         }
         if (worldView()) {
             number(g, "高度", ""+draft.floorOffset(), draft.floorOffset(), -128, 128, v -> change(draft.floor(v)));
@@ -437,7 +469,7 @@ public final class CrewScreen extends Screen {
         text(g, info, 9, end+6, error ? ALERT : GREEN);
         String origin = "原点  "+anchor.toShortString();
         text(g, origin, width-font.width(origin)-9, end+6, SECONDARY);
-        String keys = "Shift 加速调节    拖入草稿    Ctrl + S 保存";
+        String keys = tab==2 ? "站内地面设原点    V 切换视角    Shift 加速调节" : "Shift 加速调节    拖入草稿    Ctrl + S 保存";
         if (width > 2*Math.max(font.width(info),font.width(origin))+font.width(keys)+32)
             text(g, keys, (width-font.width(keys))/2, end+6, SECONDARY);
     }

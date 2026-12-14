@@ -26,15 +26,16 @@ final class ModelSeats {
     private final BlockPos anchor;
     private final Object state;
     private final Method progress;
-    private final String right, left;
+    private final Map<Integer,String> doors;
+    final List<Vec3> seats;
     final Direction forward;
 
-    private ModelSeats(BlockPos pos, Object doors, String right, String left, Direction forward) throws ReflectiveOperationException {
+    private ModelSeats(BlockPos pos, Object vehicle, Map<Integer,String> doors, Direction forward, List<Vec3> seats) throws ReflectiveOperationException {
         anchor = pos.immutable();
-        state = MODEL.getField("state").get(doors);
+        state = MODEL.getField("state").get(vehicle);
         progress = state.getClass().getMethod("progress", String.class, double.class);
-        this.left = left.substring("door-".length());
-        this.right = right.substring("door-".length());
+        this.doors = doors;
+        this.seats = seats;
         this.forward = forward;
     }
 
@@ -44,9 +45,11 @@ final class ModelSeats {
         return anchor.above(3).relative(forward,10).relative(forward.getCounterClockWise());
     }
 
-    boolean open(int side, long now) {
+    boolean open(int side, boolean front, long now) {
+        String id = doors.get(side*(front ? 2 : 1));
+        if (id == null) return false;
         try {
-            return (double)progress.invoke(state, side > 0 ? left : right, (double)now) >= .995;
+            return (double)progress.invoke(state, id, (double)now) >= .995;
         } catch (ReflectiveOperationException failure) {
             return false;
         }
@@ -71,13 +74,23 @@ final class ModelSeats {
                     if (relative.distanceToSqr(expected) > .001) continue;
                     var model = MODEL.getField("model").get(vehicle);
                     var groups = (Map<?,?>)model.getClass().getField("groupNames").get(model);
-                    String left = null, right = null;
+                    var doors = new java.util.HashMap<Integer,String>();
                     for (var group : groups.entrySet()) {
-                        if ("左后乘客门".equals(group.getValue())) left = group.getKey().toString();
-                        if ("右后乘客门".equals(group.getValue())) right = group.getKey().toString();
+                        String key = group.getKey().toString();
+                        if (!key.startsWith("door-")) continue;
+                        int index = switch (String.valueOf(group.getValue())) {
+                            case "左后乘客门" -> 1;
+                            case "右后乘客门" -> -1;
+                            case "左前乘客门" -> 2;
+                            case "右前乘客门" -> -2;
+                            default -> 0;
+                        };
+                        if (index!=0) doors.put(index,key.substring(5));
                     }
-                    if (left != null && left.startsWith("door-") && right != null && right.startsWith("door-"))
-                        return new ModelSeats(pos,vehicle,right,left,forward);
+                    if (!doors.isEmpty() && seats.stream().allMatch(Vec3.class::isInstance)) {
+                        var points = seats.stream().map(v -> ((Vec3)v).subtract(Vec3.atLowerCornerOf(pos))).toList();
+                        return new ModelSeats(pos,vehicle,doors,forward,points);
+                    }
                 }
             }
         } catch (ReflectiveOperationException | LinkageError incompatible) {

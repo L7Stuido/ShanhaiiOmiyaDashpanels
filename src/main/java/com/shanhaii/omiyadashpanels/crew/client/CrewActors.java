@@ -29,6 +29,7 @@ public final class CrewActors {
     private static final float PI = (float)Math.PI;
 
     public static void register() {
+        com.shanhaii.omiyadashpanels.crew.CrowdFrame.receive = CrowdRenderer::accept;
         CrewFrame.receive = frame -> {
             var level = Minecraft.getInstance().level;
             if (level != null) samples.put(frame.body(), new Sample(level, level.getGameTime(), frame));
@@ -40,10 +41,13 @@ public final class CrewActors {
     private static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
         samples.clear();
         PassengerSkin.clear();
+        CrowdRenderer.clear();
     }
 
     private static void render(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES || samples.isEmpty()) return;
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES) return;
+        CrowdRenderer.draw(event);
+        if (samples.isEmpty()) return;
         var level = Minecraft.getInstance().level;
         if (level == null) return;
         long now = level.getGameTime();

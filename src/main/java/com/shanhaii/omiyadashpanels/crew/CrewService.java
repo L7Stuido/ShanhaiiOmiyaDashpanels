@@ -20,6 +20,7 @@ import java.util.*;
 /** Observes completed automatic commands. No train, door or seat writes. */
 public final class CrewService {
     private static final Map<ServerLevel,Map<UUID,CrewService>> ACTIVE = new WeakHashMap<>();
+    private static final Map<ServerLevel,Crowd> CROWDS = new WeakHashMap<>();
     private ModelSeats model, tail;
     private UUID action;
     private long nextLookup, point, rise, open, close, depart, board, alight;
@@ -29,21 +30,24 @@ public final class CrewService {
 
     public static void tick(ServerLevel level, Set<TrainControlModule> controllers) {
         var active = ACTIVE.computeIfAbsent(level, ignored -> new HashMap<>());
+        var crowd = CROWDS.computeIfAbsent(level, ignored -> new Crowd());
+        crowd.start(level);
         Set<UUID> seen = new HashSet<>();
         for (var controller : controllers) {
             if (!controller.automatic() || !(CouplingPanels.body(controller) instanceof ServerSubLevel body)) continue;
             var run = CabNavigation.matchingRun(level, controller);
             if (run == null || !body.getUniqueId().equals(run.vehicle) || run.step < 0
                     || run.step >= run.route.steps().size() || !seen.add(run.vehicle)) continue;
-            active.computeIfAbsent(run.vehicle, ignored -> new CrewService()).update(level, body, controller, run);
+            active.computeIfAbsent(run.vehicle, ignored -> new CrewService()).update(level, body, controller, run, crowd);
         }
         active.keySet().retainAll(seen);
+        crowd.send(level);
     }
 
-    public static void clear() { ACTIVE.clear(); }
+    public static void clear() { ACTIVE.clear(); CROWDS.clear(); }
 
     private void update(ServerLevel level, ServerSubLevel body, TrainControlModule controller,
-                        RailwayOperations.Run run) {
+                        RailwayOperations.Run run, Crowd crowd) {
         long now = level.getGameTime();
         var cab = PhysicalTraction.cab(controller);
         if (cab == null || cab.forward == null) return;
@@ -55,6 +59,8 @@ public final class CrewService {
             nextLookup = now + 40;
         }
         if (model == null) return;
+        crowd.train(level,body,model,tail,run);
+        if (crowd.managed) board = alight = 0;
         var step = run.route.steps().get(run.step);
         boolean station = step.doorSide()!=RailwayOperations.DoorSide.NONE;
         if (station && !run.actionId().equals(action) && (run.doorsOpenedAt != null
@@ -71,8 +77,8 @@ public final class CrewService {
             else if (close == 0) close = now;
             var ops = RailwayOperations.get(level.getServer());
             double seconds = (run.earliestDeparture()-ops.seconds())/Math.max(.001,ops.clockRate());
-            if (close==0 && !run.paused && !run.platformObstruction && Math.abs(run.lastSpeed)<.1
-                    && seconds > 10 && model.open(side,now)) {
+            if (!crowd.managed && close==0 && !run.paused && !run.platformObstruction && Math.abs(run.lastSpeed)<.1
+                    && seconds > 10 && model.open(side,false,now)) {
                 if (board==0 && alight==0 && (occupied & 1)==0) {
                     board = now;
                     passenger = run.actionId().hashCode();

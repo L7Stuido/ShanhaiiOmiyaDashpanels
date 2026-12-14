@@ -41,6 +41,8 @@ public record CrewFrame(UUID body, BlockPos anchor, BlockPos tail, long tick, in
     @Override public Type<CrewFrame> type() { return TYPE; }
 
     public static void register(RegisterPayloadHandlersEvent event) {
+        PlatformPlan.register(event);
+        CrowdFrame.register(event);
         event.registrar("crew_1").optional().playToClient(TYPE, CODEC,
                 (frame,ctx) -> ctx.enqueueWork(() -> receive.accept(frame)));
     }

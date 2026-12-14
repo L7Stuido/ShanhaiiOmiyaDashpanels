@@ -11,7 +11,7 @@ import net.minecraft.world.phys.Vec3;
 import java.util.*;
 
 /** Optional server-side bridge to the actual RailX platform door groups and their collision latches. */
-final class RailxPlatformDoors {
+public final class RailxPlatformDoors {
     private record Rail(UUID track,Vec3 a,Vec3 b,boolean oriented) {}
     private record Match(UUID track,RailwayOperations.DoorSide side,double distance) {}
     private RailxPlatformDoors(){}
@@ -119,7 +119,7 @@ final class RailxPlatformDoors {
         return run.platformDoorControls.keySet().stream().map(id->group(data,id)).flatMap(g->g.doors.stream()).anyMatch(d->d.motion.blocked);
     }
 
-    static boolean fullyOpen(ServerLevel level,RailwayOperations.Run run){
+    public static boolean fullyOpen(ServerLevel level,RailwayOperations.Run run){
         if(run.platformDoorControls==null || run.platformDoorControls.isEmpty())return true;
         var data=DoorData.get(level);
         for(var id:run.platformDoorControls.keySet()){

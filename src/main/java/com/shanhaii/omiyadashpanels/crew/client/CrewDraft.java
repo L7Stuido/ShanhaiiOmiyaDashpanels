@@ -61,12 +61,17 @@ record CrewDraft(int format, List<Pose> poses, List<Mark> marks, Flow flow, int 
         }
     }
 
-    record Flow(int perMinute, int capacity, int alighting, int speedTenths) {
+    record Flow(int perMinute, int capacity, int alighting, int speedTenths, Integer morning, Integer evening) {
+        Flow(int rate, int capacity, int share, int speed) {
+            this(rate,capacity,share,speed,null,null);
+        }
         Flow {
             check(perMinute, 0, 120);
             check(capacity, 1, 500);
             check(alighting, 0, 100);
             check(speedTenths, 5, 30);
+            if (morning!=null) check(morning,0,120);
+            if (evening!=null) check(evening,0,120);
         }
     }
 

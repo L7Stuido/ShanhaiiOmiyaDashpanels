@@ -1,0 +1,84 @@
+package com.shanhaii.omiyadashpanels.crew;
+
+import com.shanhaii.omiyadashpanels.operations.RailwayOperations;
+import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.network.PacketDistributor;
+
+import java.util.*;
+
+/** Server tick owner. No entities, chunk tickets or passenger AI tasks. */
+final class Crowd {
+    static final int STEP = 4;
+    private record Car(UUID body, BlockPos anchor) {}
+    private record Group(Vec3 center,List<CrowdFrame.Person> people) {}
+    private final Map<Car,CarPassengers> cars = new HashMap<>();
+    private final List<Group> visible = new ArrayList<>();
+    private final Set<UUID> watching = new HashSet<>();
+    private final List<Platform> active = new ArrayList<>();
+    private boolean configured;
+    boolean managed;
+
+    void start(ServerLevel level) {
+        if (level.getGameTime()%STEP!=0) return;
+        var book = PlatformPlan.Book.get(level);
+        managed = book.managed;
+        var platforms = book.platforms;
+        configured = !platforms.isEmpty();
+        visible.clear();
+        active.clear();
+        if (!configured) {
+            cars.clear();
+            return;
+        }
+        var ops = RailwayOperations.get(level.getServer());
+        var runs = ops.runs();
+        for (var platform : platforms.values()) {
+            if (!level.isLoaded(platform.origin) ||
+                    level.players().stream().noneMatch(player -> player.distanceToSqr(platform.origin.getCenter())<192*192)) continue;
+            platform.tick(level,ops,runs);
+            active.add(platform);
+        }
+    }
+
+    void train(ServerLevel level, ServerSubLevel body, ModelSeats lead, ModelSeats tail, RailwayOperations.Run run) {
+        long now = level.getGameTime();
+        if (!configured || now%STEP!=0) return;
+        for (var car : tail==null ? List.of(lead) : List.of(lead,tail)) {
+            var key = new Car(body.getUniqueId(),car.anchor());
+            var manifest = cars.computeIfAbsent(key,k -> new CarPassengers());
+            manifest.update(level,body,car,run,active,lead.forward,now);
+            var group = new ArrayList<CrowdFrame.Person>();
+            manifest.append(group);
+            if (!group.isEmpty()) visible.add(new Group(body.logicalPose().transformPosition(car.anchor().getCenter()),group));
+        }
+    }
+
+    void send(ServerLevel level) {
+        long now = level.getGameTime();
+        if (now%STEP!=0 || !configured && watching.isEmpty()) return;
+        cars.values().removeIf(car -> car.stale(now));
+        for (var platform : active) {
+            var origin = Vec3.atLowerCornerOf(platform.origin);
+            var people = new ArrayList<CrowdFrame.Person>();
+            for (var w : platform.people) {
+                people.add(new CrowdFrame.Person(w.id,platform.origin,w.position.subtract(origin),w.yaw,0,false));
+            }
+            if (!people.isEmpty()) visible.add(new Group(origin,people));
+        }
+        watching.removeIf(id -> level.getPlayerByUUID(id)==null);
+        for (var p : level.players()) {
+            if (!p.connection.hasChannel(CrowdFrame.TYPE)) continue;
+            var people = new ArrayList<CrowdFrame.Person>();
+            for (var group : visible) {
+                if (p.distanceToSqr(group.center)<192*192 && people.size()+group.people.size()<=4096)
+                    people.addAll(group.people);
+            }
+            if (people.isEmpty() && !watching.remove(p.getUUID())) continue;
+            if (!people.isEmpty()) watching.add(p.getUUID());
+            PacketDistributor.sendToPlayer(p,new CrowdFrame(now,people));
+        }
+    }
+}
