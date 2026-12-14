@@ -27,6 +27,8 @@ public final class InstrumentEditorMovement {
     private static final Set<InputConstants.Key> held = new HashSet<>();
 
     private static boolean overWorld(Screen screen, double x, double y) {
+        if (screen instanceof com.shanhaii.omiyadashpanels.crew.client.CrewScreen crew)
+            return crew.overWorld(x, y);
         return (screen instanceof ModuleConfigScreen || screen instanceof PanelTransformScreen
                 || screen instanceof ElectronicDisplayScreen)
                 && screen instanceof ModuleTransformGizmo.Editor editor && !editor.sorr$gizmoOverGui(x, y);
@@ -134,6 +136,7 @@ public final class InstrumentEditorMovement {
 
     @SubscribeEvent
     public static void hint(ScreenEvent.Render.Post event) {
+        if (event.getScreen() instanceof com.shanhaii.omiyadashpanels.crew.client.CrewScreen) return;
         if (!looking() && !overWorld(event.getScreen(), event.getMouseX(), event.getMouseY())) return;
         var message = Component.translatable(looking() ? "screen.reverser_addon.observe_end" : "screen.reverser_addon.observe");
         event.getGuiGraphics().drawCenteredString(Minecraft.getInstance().font, message,
