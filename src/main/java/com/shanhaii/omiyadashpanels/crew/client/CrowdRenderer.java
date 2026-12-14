@@ -16,12 +16,14 @@ import java.util.Map;
 
 final class CrowdRenderer {
     private static final Map<Integer,CrowdFrame.Person> previous = new HashMap<>();
+    private static final Map<Integer,Double> phases = new HashMap<>();
     private static CrowdFrame frame;
     private static ClientLevel level;
     private static long received;
 
     static void clear() {
         previous.clear();
+        phases.clear();
         frame = null;
         level = null;
     }
@@ -32,6 +34,13 @@ final class CrowdRenderer {
         previous.clear();
         if (level==current && frame!=null && next.tick()-frame.tick()<=8) {
             for (var p : frame.people()) previous.put(p.id(),p);
+        }
+        phases.keySet().retainAll(previous.keySet());
+        for (var p : next.people()) {
+            var last = previous.get(p.id());
+            if (last==null || !last.anchor().equals(p.anchor())) continue;
+            double distance = last.offset().distanceTo(p.offset());
+            if (distance>0) phases.merge(p.id(),distance*5,Double::sum);
         }
         frame = next;
         received = current.getGameTime();
@@ -58,8 +67,9 @@ final class CrowdRenderer {
             if (pose.m30()*pose.m30()+pose.m31()*pose.m31()+pose.m32()*pose.m32()>96*96) continue;
             float yaw = last.yaw()+blend*(float)Math.IEEEremainder(p.yaw()-last.yaw(),2*Math.PI);
             float sit = Mth.lerp(blend,last.sit(),p.sit());
-            float swing = last.offset().distanceToSqr(p.offset())<.0001 ? 0 :
-                    (float)Math.sin((frame.tick()+dt)*.4+p.id())*(1-sit);
+            double distance = last.offset().distanceTo(p.offset());
+            double phase = phases.getOrDefault(p.id(),0d) - (1-blend)*distance*5;
+            float swing = distance<.01 ? 0 : (float)Math.sin(phase)*(1-sit);
             PassengerSkin.draw(pose.rotateY(yaw),p.id(),swing,sit);
         }
     }

@@ -74,7 +74,7 @@ final class CarPassengers {
             if (Math.floorMod(r.id ^ action.hashCode(),100)>=g.platform.plan.alighting()
                     && step.action()!=RailwayOperations.Action.TERMINATE) continue;
             unloading = true;
-            if (busy(g) || !enoughTime(car,r.seat,g,seconds)) continue;
+            if (busy(g) || !enoughTime(car,r.seat,g,seconds,r.id)) continue;
             if (!g.platform.makeRoom(level,g.landing)) continue;
             begin(car,r,g,true);
         }
@@ -82,9 +82,9 @@ final class CarPassengers {
         for (var gate : gates) {
             if (!gate.platform.serves(run) || busy(gate)) continue;
             int seat = available(car,gate);
-            if (seat<0 || !enoughTime(car,seat,gate,seconds)) continue;
+            if (seat<0) continue;
             var w = gate.platform.invite(level,gate.landing);
-            if (w==null) continue;
+            if (w==null || !enoughTime(car,seat,gate,seconds,w.id)) continue;
             w.release();
             gate.platform.people.remove(w);
             var r = new Rider(w.id,seat,action);
@@ -154,10 +154,10 @@ final class CarPassengers {
         return selected;
     }
 
-    private static boolean enoughTime(ModelSeats car,int seat,Gate gate,double seconds) {
+    private static boolean enoughTime(ModelSeats car,int seat,Gate gate,double seconds,int id) {
         var delta = car.seats.get(seat).subtract(gate.sill);
         double length = Math.abs(delta.x)+Math.abs(delta.z)+2.6;
-        return seconds > 6.5+length*10/gate.platform.plan.speed();
+        return seconds > 6.5+length/gate.platform.plan.speedFor(id);
     }
 
     private static Vec3 cushion(ModelSeats car,int seat) {
@@ -172,8 +172,12 @@ final class CarPassengers {
         r.leaving = leaving;
         r.gate = g;
         r.at = leaving ? seat : g.sill;
-        if (leaving) r.path.addAll(List.of(aisle,door,g.sill));
-        else r.path.addAll(List.of(door,aisle,seat));
+        // Stay on the door centerline through the sill. Cut the two inside turns in the vestibule and row.
+        Vec3 cutIn = door.lerp(g.sill,.12);
+        Vec3 cutOut = aisle.lerp(seat,.29);
+        var route = List.of(g.sill,cutIn,door.lerp(aisle,.13),aisle.lerp(door,.09),cutOut,seat);
+        r.path.addAll(leaving ? route.reversed() : route);
+        r.path.removeFirst();
     }
 
     private static void finish(Rider r,ModelSeats car) {
@@ -191,7 +195,7 @@ final class CarPassengers {
             var g = r.gate;
             if (g==null) continue;
             if (gates.stream().noneMatch(door -> door.landing==g.landing && door.side==g.side && door.front==g.front)) {
-                if (!r.leaving && r.path.size()==3 && g.landing.occupant==null) {
+                if (!r.leaving && r.path.size()==5 && g.landing.occupant==null) {
                     g.platform.people.add(new Platform.Walker(r.id,g.landing,false));
                     it.remove();
                 } else finish(r,car);
@@ -211,17 +215,24 @@ final class CarPassengers {
                 }
                 continue;
             }
-            Vec3 delta = r.path.getFirst().subtract(r.at);
-            double stride = g.platform.plan.speed()*Crowd.STEP/200d;
-            Vec3 next = delta.length()<=stride ? r.path.getFirst() : r.at.add(delta.normalize().scale(stride));
-            boolean blocked = false;
+            walk(r,g.platform.plan.speedFor(r.id)*Crowd.STEP/20);
+        }
+    }
+
+    private void walk(Rider rider,double remaining) {
+        while (!rider.path.isEmpty() && remaining>1e-6) {
+            Vec3 target = rider.path.getFirst();
+            Vec3 delta = target.subtract(rider.at);
+            double distance = delta.length();
+            Vec3 next = distance<=remaining ? target : rider.at.add(delta.scale(remaining/distance));
             for (var other : riders.values()) {
-                if (other!=r && other.gate!=null && other.at.distanceToSqr(next)<.36) { blocked = true; break; }
+                if (other!=rider && other.gate!=null && other.at.distanceToSqr(next)<.36) return;
             }
-            if (blocked) continue;
-            r.yaw = (float)Math.atan2(delta.x,delta.z);
-            r.at = next;
-            if (r.at.equals(r.path.getFirst())) r.path.removeFirst();
+            rider.yaw = (float)Math.atan2(delta.x,delta.z);
+            rider.at = next;
+            if (distance>remaining) return;
+            rider.path.removeFirst();
+            remaining -= distance;
         }
     }
 

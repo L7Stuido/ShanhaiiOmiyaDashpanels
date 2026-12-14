@@ -2,7 +2,6 @@ package com.shanhaii.omiyadashpanels.crew;
 
 import com.shanhaii.omiyadashpanels.operations.RailwayOperations;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.phys.Vec3;
 
@@ -18,18 +17,34 @@ final class Platform {
     final List<Walker> people = new ArrayList<>();
     private final Map<BlockPos,Cell> grid = new HashMap<>();
     private final EnumMap<Kind,List<Cell>> zones = new EnumMap<>(Kind.class);
-    private final ArrayDeque<Cell> frontier = new ArrayDeque<>();
+    private final PriorityQueue<Candidate> frontier = new PriorityQueue<>(
+            Comparator.comparingInt(Candidate::estimate).thenComparingInt(Candidate::remaining));
     private int search, budget, credit;
     private final EnumSet<Kind> full = EnumSet.noneOf(Kind.class);
     private long update;
     private UUID service;
     private final Random random = new Random();
 
+    private record Candidate(Cell cell, int cost, int remaining) {
+        int estimate() { return cost + remaining; }
+    }
+
+    // A diagonal has to fit between both side cells, including their current reservations.
+    private record Move(Cell to, Cell sideX, Cell sideZ) {
+        int cost() { return sideX==null ? 1000 : 1414; }
+
+        boolean open(ServerLevel level) {
+            return to.free(level) && (sideX==null || sideX.free(level) && sideZ.free(level));
+        }
+    }
+
     static final class Cell {
         final BlockPos block;
         final Vec3 feet;
-        final List<Cell> neighbors = new ArrayList<>(4);
+        final List<Move> neighbors = new ArrayList<>(8);
         Cell parent;
+        Move incoming;
+        int cost;
         Walker occupant, destination;
         int visited;
         long checked = -1;
@@ -39,6 +54,14 @@ final class Platform {
             this.block = block;
             feet = new Vec3(block.getX()+.5,height,block.getZ()+.5);
         }
+
+        int estimate(Cell goal) {
+            int dx = Math.abs(block.getX()-goal.block.getX());
+            int dz = Math.abs(block.getZ()-goal.block.getZ());
+            return 1000*Math.max(dx,dz) + 414*Math.min(dx,dz);
+        }
+
+        boolean free(ServerLevel level) { return occupant==null && usable(level); }
 
         boolean usable(ServerLevel level) {
             long now = level.getGameTime();
@@ -56,7 +79,7 @@ final class Platform {
         final int id;
         final boolean leaving;
         Cell cell, next, goal;
-        final Deque<Cell> path = new ArrayDeque<>();
+        final Deque<Move> path = new ArrayDeque<>();
         Vec3 position;
         float yaw;
         long retry;
@@ -101,9 +124,16 @@ final class Platform {
         }
         painted.get(Kind.BLOCK).forEach(grid::remove);
         for (var c : grid.values()) {
-            for (var dir : Direction.Plane.HORIZONTAL) {
-                var neighbor = grid.get(c.block.relative(dir));
-                if (neighbor!=null) c.neighbors.add(neighbor);
+            for (int dx=-1; dx<=1; dx++) for (int dz=-1; dz<=1; dz++) {
+                var neighbor = grid.get(c.block.offset(dx,0,dz));
+                if (neighbor==null || neighbor==c) continue;
+                if (dx==0 || dz==0) {
+                    c.neighbors.add(new Move(neighbor,null,null));
+                } else {
+                    var sideX = grid.get(c.block.offset(dx,0,0));
+                    var sideZ = grid.get(c.block.offset(0,0,dz));
+                    if (sideX!=null && sideZ!=null) c.neighbors.add(new Move(neighbor,sideX,sideZ));
+                }
             }
         }
         for (var k : Kind.values()) {
@@ -112,10 +142,11 @@ final class Platform {
             if (k!=Kind.BLOCK && k!=Kind.WALK && cells.isEmpty()) throw new IllegalArgumentException("缺少生成、候车、排队或离开区");
         }
         var connected = new HashSet<Cell>();
-        frontier.add(zones.get(Kind.SPAWN).getFirst());
-        while (!frontier.isEmpty()) {
-            Cell c = frontier.remove();
-            if (connected.add(c)) frontier.addAll(c.neighbors);
+        var pending = new ArrayDeque<Cell>();
+        pending.add(zones.get(Kind.SPAWN).getFirst());
+        while (!pending.isEmpty()) {
+            Cell c = pending.remove();
+            if (connected.add(c)) for (var edge : c.neighbors) pending.add(edge.to);
         }
         if (connected.size()!=grid.size()) throw new IllegalArgumentException("请用通行区连接各区域");
     }
@@ -160,7 +191,8 @@ final class Platform {
                 credit = 0;
             }
         }
-        for (var it=people.iterator(); it.hasNext();) {
+        int resumeAt = 0;
+        for (var it=people.listIterator(); it.hasNext();) {
             var walker = it.next();
             if (walker.next==null && walker.goal==walker.cell) {
                 if (walker.leaving) {
@@ -183,8 +215,12 @@ final class Platform {
                 var destination = free(level,walker.leaving ? Kind.EXIT : Kind.WAIT);
                 if (destination!=null) walker.target(destination);
             }
+            int before = budget;
             walk(level,walker,now);
+            if (before>0 && budget==0) resumeAt = it.nextIndex();
         }
+        // Resume after the last search so blocked passengers cannot monopolize future updates.
+        if (resumeAt>0) Collections.rotate(people,-resumeAt);
     }
 
     private Cell free(ServerLevel level,Kind kind) {
@@ -200,54 +236,73 @@ final class Platform {
     }
 
     private void walk(ServerLevel level,Walker walker,long now) {
-        if (walker.next==null) {
-            if (walker.goal==null || walker.goal==walker.cell || walker.retry>now) return;
-            var step = walker.path.peekFirst();
-            if (step==null || step.occupant!=null || !step.usable(level)) {
-                if (budget<=0) return;
-                budget--;
-                if (!route(level,walker,walker.goal)) {
-                    if (walker.queued && walker.goal!=null && !zones.get(Kind.QUEUE).contains(walker.goal)) {
-                        walker.queued = false;
-                        walker.target(free(level,Kind.WAIT));
-                    }
-                    walker.retry = now+12;
-                    return;
-                }
+        double remaining = plan.speedFor(walker.id)*Crowd.STEP/20;
+        while (remaining>1e-6) {
+            if (walker.next==null && !reserveNext(level,walker,now)) return;
+            Vec3 delta = walker.next.feet.subtract(walker.position);
+            double length = delta.length();
+            walker.yaw = (float)Math.atan2(delta.x,delta.z);
+            if (length>remaining) {
+                walker.position = walker.position.add(delta.scale(remaining/length));
+                return;
             }
-            walker.next = walker.path.removeFirst();
-            walker.next.occupant = walker;
-        }
-        Vec3 delta = walker.next.feet.subtract(walker.position);
-        walker.yaw = (float)Math.atan2(delta.x,delta.z);
-        double stride = plan.speed()*Crowd.STEP/200d;
-        if (delta.length()<=stride+.001) {
             walker.cell.occupant = null;
             walker.cell = walker.next;
             walker.next = null;
             walker.position = walker.cell.feet;
-        } else walker.position = walker.position.add(delta.normalize().scale(stride));
+            remaining -= length;
+        }
+    }
+
+    private boolean reserveNext(ServerLevel level, Walker walker, long now) {
+        if (walker.goal==null || walker.goal==walker.cell || walker.retry>now) return false;
+        var step = walker.path.peekFirst();
+        if (step==null || !step.open(level)) {
+            if (budget<=0) return false;
+            budget--;
+            if (!route(level,walker,walker.goal)) {
+                if (walker.queued && !zones.get(Kind.QUEUE).contains(walker.goal)) {
+                    walker.queued = false;
+                    walker.target(free(level,Kind.WAIT));
+                }
+                walker.retry = now+12;
+                return false;
+            }
+        }
+        walker.next = walker.path.removeFirst().to;
+        walker.next.occupant = walker;
+        return true;
     }
 
     private boolean route(ServerLevel level,Walker walker,Cell dest) {
         walker.path.clear();
         frontier.clear();
         walker.cell.visited = ++search;
-        frontier.add(walker.cell);
+        walker.cell.cost = 0;
+        var closest = new Candidate(walker.cell,0,walker.cell.estimate(dest));
+        frontier.add(closest);
         while (!frontier.isEmpty()) {
-            var cell = frontier.remove();
-            if (cell==dest) {
-                for (Cell p=dest; p!=walker.cell; p=p.parent) walker.path.addFirst(p);
-                return true;
-            }
-            for (var next : cell.neighbors) {
-                if (next.visited==search || next.occupant!=null || !next.usable(level)) continue;
+            var current = frontier.remove();
+            var cell = current.cell;
+            if (current.cost!=cell.cost) continue;
+            if (current.remaining<closest.remaining) closest = current;
+            if (cell==dest) break;
+            for (var move : cell.neighbors) {
+                var next = move.to;
+                int cost = cell.cost+move.cost();
+                if (next.visited==search && next.cost<=cost || !move.open(level)) continue;
                 next.visited = search;
+                next.cost = cost;
                 next.parent = cell;
-                frontier.add(next);
+                next.incoming = move;
+                frontier.add(new Candidate(next,cost,next.estimate(dest)));
             }
         }
-        return false;
+        // Advance toward an assigned goal while waiting for a gap in a crowd.
+        // A new door invitation still requires a complete route to the landing.
+        if (closest.cell==walker.cell || closest.cell!=dest && walker.goal!=dest) return false;
+        for (Cell p=closest.cell; p!=walker.cell; p=p.parent) walker.path.addFirst(p.incoming);
+        return true;
     }
 
     Cell landing(ServerLevel level, Vec3 door) {

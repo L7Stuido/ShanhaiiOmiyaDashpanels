@@ -144,10 +144,11 @@ public final class CrewActors {
 
     private static void passenger(Matrix4f base, CrewFrame frame, int side, double tick) {
         boolean leaving = frame.alight()!=0;
-        double t = leaving ? 114-(tick-frame.alight()) : tick-frame.board();
+        double pace = com.shanhaii.omiyadashpanels.crew.PlatformPlan.pace(frame.passenger());
+        double t = leaving ? 114-(tick-frame.alight())*pace : (tick-frame.board())*pace;
         if (t < 0) return;
-        float crossing = (float)Math.clamp(t/48,0,1);
-        float aisle = (float)Math.clamp((t-48)/44,0,1);
+        float crossing = (float)Math.clamp(t/51,0,1);
+        float aisle = (float)Math.clamp((t-45)/50,0,1);
         float row = ramp(t-92,12);
         float sit = ramp(t-104,10);
         float x = side*4.25f*(1-crossing)+.7578125f*row;

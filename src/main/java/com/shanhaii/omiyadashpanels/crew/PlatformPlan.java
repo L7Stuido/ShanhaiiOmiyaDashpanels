@@ -39,6 +39,15 @@ public record PlatformPlan(int floor, int rate, int capacity, int alighting, int
         if (cells>8192) throw new IllegalArgumentException("站台区域合计最多 8192 格");
     }
 
+    /** Passenger IDs are random. Keep the same pace factor across doors and station changes. */
+    public static double pace(int passenger) {
+        return .8 + .4 * Integer.toUnsignedLong(passenger) / 4294967295d;
+    }
+
+    double speedFor(int passenger) {
+        return speed / 10d * pace(passenger);
+    }
+
     int rateAt(double seconds) {
         int hour = Math.floorMod((long)(seconds/3600),24);
         if (hour>=7 && hour<9) return morning;
