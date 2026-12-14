@@ -21,7 +21,11 @@ import java.util.*;
 public record PlatformPlan(int floor, int rate, int capacity, int alighting, int speed,
                            int morning, int evening, List<Area> areas) {
     public enum Kind { SPAWN, WAIT, QUEUE, WALK, BLOCK, EXIT }
-    public record Area(Kind kind, int x, int z, int endX, int endZ) {}
+    public record Area(Kind kind, int x, int z, int endX, int endZ) {
+        public Area {
+            if (kind==Kind.QUEUE) kind = Kind.WALK;
+        }
+    }
     private static final Gson JSON = new Gson();
     private static final int LIMIT = 28000;
 

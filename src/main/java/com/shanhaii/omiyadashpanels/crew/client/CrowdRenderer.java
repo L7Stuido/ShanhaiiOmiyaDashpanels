@@ -64,13 +64,20 @@ final class CrowdRenderer {
             if (last==null || !last.anchor().equals(p.anchor())) last = p;
             Vec3 point = last.offset().lerp(p.offset(),blend);
             var pose = new Matrix4f(origin).translate((float)point.x,(float)point.y,(float)point.z);
-            if (pose.m30()*pose.m30()+pose.m31()*pose.m31()+pose.m32()*pose.m32()>96*96) continue;
+            float range = pose.m30()*pose.m30()+pose.m31()*pose.m31()+pose.m32()*pose.m32();
+            if (range>96*96) continue;
             float yaw = last.yaw()+blend*(float)Math.IEEEremainder(p.yaw()-last.yaw(),2*Math.PI);
             float sit = Mth.lerp(blend,last.sit(),p.sit());
+            pose.rotateY(yaw);
+            if (range>=32*32) {
+                PassengerSkin.distant(pose,p.id(),sit);
+                continue;
+            }
             double distance = last.offset().distanceTo(p.offset());
             double phase = phases.getOrDefault(p.id(),0d) - (1-blend)*distance*5;
             float swing = distance<.01 ? 0 : (float)Math.sin(phase)*(1-sit);
-            PassengerSkin.draw(pose.rotateY(yaw),p.id(),swing,sit);
+            PassengerSkin.draw(pose,p.id(),swing,sit);
         }
+        PassengerSkin.flush();
     }
 }

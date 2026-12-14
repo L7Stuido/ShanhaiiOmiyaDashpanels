@@ -21,8 +21,12 @@ final class Platform {
             Comparator.comparingInt(Candidate::estimate).thenComparingInt(Candidate::remaining));
     private int search, budget, credit;
     private final EnumSet<Kind> full = EnumSet.noneOf(Kind.class);
-    private long update;
-    private UUID service;
+    private record Opening(double time, double length) {
+        boolean reachable(double distance, double speed) {
+            return distance+length < time*speed;
+        }
+    }
+    private final Map<Cell,Opening> boarding = new LinkedHashMap<>();
     private final Random random = new Random();
 
     private record Candidate(Cell cell, int cost, int remaining) {
@@ -83,7 +87,7 @@ final class Platform {
         Vec3 position;
         float yaw;
         long retry;
-        boolean queued;
+        boolean headingToDoor;
 
         Walker(int id, Cell start, boolean leaving) {
             this.id = id;
@@ -139,7 +143,7 @@ final class Platform {
         for (var k : Kind.values()) {
             var cells = painted.get(k).stream().map(grid::get).filter(Objects::nonNull).toList();
             zones.put(k,cells);
-            if (k!=Kind.BLOCK && k!=Kind.WALK && cells.isEmpty()) throw new IllegalArgumentException("缺少生成、候车、排队或离开区");
+            if ((k==Kind.SPAWN || k==Kind.WAIT || k==Kind.EXIT) && cells.isEmpty()) throw new IllegalArgumentException("缺少生成、候车或离开区");
         }
         var connected = new HashSet<Cell>();
         var pending = new ArrayDeque<Cell>();
@@ -151,34 +155,9 @@ final class Platform {
         if (connected.size()!=grid.size()) throw new IllegalArgumentException("请用通行区连接各区域");
     }
 
-    // Only route to a passenger stop on an active train. A through train never takes a queue.
-    private UUID nextService(Collection<RailwayOperations.Run> runs) {
-        long best = Long.MAX_VALUE;
-        UUID selected = null;
-        for (var run : runs) {
-            if (run.vehicle==null || run.step<0 || run.paused && run.doorsOpenedAt==null) continue;
-            for (int i=run.step; i<run.route.steps().size(); i++) {
-                var stop = run.route.steps().get(i);
-                if (!station.equals(stop.stationId()) || stop.doorSide()==RailwayOperations.DoorSide.NONE) continue;
-                long arrival = run.departure+run.cycleOffset+stop.offsetSeconds();
-                if (arrival<best) {
-                    best = arrival;
-                    selected = run.id;
-                }
-                break;
-            }
-        }
-        return selected;
-    }
-
-    boolean serves(RailwayOperations.Run run) { return run.id.equals(service); }
-
-    void tick(ServerLevel level, RailwayOperations ops, Collection<RailwayOperations.Run> runs) {
+    void tick(ServerLevel level, RailwayOperations ops) {
         long now = level.getGameTime();
-        if (now>=update) {
-            service = nextService(runs);
-            update = now+20;
-        }
+        boarding.clear();
         budget = 8;
         full.clear();
         credit = Math.min(1200,credit + Crowd.STEP*plan.rateAt(ops.seconds()));
@@ -194,22 +173,10 @@ final class Platform {
         int resumeAt = 0;
         for (var it=people.listIterator(); it.hasNext();) {
             var walker = it.next();
-            if (walker.next==null && walker.goal==walker.cell) {
-                if (walker.leaving) {
-                    walker.release();
-                    it.remove();
-                    continue;
-                }
-                if (walker.queued && service==null) {
-                    walker.target(free(level,Kind.WAIT));
-                    walker.queued = false;
-                } else if (!walker.queued && service!=null) {
-                    var queue = free(level,Kind.QUEUE);
-                    if (queue!=null) {
-                        walker.target(queue);
-                        walker.queued = true;
-                    }
-                }
+            if (walker.leaving && walker.next==null && walker.goal==walker.cell) {
+                walker.release();
+                it.remove();
+                continue;
             }
             if (walker.goal==null) {
                 var destination = free(level,walker.leaving ? Kind.EXIT : Kind.WAIT);
@@ -261,8 +228,8 @@ final class Platform {
             if (budget<=0) return false;
             budget--;
             if (!route(level,walker,walker.goal)) {
-                if (walker.queued && !zones.get(Kind.QUEUE).contains(walker.goal)) {
-                    walker.queued = false;
+                if (walker.headingToDoor) {
+                    walker.headingToDoor = false;
                     walker.target(free(level,Kind.WAIT));
                 }
                 walker.retry = now+12;
@@ -328,37 +295,64 @@ final class Platform {
         if (!blocker.leaving && blocker.next==null && blocker.goal==landing) {
             var wait = free(level,Kind.WAIT);
             if (wait!=null) {
-                blocker.queued = false;
+                blocker.headingToDoor = false;
                 blocker.target(wait);
             }
         }
         return false;
     }
 
-    Walker invite(ServerLevel level, Cell landing) {
-        if (landing.occupant!=null) {
-            var at = landing.occupant;
-            if (at.queued && at.goal==landing && at.cell==landing && at.next==null) return at;
+    Walker invite(Cell landing, double time, double length) {
+        var opening = new Opening(time,length);
+        Walker at = landing.occupant;
+        if (at!=null && !at.leaving && at.next==null && at.cell==landing && at.goal==landing) {
+            if (opening.reachable(0,plan.speedFor(at.id))) return at;
             return null;
         }
-        if (landing.destination!=null || budget==0) return null;
-        Walker choice = null;
-        double nearest = Double.MAX_VALUE;
+        boarding.put(landing,opening);
+        return null;
+    }
+
+    // All cars report their actual openings first. Assign the nearest reachable pair, then
+    // remove both from this round. A door holds at most one incoming passenger.
+    void assignDoors(ServerLevel level) {
         for (var w : people) {
-            if (!w.queued || w.next!=null || w.cell!=w.goal) continue;
-            double d = w.position.distanceToSqr(landing.feet);
-            if (d<nearest) { nearest = d; choice = w; }
-        }
-        if (choice!=null) {
-            budget--;
-            if (route(level,choice,landing)) {
-                if (choice.goal!=null) choice.goal.destination = null;
-                choice.goal = landing;
-                landing.destination = choice;
-                choice.retry = 0;
+            if (!w.headingToDoor) continue;
+            var opening = boarding.get(w.goal);
+            if (opening==null || !opening.reachable(w.position.distanceTo(w.goal.feet),plan.speedFor(w.id))) {
+                w.headingToDoor = false;
+                w.target(free(level,Kind.WAIT));
             }
         }
-        return null;
+        if (boarding.isEmpty() || budget<=0) return;
+        boarding.keySet().removeIf(cell -> cell.occupant!=null || cell.destination!=null);
+        while (budget>0 && !boarding.isEmpty()) {
+            Cell landing = null;
+            Walker choice = null;
+            double nearest = Double.MAX_VALUE;
+            for (var entry : boarding.entrySet()) {
+                Cell cell = entry.getKey();
+                for (var w : people) {
+                    if (w.leaving || w.headingToDoor || w.next!=null || w.cell!=w.goal || w.retry>level.getGameTime()) continue;
+                    double distance = w.position.distanceTo(cell.feet);
+                    if (distance>=nearest || !entry.getValue().reachable(distance,plan.speedFor(w.id))) continue;
+                    choice = w;
+                    landing = cell;
+                    nearest = distance;
+                }
+            }
+            if (choice==null) return;
+            budget--;
+            if (!route(level,choice,landing)) {
+                choice.retry = level.getGameTime()+12;
+                continue;
+            }
+            choice.goal.destination = null;
+            choice.goal = landing;
+            choice.headingToDoor = true;
+            landing.destination = choice;
+            boarding.remove(landing);
+        }
     }
 
     void exit(int id, Cell cell) {

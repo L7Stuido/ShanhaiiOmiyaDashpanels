@@ -31,6 +31,7 @@ import java.util.List;
 import java.util.function.IntConsumer;
 
 import com.shanhaii.omiyadashpanels.crew.PlatformPlan;
+import com.shanhaii.omiyadashpanels.crew.CabinPlan;
 import static com.shanhaii.omiyadashpanels.crew.client.CrewDraft.*;
 
 @EventBusSubscriber(modid = ReverserAddon.MOD_ID, value = Dist.CLIENT)
@@ -273,7 +274,7 @@ public final class CrewScreen extends Screen {
             }
         } else {
             for (Tool type : Tool.values()) {
-                if (type.area() != (tab == 2)) continue;
+                if (type==Tool.QUEUE || type.area() != (tab == 2)) continue;
                 button(g, 6, y, left-12, h-1, type.label, tool == type, () -> tool = type);
                 g.fill(11, y+h/2-3, 16, y+h/2+2, type.color);
                 y += h;
@@ -328,6 +329,27 @@ public final class CrewScreen extends Screen {
         button(g, right+6, row+step+1, width-right-12, step-2, "重置坐姿", false, () -> editPose(Pose.initial(role)));
     }
 
+    private List<CabinPlan.Point> points(Tool type) {
+        return draft.marks().stream().filter(m -> m.tool()==type)
+                .map(m -> new CabinPlan.Point(m.x()*16+m.offsetX(),m.z()*16+m.offsetZ())).toList();
+    }
+
+    private void publishCabin(boolean enabled) {
+        var connection = Minecraft.getInstance().getConnection();
+        if (connection==null || !connection.hasChannel(CabinPlan.Apply.TYPE)) {
+            message("服务器未启用车厢路线",true);
+            return;
+        }
+        try {
+            var plan = enabled ? new CabinPlan(draft.floorOffset(),points(Tool.AISLE),points(Tool.DOOR),
+                    points(Tool.SEAT),points(Tool.STAND)) : null;
+            net.neoforged.neoforge.network.PacketDistributor.sendToServer(CabinPlan.Apply.of(anchor,plan));
+            message("已提交，请查看服务器消息",false);
+        } catch (IllegalArgumentException invalid) {
+            message(invalid.getMessage(),true);
+        }
+    }
+
     private void publish(boolean enabled) {
         var connection = Minecraft.getInstance().getConnection();
         if (connection==null || !connection.hasChannel(PlatformPlan.Apply.TYPE)) {
@@ -335,7 +357,7 @@ public final class CrewScreen extends Screen {
             return;
         }
         if (enabled && draft.marks().stream().noneMatch(m -> m.tool()==Tool.SPAWN)) {
-            message("请在站内绘制生成区、候车区、排队区和离开区",true);
+            message("请在站内绘制生成区、候车区和离开区",true);
             return;
         }
         try {
@@ -371,7 +393,10 @@ public final class CrewScreen extends Screen {
             button(g,right+6,row+step+1,w-12,step-2,"停用客流",false,() -> publish(false));
             return;
         }
+        button(g,right+6,end-48,w-12,20,"应用到车厢",true,() -> publishCabin(true));
+        button(g,right+6,end-25,w-12,20,"恢复默认路线",false,() -> publishCabin(false));
         if (worldView()) {
+            step = Math.clamp((end-row-138)/3,14,28);
             number(g, "高度", ""+draft.floorOffset(), draft.floorOffset(), -128, 128, v -> change(draft.floor(v)));
             text(g, "单位 1/16 格", right+8, row+4, SECONDARY);
             text(g, "右键观察 + WASD", right+8, row+18, SECONDARY);

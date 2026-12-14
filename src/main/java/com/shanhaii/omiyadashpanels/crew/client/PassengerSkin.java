@@ -20,27 +20,37 @@ import java.util.List;
 final class PassengerSkin {
     private static final List<ResourceLocation> textures = new ArrayList<>();
     private static PlayerModel<?> model;
+    private static PassengerSprites sprites;
 
     static void clear() {
         var manager = Minecraft.getInstance().getTextureManager();
         textures.forEach(manager::release);
         textures.clear();
+        if (sprites!=null) sprites.close();
+        sprites = null;
         model = null;
     }
 
     private static void load(Minecraft client) {
         model = new PlayerModel<>(client.getEntityModels().bakeLayer(ModelLayers.PLAYER), false);
         model.young = false;
+        sprites = new PassengerSprites();
+        loadSkins(client);
+        sprites.upload(textures.isEmpty());
+    }
+
+    private static void loadSkins(Minecraft client) {
         var folder = client.gameDirectory.toPath().resolve("omiya_crew/skins");
         if (!Files.isDirectory(folder)) return;
         try (var files = Files.list(folder)) {
-            for (var path : files.filter(p -> p.toString().endsWith(".png")).sorted().limit(64).toList()) {
+            for (var path : files.filter(p -> p.toString().endsWith(".png")).sorted().limit(PassengerSprites.MAX_SKINS).toList()) {
                 try (var stream = Files.newInputStream(path)) {
                     var image = NativeImage.read(stream);
                     if (image.getWidth()!=64 || image.getHeight()!=64) {
                         image.close();
                         continue;
                     }
+                    sprites.add(textures.size(),image);
                     textures.add(client.getTextureManager().register("omiya_guest",new DynamicTexture(image)));
                 } catch (IOException ignored) {
                     // A broken user skin should not disable the remaining choices.
@@ -49,6 +59,16 @@ final class PassengerSkin {
         } catch (IOException ignored) {
             // The uniform fallback remains available without a skin folder.
         }
+    }
+
+    static void distant(Matrix4f pose, int choice, float sit) {
+        if (model==null) load(Minecraft.getInstance());
+        int row = textures.isEmpty() ? 0 : Math.floorMod(choice,textures.size());
+        sprites.draw(pose,row,sit);
+    }
+
+    static void flush() {
+        if (sprites!=null) sprites.flush();
     }
 
     static void draw(Matrix4f matrix, int choice, float swing, float sit) {

@@ -42,6 +42,7 @@ public record CrewFrame(UUID body, BlockPos anchor, BlockPos tail, long tick, in
 
     public static void register(RegisterPayloadHandlersEvent event) {
         PlatformPlan.register(event);
+        CabinPlan.register(event);
         CrowdFrame.register(event);
         event.registrar("crew_1").optional().playToClient(TYPE, CODEC,
                 (frame,ctx) -> ctx.enqueueWork(() -> receive.accept(frame)));

@@ -3,6 +3,7 @@ package com.shanhaii.omiyadashpanels.crew;
 import com.shanhaii.omiyadashpanels.operations.RailwayOperations;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.network.PacketDistributor;
@@ -34,22 +35,21 @@ final class Crowd {
             return;
         }
         var ops = RailwayOperations.get(level.getServer());
-        var runs = ops.runs();
         for (var platform : platforms.values()) {
             if (!level.isLoaded(platform.origin) ||
                     level.players().stream().noneMatch(player -> player.distanceToSqr(platform.origin.getCenter())<192*192)) continue;
-            platform.tick(level,ops,runs);
+            platform.tick(level,ops);
             active.add(platform);
         }
     }
 
-    void train(ServerLevel level, ServerSubLevel body, ModelSeats lead, ModelSeats tail, RailwayOperations.Run run) {
+    void train(ServerLevel level, ServerSubLevel body, List<ModelSeats> models, Direction forward, RailwayOperations.Run run) {
         long now = level.getGameTime();
         if (!configured || now%STEP!=0) return;
-        for (var car : tail==null ? List.of(lead) : List.of(lead,tail)) {
+        for (var car : models) {
             var key = new Car(body.getUniqueId(),car.anchor());
             var manifest = cars.computeIfAbsent(key,k -> new CarPassengers());
-            manifest.update(level,body,car,run,active,lead.forward,now);
+            manifest.update(level,body,car,run,active,forward,now);
             var group = new ArrayList<CrowdFrame.Person>();
             manifest.append(group);
             if (!group.isEmpty()) visible.add(new Group(body.logicalPose().transformPosition(car.anchor().getCenter()),group));
@@ -61,6 +61,7 @@ final class Crowd {
         if (now%STEP!=0 || !configured && watching.isEmpty()) return;
         cars.values().removeIf(car -> car.stale(now));
         for (var platform : active) {
+            platform.assignDoors(level);
             var origin = Vec3.atLowerCornerOf(platform.origin);
             var people = new ArrayList<CrowdFrame.Person>();
             for (var w : platform.people) {

@@ -21,7 +21,14 @@ import java.util.*;
 public final class CrewService {
     private static final Map<ServerLevel,Map<UUID,CrewService>> ACTIVE = new WeakHashMap<>();
     private static final Map<ServerLevel,Crowd> CROWDS = new WeakHashMap<>();
+    private List<ModelSeats> cars = List.of();
     private ModelSeats model, tail;
+    private Direction facingCab;
+
+    static void refreshModels(ServerLevel level) {
+        var services = ACTIVE.get(level);
+        if (services!=null) services.values().forEach(s -> s.nextLookup = 0);
+    }
     private UUID action;
     private long nextLookup, point, rise, open, close, depart, board, alight;
     private int side, passenger, occupied;
@@ -53,13 +60,15 @@ public final class CrewService {
         if (cab == null || cab.forward == null) return;
         int facing = run.automaticDirection < 0 ? -1 : 1;
         var forward = facing > 0 ? cab.forward : cab.forward.getOpposite();
-        if (now >= nextLookup || model != null && model.forward != forward) {
-            model = ModelSeats.find(level,body,forward);
-            tail = ModelSeats.find(level,body,forward.getOpposite());
+        if (now >= nextLookup || facingCab != forward) {
+            cars = ModelSeats.find(level,body);
+            facingCab = forward;
+            model = cars.stream().filter(c -> c.forward==forward).findFirst().orElse(null);
+            tail = cars.stream().filter(c -> c.forward==forward.getOpposite()).findFirst().orElse(null);
             nextLookup = now + 40;
         }
+        crowd.train(level,body,cars,forward,run);
         if (model == null) return;
-        crowd.train(level,body,model,tail,run);
         if (crowd.managed) board = alight = 0;
         var step = run.route.steps().get(run.step);
         boolean station = step.doorSide()!=RailwayOperations.DoorSide.NONE;
@@ -78,7 +87,7 @@ public final class CrewService {
             var ops = RailwayOperations.get(level.getServer());
             double seconds = (run.earliestDeparture()-ops.seconds())/Math.max(.001,ops.clockRate());
             if (!crowd.managed && close==0 && !run.paused && !run.platformObstruction && Math.abs(run.lastSpeed)<.1
-                    && seconds > 10 && model.open(side,false,now)) {
+                    && seconds > 10 && model.rearDoorOpen(side,now)) {
                 if (board==0 && alight==0 && (occupied & 1)==0) {
                     board = now;
                     passenger = run.actionId().hashCode();

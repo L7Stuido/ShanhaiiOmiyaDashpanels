@@ -81,6 +81,7 @@ record CrewDraft(int format, List<Pose> poses, List<Mark> marks, Flow flow, int 
         }
         Mark {
             Objects.requireNonNull(tool);
+            if (tool==Tool.QUEUE) tool=Tool.WALK;
             check(x, -512, 512);
             check(z, -512, 512);
             check(endX, x, 512);
