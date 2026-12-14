@@ -1,5 +1,6 @@
 package com.shanhaii.omiyadashpanels.crew.client;
 
+import com.shanhaii.omiyadashpanels.crew.CabinPlan.Pose;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.gui.GuiGraphics;

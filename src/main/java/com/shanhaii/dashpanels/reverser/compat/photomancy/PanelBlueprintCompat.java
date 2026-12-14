@@ -3,6 +3,7 @@ package com.shanhaii.dashpanels.reverser.compat.photomancy;
 import com.shanhaii.dashpanels.reverser.content.*;
 import com.shanhaii.omiyadashpanels.api.TelemetryNetworkSavedData;
 import com.shanhaii.omiyadashpanels.cab.CabBindings;
+import com.shanhaii.omiyadashpanels.crew.CabinPlan;
 import dev.rew1nd.sableschematicapi.api.blueprint.*;
 import moth.boxxed.panels.api.panel.AbstractPanelBlock;
 import moth.boxxed.panels.api.panel.AbstractPanelBlockEntity;
@@ -141,14 +142,22 @@ public final class PanelBlueprintCompat implements SableBlueprintEvent, SableBlu
         data.putInt("schema", 2);
         Map<UUID, CompoundTag> sockets = new HashMap<>();
         Set<BlueprintBlockRef> selected = new HashSet<>();
+        ListTag cabins = new ListTag();
         for (var block : session.savedBlocks().blocks()) {
             selected.add(block.ref());
+            String layout = CabinPlan.capture(block.blockEntity());
+            if (!layout.isEmpty()) {
+                var cabin = writeRef(block.ref());
+                cabin.putString("layout",layout);
+                cabins.add(cabin);
+            }
             if (block.blockEntity() instanceof AbstractPanelBlockEntity panel)
                 for (var module : panel.getModules().values()) if (module instanceof CouplingSocketModule socket)
                     for (var port : socket.ports()) {
                         CompoundTag ref = writeRef(block.ref()); ref.putUUID("socket", port.socketId()); sockets.put(port.socketId(), ref);
                     }
         }
+        if (!cabins.isEmpty()) data.put("passenger_cabins",cabins);
         ListTag cables = new ListTag(); int external = 0;
         for (var link : CouplingNetworkSavedData.links(session.level())) {
             var a = sockets.get(link.first().socketId()); var b = sockets.get(link.second().socketId());
@@ -217,6 +226,24 @@ public final class PanelBlueprintCompat implements SableBlueprintEvent, SableBlu
             // when a legacy tag did not match a known discriminator.
             for (var module : panel.getModules().values())
                 if (module instanceof TrainControlModule controller) controller.resetAfterBlueprintPlacement();
+        }
+        // Resolve only model parents present in this placement. All route points remain car-local.
+        var placedCabins = new HashMap<BlueprintBlockRef,net.minecraft.world.level.block.entity.BlockEntity>();
+        if (data.contains("passenger_cabins",Tag.TAG_LIST)) {
+            for (var block : session.placedBlocks().blocks()) {
+                if (CabinPlan.isWorkshop(block.blockEntity())) placedCabins.put(block.ref(),block.blockEntity());
+            }
+        }
+        for (Tag value : data.getList("passenger_cabins", Tag.TAG_COMPOUND)) {
+            var entry = (CompoundTag)value;
+            if (!entry.contains("body",Tag.TAG_INT) || !entry.contains("pos",Tag.TAG_LONG)) continue;
+            var owner = placedCabins.get(readRef(entry));
+            if (owner==null) continue;
+            try {
+                CabinPlan.restore(owner,entry.getString("layout"));
+            } catch (IllegalArgumentException | com.google.gson.JsonParseException invalid) {
+                LOG.warn("Could not restore passenger layout at {}",owner.getBlockPos(),invalid);
+            }
         }
         int restored = 0, failed = 0;
         for (Tag value : data.getList("cables", Tag.TAG_COMPOUND)) {

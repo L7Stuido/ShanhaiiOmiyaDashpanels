@@ -30,6 +30,9 @@ public final class CrewActors {
 
     public static void register() {
         com.shanhaii.omiyadashpanels.crew.CrowdFrame.receive = CrowdRenderer::accept;
+        com.shanhaii.omiyadashpanels.crew.CabinPlan.Snapshot.receive = packet -> {
+            if (Minecraft.getInstance().screen instanceof CrewScreen screen) screen.receiveCabin(packet);
+        };
         CrewFrame.receive = frame -> {
             var level = Minecraft.getInstance().level;
             if (level != null) samples.put(frame.body(), new Sample(level, level.getGameTime(), frame));

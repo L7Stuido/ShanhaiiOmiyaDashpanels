@@ -16,11 +16,36 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 
 import java.util.List;
 
+import java.util.function.Consumer;
+
 /** Car-local passenger routes are saved on the Workshop model's parent block. */
-public record CabinPlan(int floor, List<Point> aisle, List<Point> doors, List<Point> seats, List<Point> stands) {
+public record CabinPlan(int floor, List<Point> aisle, List<Point> doors, List<Point> seats, List<Point> stands,
+                        Editor editor) {
     private static final Gson JSON = new Gson();
     private static final String KEY = "OmiyaPassengerLayout";
     private static final int LIMIT = 28000;
+
+    public record Pose(int lateral, int height, int forward, int yaw, int lean, int legs, boolean slim) {
+        public Pose {
+            if (lateral < -32 || lateral > 32 || height < -32 || height > 32 || forward < -32 || forward > 32
+                    || yaw < -180 || yaw > 180 || lean < -20 || lean > 40 || legs < 30 || legs > 100)
+                throw new IllegalArgumentException("乘务坐姿超出范围");
+        }
+    }
+
+    public enum Kind { AISLE, DOOR, SEAT, STAND, DUTY, WINDOW }
+
+    // Older layouts omit the editor fields. The order selects the first passenger trial route.
+    public record Editor(List<Pose> poses, List<Point> duty, List<Point> windows, List<Kind> order, int speed) {
+        public Editor {
+            poses = List.copyOf(poses);
+            duty = List.copyOf(duty);
+            windows = List.copyOf(windows);
+            order = List.copyOf(order);
+            if (poses.size()!=3 || order.size()>1024 || speed<5 || speed>30)
+                throw new IllegalArgumentException("车厢编辑参数无效");
+        }
+    }
 
     public record Point(int x, int z) {
         public Point {
@@ -29,11 +54,22 @@ public record CabinPlan(int floor, List<Point> aisle, List<Point> doors, List<Po
         }
     }
 
+    public CabinPlan(int floor,List<Point> aisle,List<Point> doors,List<Point> seats,List<Point> stands) {
+        this(floor,aisle,doors,seats,stands,null);
+    }
+
     public CabinPlan {
         aisle = List.copyOf(aisle);
         doors = List.copyOf(doors);
         seats = List.copyOf(seats);
         stands = List.copyOf(stands);
+        if (editor!=null) {
+            int[] counts = {aisle.size(),doors.size(),seats.size(),stands.size(),editor.duty.size(),editor.windows.size()};
+            for (Kind kind : editor.order) {
+                if (--counts[kind.ordinal()]<0) throw new IllegalArgumentException("标记顺序无效");
+            }
+            for (int count : counts) if (count!=0) throw new IllegalArgumentException("车厢标记不完整");
+        }
         if (aisle.isEmpty() || doors.isEmpty() || seats.isEmpty() && stands.isEmpty())
             throw new IllegalArgumentException("请标记客门、过道以及座位入口或站立点");
         if (floor < -128 || floor > 128 || doors.size()>64 || aisle.size()>256 || seats.size()+stands.size()>512)
@@ -44,9 +80,64 @@ public record CabinPlan(int floor, List<Point> aisle, List<Point> doors, List<Po
         return new Vec3(.5 + point.x/16d, 1 + floor/16d, .5 + point.z/16d);
     }
 
+    private String encoded() {
+        String json = JSON.toJson(this);
+        if (json.length()>LIMIT) throw new IllegalArgumentException("车厢配置过大");
+        return json;
+    }
+
+    private static CabinPlan decode(String json) {
+        if (json.length()>LIMIT) throw new IllegalArgumentException("车厢配置过大");
+        var plan = JSON.fromJson(json,CabinPlan.class);
+        if (plan==null) throw new IllegalArgumentException("车厢路线为空");
+        return plan;
+    }
+
     static CabinPlan read(BlockEntity owner) {
-        String json = owner.getPersistentData().getString(KEY);
-        return json.isEmpty() ? null : JSON.fromJson(json,CabinPlan.class);
+        String json = capture(owner);
+        return json.isEmpty() ? null : decode(json);
+    }
+
+    public static boolean isWorkshop(BlockEntity owner) {
+        return owner!=null && owner.getClass().getName().endsWith(".SkinnableBlockEntity");
+    }
+
+    public static String capture(BlockEntity owner) {
+        if (!isWorkshop(owner)) return "";
+        return owner.getPersistentData().getString(KEY);
+    }
+
+    public static void restore(BlockEntity owner,String json) {
+        if (!isWorkshop(owner)) throw new IllegalArgumentException("缺少工坊车体");
+        owner.getPersistentData().putString(KEY,decode(json).encoded());
+        owner.setChanged();
+    }
+
+    private static boolean nearby(ServerPlayer player,BlockPos anchor) {
+        var level = player.serverLevel();
+        if (!player.hasPermissions(2) || !level.isLoaded(anchor)) return false;
+        Vec3 center = anchor.getCenter();
+        if (SableCompanion.INSTANCE.getContaining(level,anchor) instanceof ServerSubLevel body)
+            center = body.logicalPose().transformPosition(center);
+        return player.distanceToSqr(center)<=64*64;
+    }
+
+    public record Query(BlockPos anchor,long request) implements CustomPacketPayload {
+        public static final Type<Query> TYPE = new Type<>(ReverserAddon.path("read_cabin"));
+        private static final StreamCodec<RegistryFriendlyByteBuf,Query> CODEC = StreamCodec.of(
+                (b,p) -> { b.writeBlockPos(p.anchor); b.writeLong(p.request); },
+                b -> new Query(b.readBlockPos(),b.readLong()));
+        @Override public Type<Query> type() { return TYPE; }
+    }
+
+    public record Snapshot(BlockPos anchor,long request,String json) implements CustomPacketPayload {
+        public static final Type<Snapshot> TYPE = new Type<>(ReverserAddon.path("cabin_snapshot"));
+        private static final StreamCodec<RegistryFriendlyByteBuf,Snapshot> CODEC = StreamCodec.of(
+                (b,p) -> { b.writeBlockPos(p.anchor); b.writeLong(p.request); b.writeUtf(p.json,LIMIT); },
+                b -> new Snapshot(b.readBlockPos(),b.readLong(),b.readUtf(LIMIT)));
+        public static Consumer<Snapshot> receive = packet -> {};
+        public CabinPlan plan() { return decode(json); }
+        @Override public Type<Snapshot> type() { return TYPE; }
     }
 
     public record Apply(BlockPos anchor, String json) implements CustomPacketPayload {
@@ -56,32 +147,28 @@ public record CabinPlan(int floor, List<Point> aisle, List<Point> doors, List<Po
                 b -> new Apply(b.readBlockPos(),b.readUtf(LIMIT)));
 
         public static Apply of(BlockPos anchor, CabinPlan plan) {
-            return new Apply(anchor,plan==null ? "" : JSON.toJson(plan));
+            return new Apply(anchor,plan==null ? "" : plan.encoded());
         }
 
         @Override public Type<Apply> type() { return TYPE; }
 
         private void apply(ServerPlayer player) {
             var level = player.serverLevel();
-            Vec3 center = anchor.getCenter();
-            if (SableCompanion.INSTANCE.getContaining(level,anchor) instanceof ServerSubLevel body)
-                center = body.logicalPose().transformPosition(center);
-            if (!player.hasPermissions(2) || !level.isLoaded(anchor) || player.distanceToSqr(center)>64*64) {
+            if (!nearby(player,anchor)) {
                 player.sendSystemMessage(Component.literal("请由车厢附近的管理员应用路线"));
                 return;
             }
             try {
                 var owner = level.getBlockEntity(anchor);
-                if (owner==null || !owner.getClass().getName().endsWith(".SkinnableBlockEntity"))
+                if (!isWorkshop(owner))
                     throw new IllegalArgumentException("请用扳手点选时装工坊车体");
                 if (json.isEmpty()) {
                     owner.getPersistentData().remove(KEY);
                     player.sendSystemMessage(Component.literal("已恢复车厢默认路线"));
                 } else {
-                    var plan = JSON.fromJson(json,CabinPlan.class);
-                    if (plan==null) throw new IllegalArgumentException("车厢路线为空");
+                    var plan = decode(json);
                     var car = ModelSeats.configured(level,owner,plan);
-                    owner.getPersistentData().putString(KEY,JSON.toJson(plan));
+                    owner.getPersistentData().putString(KEY,plan.encoded());
                     player.sendSystemMessage(Component.literal("已应用车厢路线 · 客门 "+car.doors.size()
                             +" · 座位 "+plan.seats.size()+" · 站位 "+plan.stands.size()));
                 }
@@ -96,6 +183,19 @@ public record CabinPlan(int floor, List<Point> aisle, List<Point> doors, List<Po
     }
 
     static void register(RegisterPayloadHandlersEvent event) {
+        var reader = event.registrar("cabin_read_1").optional();
+        reader.playToClient(Snapshot.TYPE,Snapshot.CODEC,
+                (p,ctx) -> ctx.enqueueWork(() -> Snapshot.receive.accept(p)));
+        reader.playToServer(Query.TYPE,Query.CODEC,(p,ctx) -> ctx.enqueueWork(() -> {
+            var player = (ServerPlayer)ctx.player();
+            if (!player.connection.hasChannel(Snapshot.TYPE)) return;
+            if (!nearby(player,p.anchor)) {
+                player.sendSystemMessage(Component.literal("请由车厢附近的管理员读取路线"));
+                return;
+            }
+            String json = capture(player.serverLevel().getBlockEntity(p.anchor));
+            if (json.length()<=LIMIT) ctx.reply(new Snapshot(p.anchor,p.request,json));
+        }));
         event.registrar("cabin_1").optional().playToServer(Apply.TYPE,Apply.CODEC,
                 (p,ctx) -> ctx.enqueueWork(() -> p.apply((ServerPlayer)ctx.player())));
     }

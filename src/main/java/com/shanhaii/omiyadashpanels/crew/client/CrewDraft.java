@@ -1,5 +1,7 @@
 package com.shanhaii.omiyadashpanels.crew.client;
 
+import com.shanhaii.omiyadashpanels.crew.CabinPlan.Pose;
+import com.shanhaii.omiyadashpanels.crew.CabinPlan;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import net.minecraft.client.Minecraft;
@@ -47,18 +49,8 @@ record CrewDraft(int format, List<Pose> poses, List<Mark> marks, Flow flow, int 
         boolean route() { return this == AISLE || this == DUTY; }
     }
 
-    record Pose(int lateral, int height, int forward, int yaw, int lean, int legs, boolean slim) {
-        Pose {
-            check(lateral, -32, 32);
-            check(height, -32, 32);
-            check(forward, -32, 32);
-            check(yaw, -180, 180);
-            check(lean, -20, 40);
-            check(legs, 30, 100);
-        }
-        static Pose initial(Role role) {
-            return new Pose(0, 0, 0, 0, role == Role.DRIVER ? 6 : 0, 81, role == Role.CONDUCTOR);
-        }
+    static Pose initial(Role role) {
+        return new Pose(0, 0, 0, 0, role == Role.DRIVER ? 6 : 0, 81, role == Role.CONDUCTOR);
     }
 
     record Flow(int perMinute, int capacity, int alighting, int speedTenths, Integer morning, Integer evening) {
@@ -112,7 +104,7 @@ record CrewDraft(int format, List<Pose> poses, List<Mark> marks, Flow flow, int 
 
     static CrewDraft empty() {
         var poses = new ArrayList<Pose>();
-        for (var role : Role.values()) poses.add(Pose.initial(role));
+        for (var role : Role.values()) poses.add(initial(role));
         return new CrewDraft(FORMAT, poses, List.of(), new Flow(12, 80, 30, 14), 0);
     }
 
@@ -126,6 +118,46 @@ record CrewDraft(int format, List<Pose> poses, List<Mark> marks, Flow flow, int 
     CrewDraft traffic(Flow next) { return new CrewDraft(format, poses, marks, next, floorOffset); }
     CrewDraft floor(int offset) { return new CrewDraft(format, poses, marks, flow, offset); }
     int layer() { return Math.floorDiv(floorOffset+15, 16); }
+
+    private List<CabinPlan.Point> points(Tool type) {
+        return marks.stream().filter(m -> m.tool()==type)
+                .map(m -> new CabinPlan.Point(m.x()*16+m.offsetX(),m.z()*16+m.offsetZ())).toList();
+    }
+
+    CabinPlan cabin() {
+        var order = marks.stream().filter(m -> !m.tool().area())
+                .map(m -> CabinPlan.Kind.valueOf(m.tool().name())).toList();
+        var editor = new CabinPlan.Editor(poses,points(Tool.DUTY),points(Tool.WINDOW),order,flow.speedTenths);
+        return new CabinPlan(floorOffset,points(Tool.AISLE),points(Tool.DOOR),points(Tool.SEAT),points(Tool.STAND),editor);
+    }
+
+    static CrewDraft fromCabin(CabinPlan plan) {
+        var editor = plan.editor();
+        var points = new java.util.EnumMap<CabinPlan.Kind,List<CabinPlan.Point>>(CabinPlan.Kind.class);
+        points.put(CabinPlan.Kind.AISLE,plan.aisle());
+        points.put(CabinPlan.Kind.DOOR,plan.doors());
+        points.put(CabinPlan.Kind.SEAT,plan.seats());
+        points.put(CabinPlan.Kind.STAND,plan.stands());
+        if (editor!=null) {
+            points.put(CabinPlan.Kind.DUTY,editor.duty());
+            points.put(CabinPlan.Kind.WINDOW,editor.windows());
+        }
+        var order = new ArrayList<CabinPlan.Kind>();
+        if (editor==null) points.forEach((kind,list) -> order.addAll(java.util.Collections.nCopies(list.size(),kind)));
+        else order.addAll(editor.order());
+        int[] next = new int[CabinPlan.Kind.values().length];
+        var marks = new ArrayList<Mark>();
+        for (var kind : order) {
+            var point = points.get(kind).get(next[kind.ordinal()]++);
+            int x = Math.floorDiv(point.x()+8,16);
+            int z = Math.floorDiv(point.z()+8,16);
+            marks.add(new Mark(Tool.valueOf(kind.name()),x,z,x,z,point.x()-x*16,point.z()-z*16));
+        }
+        var defaults = empty();
+        var flow = editor==null ? defaults.flow : new Flow(defaults.flow.perMinute,defaults.flow.capacity,
+                defaults.flow.alighting,editor.speed());
+        return new CrewDraft(FORMAT,editor==null ? defaults.poses : editor.poses(),marks,flow,plan.floor());
+    }
 
     static Path location(Minecraft mc, BlockPos anchor) {
         var server = mc.getSingleplayerServer();

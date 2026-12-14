@@ -1,5 +1,6 @@
 package com.shanhaii.omiyadashpanels.crew.client;
 
+import com.shanhaii.omiyadashpanels.crew.CabinPlan.Pose;
 import com.shanhaii.dashpanels.reverser.ReverserAddon;
 import moth.boxxed.panels.index.PanelTags;
 import net.minecraft.Util;
@@ -56,6 +57,10 @@ public final class CrewScreen extends Screen {
     private float yaw = 34, pitch = 15, zoom = 1;
     private long actionStart;
     private boolean dragging;
+    private static long nextRequest;
+    private long cabinRequest;
+    private boolean askedCabin;
+    private boolean manualRead;
     private String status = "";
     private boolean error;
 
@@ -109,6 +114,38 @@ public final class CrewScreen extends Screen {
         end = height-FOOTER;
         step = Math.clamp((end-HEADER-30)/8, 17, 30);
         stopDrag();
+        if (!askedCabin && minecraft.player.hasPermissions(2) && CabinPlan.isWorkshop(minecraft.level.getBlockEntity(anchor))) {
+            askedCabin = true;
+            if (java.nio.file.Files.notExists(file)) requestCabin(false);
+        }
+    }
+
+    private void requestCabin(boolean manual) {
+        var connection = minecraft.getConnection();
+        if (connection==null || !connection.hasChannel(CabinPlan.Query.TYPE)) {
+            if (manual) message("服务器未启用车厢读取",true);
+            return;
+        }
+        manualRead = manual;
+        cabinRequest = ++nextRequest;
+        net.neoforged.neoforge.network.PacketDistributor.sendToServer(new CabinPlan.Query(anchor,cabinRequest));
+    }
+
+    void receiveCabin(CabinPlan.Snapshot packet) {
+        if (packet.request()!=cabinRequest || !packet.anchor().equals(anchor)) return;
+        cabinRequest = 0;
+        if (packet.json().isEmpty()) {
+            if (manualRead) message("本车尚未应用自定义路线",true);
+            return;
+        }
+        try {
+            var restored = CrewDraft.fromCabin(packet.plan());
+            if (manualRead) change(restored);
+            else saved = draft = restored;
+            message("已读取本车路线",false);
+        } catch (RuntimeException invalid) {
+            message("车厢配置无效",true);
+        }
     }
 
     @Override public boolean isPauseScreen() { return false; }
@@ -137,6 +174,7 @@ public final class CrewScreen extends Screen {
     }
 
     private void change(CrewDraft next) {
+        cabinRequest = 0;
         if (draft.equals(next)) return;
         world.stop();
         undo.push(draft);
@@ -148,6 +186,7 @@ public final class CrewScreen extends Screen {
 
     private void history(Deque<CrewDraft> from, Deque<CrewDraft> to) {
         if (from.isEmpty()) return;
+        cabinRequest = 0;
         stopDrag();
         world.stop();
         to.push(draft);
@@ -256,7 +295,7 @@ public final class CrewScreen extends Screen {
     private void tools(GuiGraphics g) {
         title(g, tab == 0 ? "人物" : tab == 1 ? "路线标记" : "区域画笔", 0, HEADER+4, left);
         int y = HEADER+28;
-        int h = Math.clamp((end-y-30)/6, 17, 29);
+        int h = Math.clamp((end-y-30)/6, tab==1 ? 12 : 17, 29);
         if (tab == 0) {
             for (Role current : Role.values()) {
                 button(g, 6, y, left-12, h-1, current.label, role == current, () -> {
@@ -280,7 +319,8 @@ public final class CrewScreen extends Screen {
                 y += h;
             }
             int size = (int) draft.marks().stream().filter(m -> m.tool() == tool).count();
-            text(g, "已绘制  " + size, 9, y+9, SECONDARY);
+            if (tab!=1 || end-y>=46) text(g, "已绘制  " + size, 9, y+9, SECONDARY);
+            if (tab==1) button(g,6,end-25,left-12,20,left<80 ? "读取路线" : "读取本车路线",true,() -> requestCabin(true));
         }
     }
 
@@ -326,23 +366,18 @@ public final class CrewScreen extends Screen {
         int half = (width-right-14)/2;
         button(g, right+6, row+1, half, step-2, "宽臂", !slim, () -> editPose(new Pose(x,y,z,turn,lean,legs,false)));
         button(g, right+8+half, row+1, half, step-2, "细臂", slim, () -> editPose(new Pose(x,y,z,turn,lean,legs,true)));
-        button(g, right+6, row+step+1, width-right-12, step-2, "重置坐姿", false, () -> editPose(Pose.initial(role)));
-    }
-
-    private List<CabinPlan.Point> points(Tool type) {
-        return draft.marks().stream().filter(m -> m.tool()==type)
-                .map(m -> new CabinPlan.Point(m.x()*16+m.offsetX(),m.z()*16+m.offsetZ())).toList();
+        button(g, right+6, row+step+1, width-right-12, step-2, "重置坐姿", false, () -> editPose(initial(role)));
     }
 
     private void publishCabin(boolean enabled) {
+        cabinRequest = 0;
         var connection = Minecraft.getInstance().getConnection();
         if (connection==null || !connection.hasChannel(CabinPlan.Apply.TYPE)) {
             message("服务器未启用车厢路线",true);
             return;
         }
         try {
-            var plan = enabled ? new CabinPlan(draft.floorOffset(),points(Tool.AISLE),points(Tool.DOOR),
-                    points(Tool.SEAT),points(Tool.STAND)) : null;
+            var plan = enabled ? draft.cabin() : null;
             net.neoforged.neoforge.network.PacketDistributor.sendToServer(CabinPlan.Apply.of(anchor,plan));
             message("已提交，请查看服务器消息",false);
         } catch (IllegalArgumentException invalid) {
