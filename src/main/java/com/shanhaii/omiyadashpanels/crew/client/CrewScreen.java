@@ -57,6 +57,13 @@ public final class CrewScreen extends Screen {
     private float yaw = 34, pitch = 15, zoom = 1;
     private long actionStart;
     private boolean dragging;
+    private PlatformBrush.Mode mode=PlatformBrush.Mode.BOX;
+    private PlatformBrush brush;
+    private CrewWorld.Cell seed;
+    private CrewDraft preview;
+    private boolean detecting;
+
+    private CrewDraft displayDraft() { return preview==null ? draft : preview; }
     private static long nextRequest;
     private long cabinRequest;
     private boolean askedCabin;
@@ -120,7 +127,20 @@ public final class CrewScreen extends Screen {
         }
     }
 
+    private void detectCabin() {
+        var connection=minecraft.getConnection();
+        if (connection==null || !connection.hasChannel(CabinPlan.Scan.TYPE)) {
+            message("服务器未启用车厢探测",true);
+            return;
+        }
+        detecting=true;
+        cabinRequest=++nextRequest;
+        message("正在探测车厢",false);
+        net.neoforged.neoforge.network.PacketDistributor.sendToServer(new CabinPlan.Scan(anchor,cabinRequest));
+    }
+
     private void requestCabin(boolean manual) {
+        detecting=false;
         var connection = minecraft.getConnection();
         if (connection==null || !connection.hasChannel(CabinPlan.Query.TYPE)) {
             if (manual) message("服务器未启用车厢读取",true);
@@ -134,6 +154,21 @@ public final class CrewScreen extends Screen {
     void receiveCabin(CabinPlan.Snapshot packet) {
         if (packet.request()!=cabinRequest || !packet.anchor().equals(anchor)) return;
         cabinRequest = 0;
+        if (detecting) {
+            detecting=false;
+            if (!packet.json().startsWith("{")) {
+                message(packet.json(),true);
+                return;
+            }
+            try {
+                var result=packet.detection();
+                change(draft.detected(result));
+                message("探测 "+result.seats().size()+" 座 · 客门 "+result.doors().size()+"/"+result.totalDoors(),false);
+            } catch (RuntimeException bad) {
+                message("探测结果超出标记范围",true);
+            }
+            return;
+        }
         if (packet.json().isEmpty()) {
             if (manualRead) message("本车尚未应用自定义路线",true);
             return;
@@ -160,7 +195,7 @@ public final class CrewScreen extends Screen {
         if (!(mc.screen instanceof CrewScreen screen) || !screen.worldView()) return;
         double x = mc.mouseHandler.xpos() * screen.width / mc.getWindow().getScreenWidth();
         double y = mc.mouseHandler.ypos() * screen.height / mc.getWindow().getScreenHeight();
-        screen.world.render(event, screen.draft, screen.tool, screen.overWorld(x,y) ? x : -1, y);
+        screen.world.render(event, screen.displayDraft(), screen.tool, screen.overWorld(x,y) ? x : -1, y);
     }
 
     @SubscribeEvent public static void hand(RenderHandEvent event) {
@@ -273,6 +308,7 @@ public final class CrewScreen extends Screen {
                 stopDrag();
                 world.stop();
                 tab = index;
+                mode=PlatformBrush.Mode.BOX;
                 tool = tab == 2 ? Tool.SPAWN : Tool.AISLE;
                 map.home();
             });
@@ -296,6 +332,8 @@ public final class CrewScreen extends Screen {
         title(g, tab == 0 ? "人物" : tab == 1 ? "路线标记" : "区域画笔", 0, HEADER+4, left);
         int y = HEADER+28;
         int h = Math.clamp((end-y-30)/6, tab==1 ? 12 : 17, 29);
+        if (tab==1) h = Math.clamp((end-y-50)/6,11,29);
+        if (tab==2) h = Math.clamp((end-y-50)/5,11,29);
         if (tab == 0) {
             for (Role current : Role.values()) {
                 button(g, 6, y, left-12, h-1, current.label, role == current, () -> {
@@ -314,12 +352,34 @@ public final class CrewScreen extends Screen {
         } else {
             for (Tool type : Tool.values()) {
                 if (type==Tool.QUEUE || type.area() != (tab == 2)) continue;
-                button(g, 6, y, left-12, h-1, type.label, tool == type, () -> tool = type);
+                button(g, 6, y, left-12, h-1, type.label, tool == type, () -> {
+                    stopDrag();
+                    tool = type;
+                    if (mode==PlatformBrush.Mode.FLOOD) mode=PlatformBrush.Mode.BOX;
+                });
                 g.fill(11, y+h/2-3, 16, y+h/2+2, type.color);
                 y += h;
             }
             int size = (int) draft.marks().stream().filter(m -> m.tool() == tool).count();
-            if (tab!=1 || end-y>=46) text(g, "已绘制  " + size, 9, y+9, SECONDARY);
+            if (end-y>=66) text(g, "已绘制  " + size, 9, y+9, SECONDARY);
+            if (tab==2) {
+                for (var item : PlatformBrush.Mode.values()) {
+                    int col=item.ordinal()%2, line=item.ordinal()/2;
+                    int half=(left-12)/2;
+                    String label=half<44 ? switch (item) {
+                        case BOX -> "框选";
+                        case ERASE -> "擦除";
+                        case PAINT -> "画笔";
+                        case FLOOD -> "探测";
+                    } : item.name;
+                    button(g,6+col*half,end-47+line*22,half-1,20,label,mode==item,()->{
+                        stopDrag();
+                        mode=item;
+                        if (item==PlatformBrush.Mode.FLOOD) tool=Tool.WALK;
+                    });
+                }
+            }
+            if (tab==1) button(g,6,end-47,left-12,20,"探测座位和门",false,this::detectCabin);
             if (tab==1) button(g,6,end-25,left-12,20,left<80 ? "读取路线" : "读取本车路线",true,() -> requestCabin(true));
         }
     }
@@ -416,7 +476,7 @@ public final class CrewScreen extends Screen {
             int rate = f.perMinute(), max = f.capacity(), share = f.alighting(), speed = f.speedTenths();
             int morning = f.morning()==null ? rate : f.morning();
             int evening = f.evening()==null ? rate : f.evening();
-            step = Math.clamp((end-row-3)/9,14,28);
+            step = Math.clamp((end-row-3)/10,13,28);
             number(g, "人/分", ""+rate, rate, 0, 120, v -> change(draft.traffic(new Flow(v,max,share,speed,f.morning(),f.evening()))));
             number(g, "上限", ""+max, max, 1, 500, v -> change(draft.traffic(new Flow(rate,v,share,speed,f.morning(),f.evening()))));
             number(g, "下车", share+"%", share, 0, 100, v -> change(draft.traffic(new Flow(rate,max,v,speed,f.morning(),f.evening()))));
@@ -425,7 +485,9 @@ public final class CrewScreen extends Screen {
             number(g,"17–19时",""+evening,evening,0,120,v -> change(draft.traffic(new Flow(rate,max,share,speed,f.morning(),v))));
             number(g,"高度",""+draft.floorOffset(),draft.floorOffset(),-128,128,v -> change(draft.floor(v)));
             button(g,right+6,row+1,w-12,step-2,"应用到站台",true,() -> publish(true));
-            button(g,right+6,row+step+1,w-12,step-2,"停用客流",false,() -> publish(false));
+            button(g,right+6,row+step+1,w-12,step-2,"分时客流",false,
+                    ()->minecraft.setScreen(new TrafficScreen(this,anchor)));
+            button(g,right+6,row+2*step+1,w-12,step-2,"停用客流",false,() -> publish(false));
             return;
         }
         button(g,right+6,end-48,w-12,20,"应用到车厢",true,() -> publishCabin(true));
@@ -438,7 +500,7 @@ public final class CrewScreen extends Screen {
             text(g, "中键擦除", right+8, row+32, SECONDARY);
             if (tab == 1) {
                 button(g, right+6, row+49, w-12, 20, world.trialLabel(), true, () -> {
-                    if (!world.trial(draft)) message("需标记客门、过道和座位入口或站立点", true);
+                    if (!world.trial(draft)) message("检查客门、过道、乘位与实体地板连通性", true);
                     else message("", false);
                 });
                 var current = draft.marks().reversed().stream().filter(mark -> mark.tool() == tool).findFirst();
@@ -491,7 +553,7 @@ public final class CrewScreen extends Screen {
             float blend = progress*progress*(3-2*progress);
             CrewPreview.render(g, mx, my, scale, yaw, pitch, draft.poses().get(role.ordinal()), role, action, blend);
             g.disableScissor();
-        } else if (!worldView()) map.render(g, left, top, right, bottom, draft, tool, mouseX, mouseY);
+        } else if (!worldView()) map.render(g, left, top, right, bottom, displayDraft(), tool, mouseX, mouseY);
         g.fill(left, HEADER, right, top, BG);
         String current = tab == 0 ? role.label+"  /  "+ACTIONS[role.ordinal()][action] : tool.label;
         text(g, current, left+8, HEADER+8, GREEN);
@@ -508,6 +570,11 @@ public final class CrewScreen extends Screen {
             hint = tab == 1 ? "左键落点" : "左键框选";
             if (cell != null && viewHit(mouseX,mouseY)) hint += "  X "+cell.x()+"  Z "+cell.z();
         }
+        if (tab==2 && mode!=PlatformBrush.Mode.BOX) hint=switch (mode) {
+            case PAINT -> "左键拖动自由绘制";
+            case ERASE -> "左键擦除当前图层";
+            default -> right-left<190 ? "点选连通区或拖框" : "单击整片站台  ·  拖框限定探测范围";
+        };
         text(g, hint, mx-font.width(hint)/2, bottom+6, SECONDARY);
     }
 
@@ -564,7 +631,43 @@ public final class CrewScreen extends Screen {
         }
     }
 
+    private CrewWorld.Cell cellAt(double x,double y) {
+        if (!viewHit(x,y)) return null;
+        if (worldView()) return world.pick(x,y);
+        return new CrewWorld.Cell(map.x((int)x),map.z((int)y));
+    }
+
+    private void paint(CrewWorld.Cell cell) {
+        if (cell==null) return;
+        try {
+            brush.line(cell);
+            preview=brush.edit(draft,tool,mode==PlatformBrush.Mode.ERASE);
+        } catch (IllegalArgumentException error) {
+            stopDrag();
+            message(error.getMessage(),true);
+        }
+    }
+
+    private void finishArea(Mark mark) {
+        if (mark==null || mode!=PlatformBrush.Mode.FLOOD || seed==null) {
+            place(mark);
+            return;
+        }
+        try {
+            var selection=new PlatformBrush();
+            int count=selection.flood(minecraft.level,anchor,anchor.getY()+1+draft.floorOffset()/16d,
+                    seed,mark,draft.marks());
+            change(selection.edit(draft,Tool.WALK,false));
+            message("已选通行区 "+count+" 格 · Ctrl + Z 撤销",false);
+        } catch (IllegalArgumentException failure) {
+            message(failure.getMessage(),true);
+        }
+    }
+
     private void stopDrag() {
+        brush=null;
+        seed=null;
+        preview=null;
         dragging = false;
         map.cancel();
         world.cancel();
@@ -585,6 +688,14 @@ public final class CrewScreen extends Screen {
             }
         }
         if (!viewHit(x,y)) return false;
+        if (tab==2 && button==0) {
+            seed=cellAt(x,y);
+            if (mode==PlatformBrush.Mode.PAINT || mode==PlatformBrush.Mode.ERASE) {
+                brush=new PlatformBrush();
+                paint(seed);
+                return true;
+            }
+        }
         if (worldView()) {
             var cell = world.pick(x,y);
             if (button == 0) world.begin(cell);
@@ -598,6 +709,10 @@ public final class CrewScreen extends Screen {
     }
 
     @Override public boolean mouseDragged(double x, double y, int button, double dx, double dy) {
+        if (brush!=null && button==0) {
+            paint(cellAt(x,y));
+            return true;
+        }
         if (!dragging) return false;
         if (tab == 0) {
             yaw += (float)dx;
@@ -607,8 +722,11 @@ public final class CrewScreen extends Screen {
     }
 
     @Override public boolean mouseReleased(double x, double y, int button) {
-        if (worldView() && button == 0 && viewHit(x,y)) place(world.finish(world.pick(x,y), tool));
-        else if (tab != 0 && button == 0) place(map.finish(tool, (int)x, (int)y));
+        if (brush!=null && button==0) {
+            paint(cellAt(x,y));
+            if (preview!=null) change(preview);
+        } else if (worldView() && button == 0 && viewHit(x,y)) finishArea(world.finish(world.pick(x,y), tool));
+        else if (tab != 0 && button == 0 && viewHit(x,y)) finishArea(map.finish(tool, (int)x, (int)y));
         stopDrag();
         return true;
     }

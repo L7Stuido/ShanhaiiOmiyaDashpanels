@@ -27,20 +27,23 @@ public record PlatformPlan(int floor, int rate, int capacity, int alighting, int
         }
     }
     private static final Gson JSON = new Gson();
-    private static final int LIMIT = 28000;
+    public static final int RADIUS = 256;
+    public static final int MAX_CELLS = 32768;
+    public static final int MAX_AREAS = 1024;
+    private static final int LIMIT = 96000;
 
     public PlatformPlan {
         areas = List.copyOf(areas);
         if (Math.abs((long)floor)>128 || rate<0 || rate>120 || capacity<1 || capacity>500
                 || alighting<0 || alighting>100 || speed<5 || speed>30 || morning<0 || morning>120
-                || evening<0 || evening>120 || areas.size()>256) throw new IllegalArgumentException("客流参数超出范围");
+                || evening<0 || evening>120 || areas.size()>MAX_AREAS) throw new IllegalArgumentException("客流参数超出范围");
         int cells = 0;
         for (var a : areas) {
-            if (a.kind==null || a.x < -128 || a.endX>128 || a.z < -128 || a.endZ>128 || a.x>a.endX || a.z>a.endZ)
-                throw new IllegalArgumentException("站台区域需在原点 128 格内");
+            if (a.kind==null || a.x < -RADIUS || a.endX>RADIUS || a.z < -RADIUS || a.endZ>RADIUS || a.x>a.endX || a.z>a.endZ)
+                throw new IllegalArgumentException("站台区域需在原点 256 格内");
             cells += (a.endX-a.x+1)*(a.endZ-a.z+1);
         }
-        if (cells>8192) throw new IllegalArgumentException("站台区域合计最多 8192 格");
+        if (cells>MAX_CELLS) throw new IllegalArgumentException("站台区域合计最多 32768 格");
     }
 
     /** Passenger IDs are random. Keep the same pace factor across doors and station changes. */
@@ -91,12 +94,14 @@ public record PlatformPlan(int floor, int rate, int capacity, int alighting, int
     }
 
     static void register(RegisterPayloadHandlersEvent event) {
+        TrafficSchedule.register(event);
         event.registrar("platform_1").optional().playToServer(Apply.TYPE,Apply.CODEC,
                 (p,ctx) -> ctx.enqueueWork(() -> p.apply((ServerPlayer)ctx.player())));
     }
 
     static final class Book extends SavedData {
         boolean managed;
+        final TrafficSchedule schedule=new TrafficSchedule();
         final Map<BlockPos,Platform> platforms = new LinkedHashMap<>();
 
         static Book get(ServerLevel level) {
@@ -106,6 +111,7 @@ public record PlatformPlan(int floor, int rate, int capacity, int alighting, int
         String update(ServerLevel level, BlockPos anchor, PlatformPlan plan) {
             if (plan == null) {
                 if (platforms.remove(anchor)==null) return "该原点尚未启用客流";
+                schedule.overrides.remove(anchor);
                 setDirty();
                 return "已停用本站台客流";
             }
@@ -117,6 +123,7 @@ public record PlatformPlan(int floor, int rate, int capacity, int alighting, int
             var next = new Platform(anchor,zone.id(),plan);
             var old = platforms.get(anchor);
             if (old == null || !old.plan.equals(plan) || !old.station.equals(zone.id())) {
+                if (old!=null && !old.station.equals(zone.id())) schedule.overrides.remove(anchor);
                 platforms.put(anchor,next);
                 managed = true;
                 setDirty();
@@ -130,9 +137,12 @@ public record PlatformPlan(int floor, int rate, int capacity, int alighting, int
                 var n = new CompoundTag();
                 n.putLong("origin",platform.origin.asLong());
                 n.putUUID("station",platform.station);
-                n.putString("config",JSON.toJson(platform.plan));
+                String json = JSON.toJson(platform.plan);
+                if (json.length()<60000) n.putString("config",json);
+                else n.putByteArray("config",json.getBytes(java.nio.charset.StandardCharsets.UTF_8));
                 list.add(n);
             }
+            schedule.save(tag);
             tag.putBoolean("managed",managed);
             tag.put("platforms",list);
             return tag;
@@ -144,12 +154,16 @@ public record PlatformPlan(int floor, int rate, int capacity, int alighting, int
                 var n = (CompoundTag)entry;
                 try {
                     var pos = BlockPos.of(n.getLong("origin"));
-                    var plan = JSON.fromJson(n.getString("config"),PlatformPlan.class);
+                    String json = n.contains("config",net.minecraft.nbt.Tag.TAG_BYTE_ARRAY)
+                            ? new String(n.getByteArray("config"),java.nio.charset.StandardCharsets.UTF_8)
+                            : n.getString("config");
+                    var plan = JSON.fromJson(json,PlatformPlan.class);
                     book.platforms.put(pos,new Platform(pos,n.getUUID("station"),plan));
                 } catch (RuntimeException invalid) {
                     com.mojang.logging.LogUtils.getLogger().warn("Skipping broken platform at {}",n.getLong("origin"),invalid);
                 }
             }
+            book.schedule.load(tag);
             book.managed = tag.getBoolean("managed") || !book.platforms.isEmpty();
             return book;
         }

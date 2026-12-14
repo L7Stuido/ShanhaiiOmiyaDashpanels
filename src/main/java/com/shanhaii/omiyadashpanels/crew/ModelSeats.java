@@ -4,13 +4,9 @@ import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.entity.BlockEntity;
-import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
-import java.lang.reflect.Method;
 import java.util.*;
 
 /** Workshop 0.3.37 owns door motion and the numbered cushion positions. */
@@ -26,14 +22,19 @@ final class ModelSeats {
         }
     }
 
-    record Door(String id, Vec3 point) {}
+    record Door(WorkshopCar.Leaf leaf, Vec3 point) {}
     record Place(int seat, Vec3 point, Vec3 entrance) {
         boolean standing() { return seat<0; }
     }
 
     private final BlockPos anchor;
-    private final Object state;
-    private final Method progress;
+    final CabinWalk walk;
+    private record Journey(Door door,int place) {}
+    private final Map<Journey,List<Vec3>> paths=new HashMap<>();
+
+    List<Vec3> path(Door door,int place,List<Vec3> waypoints) {
+        return paths.computeIfAbsent(new Journey(door,place),key->walk.route(waypoints));
+    }
     final List<Door> doors = new ArrayList<>();
     final List<Place> places = new ArrayList<>();
     final List<Vec3> seats;
@@ -44,22 +45,17 @@ final class ModelSeats {
     private ModelSeats(ServerLevel level, BlockEntity owner, CabinPlan plan) throws ReflectiveOperationException {
         anchor = owner.getBlockPos().immutable();
         this.plan = plan;
-        Object vehicle = MODEL.getMethod("at",BlockGetter.class,BlockPos.class).invoke(null,level,anchor);
-        if (vehicle==null || MODEL.getField("owner").get(vehicle)!=owner)
-            throw new IllegalArgumentException("请点选带客门的工坊车体");
-        state = MODEL.getField("state").get(vehicle);
-        progress = state.getClass().getMethod("progress", String.class, double.class);
-        Object model = MODEL.getField("model").get(vehicle);
-        var positions = Class.forName(PACKAGE+"VehicleSeats").getMethod("positions",ServerLevel.class,BlockPos.class);
-        var points = (List<?>)positions.invoke(null,level,anchor);
-        seats = points.stream().map(v -> ((Vec3)v).subtract(Vec3.atLowerCornerOf(anchor))).toList();
-        forward = tnDirection();
+        var geometry=new WorkshopCar(level,owner);
+        seats=geometry.seats;
+        forward=tnDirection();
         if (plan==null) {
-            aisle = List.of();
-            if (forward!=null) defaults(model);
+            walk=null;
+            aisle=List.of();
+            if (forward!=null) defaults(geometry);
         } else {
-            aisle = plan.aisle().stream().map(plan::at).toList();
-            matchDoors(owner,model);
+            walk=geometry.marked ? new CabinWalk(level,anchor,plan.floor()) : null;
+            aisle=plan.aisle().stream().map(plan::at).toList();
+            matchDoors(geometry);
             matchPlaces();
         }
     }
@@ -74,16 +70,14 @@ final class ModelSeats {
         return null;
     }
 
-    private void defaults(Object model) throws ReflectiveOperationException {
-        var groups = (Map<?,?>)model.getClass().getField("groupNames").get(model);
+    private void defaults(WorkshopCar geometry) {
         var center = new Vec3(.5,1.54,.5);
-        for (var entry : groups.entrySet()) {
-            String key = entry.getKey().toString();
-            String name = entry.getValue().toString();
-            if (!key.startsWith("door-") || !name.matches("[左右][前后]乘客门")) continue;
+        for (var leaf : geometry.leaves) {
+            String name=leaf.name();
+            if (!name.matches("[左右][前后]乘客门")) continue;
             Vec3 door = center.relative(forward,name.contains("前") ? 8.453125 : -7.546875)
                     .relative(forward.getCounterClockWise(),name.startsWith("左") ? 2 : -2);
-            doors.add(new Door(key.substring(5),door));
+            doors.add(new Door(leaf,door));
         }
         for (int i=0; i<seats.size(); i++) {
             var at = seats.get(i).add(0,-.506875,0);
@@ -97,26 +91,19 @@ final class ModelSeats {
         }
     }
 
-    private void matchDoors(BlockEntity owner,Object model) throws ReflectiveOperationException {
-        var rotation = owner.getClass().getMethod("getRotations",BlockState.class).invoke(null,owner.getBlockState());
-        var bounds = model.getClass().getMethod("leafBounds",String.class,double.class,boolean.class,rotation.getClass());
-        var specs = (Map<?,?>)model.getClass().getField("doors").get(model);
-        var closed = new LinkedHashMap<String,AABB>();
-        for (Object id : specs.keySet()) {
-            var boxes = (List<?>)bounds.invoke(model,id,0d,false,rotation);
-            for (Object box : boxes) closed.merge(id.toString(),((AABB)box).move(.5,.5,.5),AABB::minmax);
-        }
+    private void matchDoors(WorkshopCar geometry) {
+        var closed=new ArrayList<>(geometry.leaves);
         for (var mark : plan.doors()) {
             var at = plan.at(mark);
-            String best = null;
+            WorkshopCar.Leaf best = null;
             double nearest = 1.25*1.25;
-            for (var entry : closed.entrySet()) {
-                var box = entry.getValue();
+            for (var entry : closed) {
+                var box = entry.bounds();
                 if (at.y<box.minY-.8 || at.y>box.maxY) continue;
                 var center = box.getCenter();
                 double d = center.subtract(at).horizontalDistanceSqr();
                 if (d<nearest) {
-                    best = entry.getKey();
+                    best = entry;
                     nearest = d;
                 }
             }
@@ -150,6 +137,8 @@ final class ModelSeats {
             if (places.stream().anyMatch(p -> p.point.distanceToSqr(at)<.36)
                     || doors.stream().anyMatch(d -> d.point.distanceToSqr(at)<.64))
                 throw new IllegalArgumentException("站立点与门口或其他乘位过近");
+            if (walk!=null && !walk.clear(at))
+                throw new IllegalArgumentException("站立点缺少实体地面或净空，请检查高度");
             places.add(new Place(-1,at,at));
         }
     }
@@ -163,11 +152,7 @@ final class ModelSeats {
     }
 
     boolean open(Door door, long now) {
-        try {
-            return (double)progress.invoke(state,door.id,(double)now)>=.995;
-        } catch (ReflectiveOperationException failure) {
-            return false;
-        }
+        return door.leaf.open(now);
     }
 
     static ModelSeats configured(ServerLevel level, BlockEntity owner, CabinPlan plan) throws ReflectiveOperationException {
@@ -182,6 +167,7 @@ final class ModelSeats {
             for (var owner : holder.getChunk().getBlockEntities().values()) {
                 if (!owner.getClass().getName().endsWith(".SkinnableBlockEntity")) continue;
                 try {
+                    if (owner.getClass().getMethod("getParent").invoke(owner)!=owner) continue;
                     var car = new ModelSeats(level,owner,CabinPlan.read(owner));
                     if (!car.doors.isEmpty()) cars.add(car);
                 } catch (ReflectiveOperationException | LinkageError | IllegalArgumentException | com.google.gson.JsonParseException ignored) {

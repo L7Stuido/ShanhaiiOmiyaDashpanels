@@ -88,7 +88,7 @@ final class CarPassengers {
         if (unloading || step.action()==RailwayOperations.Action.TERMINATE) return;
         for (var gate : gates) {
             if (busy(gate)) continue;
-            int place = available(gate);
+            int place = available(gate,car);
             if (place<0) continue;
             double time = seconds-6.5;
             var w = gate.platform.invite(gate.landing,time,length(car,place,gate));
@@ -107,10 +107,12 @@ final class CarPassengers {
         for (var player : level.players()) {
             var mount = player.getVehicle();
             if (mount==null) continue;
-            int seat = mount.getPersistentData().getInt("OmiyaSeatIndex")-1;
-            if (seat<0 || seat>=car.seats.size() ||
-                    mount.position().distanceToSqr(Vec3.atLowerCornerOf(anchor).add(car.seats.get(seat)))>=.04) continue;
-            for (int i=0;i<layout.size();i++) if (layout.get(i).seat()==seat) taken.set(i);
+            if (mount.getPersistentData().getInt("OmiyaSeatIndex")<=0) continue;
+            var position=mount.position().subtract(Vec3.atLowerCornerOf(anchor));
+            for (int i=0;i<layout.size();i++) {
+                int seat=layout.get(i).seat();
+                if (seat>=0 && position.distanceToSqr(car.seats.get(seat))<.04) taken.set(i);
+            }
         }
         // Keep other passengers in their current seats when a player takes one.
         var occupied = (BitSet)taken.clone();
@@ -154,16 +156,19 @@ final class CarPassengers {
     }
 
     private static Gate closest(ModelSeats car, Rider r, List<Gate> gates) {
-        return Collections.min(gates,Comparator.comparingDouble(g -> g.sill.distanceToSqr(car.places.get(r.place).point())));
+        return Collections.min(gates,Comparator.comparingDouble(g -> length(car,r.place,g)));
     }
 
-    private int available(Gate gate) {
+    private int available(Gate gate,ModelSeats car) {
         double best = Double.MAX_VALUE;
         int selected = -1;
         for (int i=taken.nextClearBit(0); i<layout.size(); i=taken.nextClearBit(i+1)) {
             if (layout.get(i).standing() && selected>=0 && !layout.get(selected).standing()) break;
             double distance = gate.sill.distanceToSqr(layout.get(i).point());
-            if (distance<best) { best = distance; selected = i; }
+            if (distance<best && (car.walk==null || !route(car,i,gate).isEmpty())) {
+                best=distance;
+                selected=i;
+            }
         }
         return selected;
     }
@@ -171,7 +176,9 @@ final class CarPassengers {
     private static double length(ModelSeats car,int place,Gate gate) {
         Vec3 previous = gate.sill;
         double length = 0;
-        for (var point : route(car,place,gate)) {
+        var route=route(car,place,gate);
+        if (route.isEmpty()) return Double.POSITIVE_INFINITY;
+        for (var point : route) {
             length += previous.distanceTo(point);
             previous = point;
         }
@@ -200,8 +207,14 @@ final class CarPassengers {
                 path.add(car.aisle.get(i));
                 if (i==to) break;
             }
-            if (!place.standing()) path.add(place.entrance());
-            path.add(end);
+            path.add(place.entrance());
+            if (car.walk!=null) {
+                var inside=car.path(gate.door,index,path.subList(1,path.size()));
+                if (inside.isEmpty()) return List.of();
+                path.subList(1,path.size()).clear();
+                path.addAll(inside);
+            }
+            if (!place.standing()) path.add(end);
             return path;
         }
         var center = new Vec3(.5,1.54,.5);

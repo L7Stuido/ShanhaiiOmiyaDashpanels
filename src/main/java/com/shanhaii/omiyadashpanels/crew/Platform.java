@@ -1,6 +1,5 @@
 package com.shanhaii.omiyadashpanels.crew;
 
-import com.shanhaii.omiyadashpanels.operations.RailwayOperations;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.phys.Vec3;
@@ -19,7 +18,8 @@ final class Platform {
     private final EnumMap<Kind,List<Cell>> zones = new EnumMap<>(Kind.class);
     private final PriorityQueue<Candidate> frontier = new PriorityQueue<>(
             Comparator.comparingInt(Candidate::estimate).thenComparingInt(Candidate::remaining));
-    private int search, budget, credit;
+    private int search, budget;
+    private double credit;
     private final EnumSet<Kind> full = EnumSet.noneOf(Kind.class);
     private record Opening(double time, double length) {
         boolean reachable(double distance, double speed) {
@@ -37,14 +37,17 @@ final class Platform {
     private record Move(Cell to, Cell sideX, Cell sideZ) {
         int cost() { return sideX==null ? 1000 : 1414; }
 
-        boolean open(ServerLevel level) {
-            return to.free(level) && (sideX==null || sideX.free(level) && sideZ.free(level));
+        boolean open(ServerLevel level, Cell from) {
+            return to.free(level) && Math.abs(to.feet.y-from.feet.y)<=.6 && (sideX==null ||
+                    sideX.free(level) && sideZ.free(level) &&
+                    Math.abs(sideX.feet.y-from.feet.y)<=.6 && Math.abs(sideZ.feet.y-from.feet.y)<=.6);
         }
     }
 
     static final class Cell {
         final BlockPos block;
-        final Vec3 feet;
+        final double plane;
+        Vec3 feet;
         final List<Move> neighbors = new ArrayList<>(8);
         Cell parent;
         Move incoming;
@@ -56,6 +59,7 @@ final class Platform {
 
         Cell(BlockPos block, double height) {
             this.block = block;
+            this.plane = height;
             feet = new Vec3(block.getX()+.5,height,block.getZ()+.5);
         }
 
@@ -71,9 +75,9 @@ final class Platform {
             long now = level.getGameTime();
             if (now >= checked) {
                 checked = now+20;
-                clear = level.isLoaded(block) && !level.getBlockState(block.below()).getCollisionShape(level,block.below()).isEmpty()
-                        && level.getBlockState(block).getCollisionShape(level,block).isEmpty()
-                        && level.getBlockState(block.above()).getCollisionShape(level,block.above()).isEmpty();
+                double surface = WalkingSurface.height(level,block,plane);
+                clear = Double.isFinite(surface);
+                if (clear && surface!=feet.y) feet = new Vec3(feet.x,surface,feet.z);
             }
             return clear;
         }
@@ -155,24 +159,34 @@ final class Platform {
         if (connected.size()!=grid.size()) throw new IllegalArgumentException("请用通行区连接各区域");
     }
 
-    void tick(ServerLevel level, RailwayOperations ops) {
+    void tick(ServerLevel level, double rate) {
         long now = level.getGameTime();
         boarding.clear();
         budget = 8;
         full.clear();
-        credit = Math.min(1200,credit + Crowd.STEP*plan.rateAt(ops.seconds()));
-        if (credit>=1200 && people.size()<plan.capacity()) {
+        credit = rate==0 ? 0 : Math.min(1200*Crowd.STEP,credit+Crowd.STEP*rate);
+        while (credit>=1200 && people.size()<plan.capacity()) {
             var cell = free(level,Kind.SPAWN);
-            if (cell!=null) {
-                var walker = new Walker(random.nextInt(),cell,false);
-                walker.target(free(level,Kind.WAIT));
-                people.add(walker);
-                credit = 0;
-            }
+            if (cell==null) break;
+            var walker = new Walker(random.nextInt(),cell,false);
+            walker.target(free(level,Kind.WAIT));
+            people.add(walker);
+            credit -= 1200;
         }
+        credit=Math.min(credit,1200);
         int resumeAt = 0;
         for (var it=people.listIterator(); it.hasNext();) {
             var walker = it.next();
+            if (walker.next==null && !walker.cell.usable(level)) {
+                walker.release();
+                it.remove();
+                continue;
+            }
+            if (walker.next==null) walker.position = walker.cell.feet;
+            if (walker.goal!=null && !walker.goal.usable(level)) {
+                walker.headingToDoor = false;
+                walker.target(null);
+            }
             if (walker.leaving && walker.next==null && walker.goal==walker.cell) {
                 walker.release();
                 it.remove();
@@ -224,7 +238,7 @@ final class Platform {
     private boolean reserveNext(ServerLevel level, Walker walker, long now) {
         if (walker.goal==null || walker.goal==walker.cell || walker.retry>now) return false;
         var step = walker.path.peekFirst();
-        if (step==null || !step.open(level)) {
+        if (step==null || !step.open(level,walker.cell)) {
             if (budget<=0) return false;
             budget--;
             if (!route(level,walker,walker.goal)) {
@@ -257,7 +271,7 @@ final class Platform {
             for (var move : cell.neighbors) {
                 var next = move.to;
                 int cost = cell.cost+move.cost();
-                if (next.visited==search && next.cost<=cost || !move.open(level)) continue;
+                if (next.visited==search && next.cost<=cost || !move.open(level,cell)) continue;
                 next.visited = search;
                 next.cost = cost;
                 next.parent = cell;
@@ -279,9 +293,9 @@ final class Platform {
         int y = (int)Math.floor(origin.getY()+1+plan.floor()/16d);
         for (int x=-1; x<=1; x++) for (int z=-1; z<=1; z++) {
             var c = grid.get(new BlockPos(block.getX()+x,y,block.getZ()+z));
-            if (c==null || Math.abs(c.feet.y-door.y)>.75) continue;
+            if (c==null || !c.usable(level) || Math.abs(c.feet.y-door.y)>.75) continue;
             double distance = c.feet.distanceToSqr(door);
-            if (distance<nearest && c.usable(level)) {
+            if (distance<nearest) {
                 nearest = distance;
                 best = c;
             }

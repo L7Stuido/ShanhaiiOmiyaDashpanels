@@ -4,6 +4,8 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.ryanhcode.sable.companion.SableCompanion;
 import dev.ryanhcode.sable.sublevel.ClientSubLevel;
 import net.minecraft.Util;
+import com.shanhaii.omiyadashpanels.crew.CabinWalk;
+import com.shanhaii.omiyadashpanels.crew.WalkingSurface;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.core.BlockPos;
@@ -24,7 +26,7 @@ final class CrewWorld {
     private final BlockPos anchor;
     private Matrix4f inverse;
     private Cell start;
-    private List<Mark> path = List.of();
+    private List<Vec3> path = List.of();
     private long started;
     private boolean arrived;
 
@@ -91,7 +93,13 @@ final class CrewWorld {
             if (i == to) break;
         }
         route.add(target);
-        path = route;
+        double deck=1+draft.floorOffset()/16d;
+        path=route.stream().map(m->new Vec3(m.centerX(),deck,m.centerZ())).toList();
+        var level=Minecraft.getInstance().level;
+        if (WalkingSurface.marked(level,anchor)) {
+            path=new CabinWalk(level,anchor,draft.floorOffset()).route(path);
+            if (path.isEmpty()) return false;
+        }
         arrived = false;
         started = Util.getMillis();
         return true;
@@ -118,7 +126,7 @@ final class CrewWorld {
         for (int i = 1; i < path.size(); i++) {
             var a = path.get(i-1);
             var b = path.get(i);
-            float dx = b.centerX()-a.centerX(), dz = b.centerZ()-a.centerZ();
+            float dx = (float)(b.x-a.x), dz = (float)(b.z-a.z);
             double length = Math.hypot(dx, dz);
             if (remaining >= length && i < path.size()-1) {
                 remaining -= length;
@@ -126,7 +134,7 @@ final class CrewWorld {
             }
             arrived = remaining >= length;
             float f = arrived ? 1 : (float)(remaining/length);
-            var pose = new Matrix4f(matrix).translate(a.centerX()+f*dx, 0, a.centerZ()+f*dz)
+            var pose = new Matrix4f(matrix).translate((float)a.x+f*dx, 0, (float)a.z+f*dz)
                     .rotateY((float)Math.atan2(dx,dz));
             CrewPreview.walker(pose, buffer, arrived ? 0 : (float)Math.sin(walked*5),
                     draft.poses().get(Role.PASSENGER.ordinal()).slim());

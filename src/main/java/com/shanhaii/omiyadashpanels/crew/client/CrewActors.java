@@ -33,6 +33,9 @@ public final class CrewActors {
         com.shanhaii.omiyadashpanels.crew.CabinPlan.Snapshot.receive = packet -> {
             if (Minecraft.getInstance().screen instanceof CrewScreen screen) screen.receiveCabin(packet);
         };
+        com.shanhaii.omiyadashpanels.crew.TrafficSchedule.Reply.receive = packet -> {
+            if (Minecraft.getInstance().screen instanceof TrafficScreen screen) screen.receive(packet);
+        };
         CrewFrame.receive = frame -> {
             var level = Minecraft.getInstance().level;
             if (level != null) samples.put(frame.body(), new Sample(level, level.getGameTime(), frame));

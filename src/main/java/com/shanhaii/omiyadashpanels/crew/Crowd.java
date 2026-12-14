@@ -34,11 +34,19 @@ final class Crowd {
             cars.clear();
             return;
         }
-        var ops = RailwayOperations.get(level.getServer());
+        int hour=TrafficSchedule.hour(RailwayOperations.get(level.getServer()).seconds());
+        var schedule=book.schedule;
+        var sums=new HashMap<UUID,Integer>();
+        for (var p:platforms.values()) {
+            if (schedule.totals.containsKey(p.station))
+                sums.merge(p.station,schedule.weight(p,hour),Integer::sum);
+        }
         for (var platform : platforms.values()) {
             if (!level.isLoaded(platform.origin) ||
                     level.players().stream().noneMatch(player -> player.distanceToSqr(platform.origin.getCenter())<192*192)) continue;
-            platform.tick(level,ops);
+            int total=schedule.totals.getOrDefault(platform.station,TrafficSchedule.INHERIT).get(hour);
+            double rate=TrafficSchedule.share(total,schedule.weight(platform,hour),sums.getOrDefault(platform.station,0));
+            platform.tick(level,rate);
             active.add(platform);
         }
     }

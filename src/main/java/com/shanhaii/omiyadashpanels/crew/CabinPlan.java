@@ -122,6 +122,34 @@ public record CabinPlan(int floor, List<Point> aisle, List<Point> doors, List<Po
         return player.distanceToSqr(center)<=64*64;
     }
 
+    public record Detection(int floor,List<Point> aisle,List<Point> doors,List<Point> seats,int totalDoors) {}
+
+    public record Scan(BlockPos anchor,long request) implements CustomPacketPayload {
+        public static final Type<Scan> TYPE = new Type<>(ReverserAddon.path("scan_cabin"));
+        private static final StreamCodec<RegistryFriendlyByteBuf,Scan> CODEC = StreamCodec.of(
+                (b,p) -> { b.writeBlockPos(p.anchor); b.writeLong(p.request); },
+                b -> new Scan(b.readBlockPos(),b.readLong()));
+        @Override public Type<Scan> type() { return TYPE; }
+
+        private String scan(ServerPlayer player) {
+            if (!nearby(player,anchor)) return "请由车厢附近的管理员探测";
+            var level=player.serverLevel();
+            var owner=level.getBlockEntity(anchor);
+            if (!isWorkshop(owner)) return "请先点选工坊车体";
+            try {
+                var result=new WorkshopCar(level,owner).detect();
+                String encoded=JSON.toJson(result);
+                if (result.doors.size()>64 || result.aisle.size()>256 || result.seats.size()>512 || encoded.length()>LIMIT)
+                    return "车厢标记过多，请分节探测";
+                return encoded;
+            } catch (IllegalArgumentException invalid) {
+                return "探测失败 · "+invalid.getMessage();
+            } catch (ReflectiveOperationException | LinkageError failure) {
+                return "请检查工坊座位与门组件版本";
+            }
+        }
+    }
+
     public record Query(BlockPos anchor,long request) implements CustomPacketPayload {
         public static final Type<Query> TYPE = new Type<>(ReverserAddon.path("read_cabin"));
         private static final StreamCodec<RegistryFriendlyByteBuf,Query> CODEC = StreamCodec.of(
@@ -137,6 +165,7 @@ public record CabinPlan(int floor, List<Point> aisle, List<Point> doors, List<Po
                 b -> new Snapshot(b.readBlockPos(),b.readLong(),b.readUtf(LIMIT)));
         public static Consumer<Snapshot> receive = packet -> {};
         public CabinPlan plan() { return decode(json); }
+        public Detection detection() { return JSON.fromJson(json,Detection.class); }
         @Override public Type<Snapshot> type() { return TYPE; }
     }
 
@@ -183,6 +212,12 @@ public record CabinPlan(int floor, List<Point> aisle, List<Point> doors, List<Po
     }
 
     static void register(RegisterPayloadHandlersEvent event) {
+        event.registrar("cabin_scan_1").optional().playToServer(Scan.TYPE,Scan.CODEC,(p,ctx) ->
+                ctx.enqueueWork(()->{
+                    var player=(ServerPlayer)ctx.player();
+                    if (player.connection.hasChannel(Snapshot.TYPE))
+                        ctx.reply(new Snapshot(p.anchor,p.request,p.scan(player)));
+                }));
         var reader = event.registrar("cabin_read_1").optional();
         reader.playToClient(Snapshot.TYPE,Snapshot.CODEC,
                 (p,ctx) -> ctx.enqueueWork(() -> Snapshot.receive.accept(p)));

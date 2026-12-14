@@ -33,7 +33,7 @@ final class CrewMap {
     }
 
     void zoom(int delta) {
-        int next = Math.clamp(grid+delta*2, 8, 40);
+        int next = Math.clamp(grid+delta*2, 2, 40);
         panX = Math.round((float)panX*next/grid);
         panZ = Math.round((float)panZ*next/grid);
         grid = next;

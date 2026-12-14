@@ -131,6 +131,22 @@ record CrewDraft(int format, List<Pose> poses, List<Mark> marks, Flow flow, int 
         return new CabinPlan(floorOffset,points(Tool.AISLE),points(Tool.DOOR),points(Tool.SEAT),points(Tool.STAND),editor);
     }
 
+    private static Mark pointMark(Tool tool,CabinPlan.Point point) {
+        int x=Math.floorDiv(point.x()+8,16);
+        int z=Math.floorDiv(point.z()+8,16);
+        return new Mark(tool,x,z,x,z,point.x()-x*16,point.z()-z*16);
+    }
+
+    CrewDraft detected(CabinPlan.Detection scan) {
+        var result=new ArrayList<Mark>();
+        boolean keepAisle=marks.stream().anyMatch(m->m.tool==Tool.AISLE);
+        scan.doors().forEach(p->result.add(pointMark(Tool.DOOR,p)));
+        if (!keepAisle) scan.aisle().forEach(p->result.add(pointMark(Tool.AISLE,p)));
+        scan.seats().forEach(p->result.add(pointMark(Tool.SEAT,p)));
+        for (var m:marks) if (m.tool!=Tool.SEAT && m.tool!=Tool.DOOR) result.add(m);
+        return new CrewDraft(format,poses,result,flow,keepAisle ? floorOffset : scan.floor());
+    }
+
     static CrewDraft fromCabin(CabinPlan plan) {
         var editor = plan.editor();
         var points = new java.util.EnumMap<CabinPlan.Kind,List<CabinPlan.Point>>(CabinPlan.Kind.class);
@@ -149,9 +165,7 @@ record CrewDraft(int format, List<Pose> poses, List<Mark> marks, Flow flow, int 
         var marks = new ArrayList<Mark>();
         for (var kind : order) {
             var point = points.get(kind).get(next[kind.ordinal()]++);
-            int x = Math.floorDiv(point.x()+8,16);
-            int z = Math.floorDiv(point.z()+8,16);
-            marks.add(new Mark(Tool.valueOf(kind.name()),x,z,x,z,point.x()-x*16,point.z()-z*16));
+            marks.add(pointMark(Tool.valueOf(kind.name()),point));
         }
         var defaults = empty();
         var flow = editor==null ? defaults.flow : new Flow(defaults.flow.perMinute,defaults.flow.capacity,
