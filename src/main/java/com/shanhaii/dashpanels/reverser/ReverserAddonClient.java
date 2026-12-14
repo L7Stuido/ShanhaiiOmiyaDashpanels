@@ -20,6 +20,7 @@ public class ReverserAddonClient {
         com.shanhaii.omiyadashpanels.instrument.client.InstrumentClient.register(modEventBus);
         com.shanhaii.omiyadashpanels.controls.client.ControlClient.register(modEventBus);
         com.shanhaii.omiyadashpanels.cab.client.CabHud.register(modEventBus);
+        com.shanhaii.omiyadashpanels.crew.client.CrewActors.register();
         com.shanhaii.omiyadashpanels.cab.client.ParkingMarkerRenderer.register();
         ReverserPreloadedModels.init();
         jp.omiyalab.omiyasignals.client.WaysideRenderer.init();

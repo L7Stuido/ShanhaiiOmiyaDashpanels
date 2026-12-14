@@ -27,6 +27,9 @@ public class ReverserAddon {
         com.shanhaii.omiyadashpanels.pantograph.PantographPositionRegistration.register(modEventBus);
         NeoForge.EVENT_BUS.addListener(com.shanhaii.omiyadashpanels.pantograph.PantographPositionRegistration::interact);
         com.shanhaii.omiyadashpanels.instrument.Workshop.register(modEventBus);
+        modEventBus.addListener(com.shanhaii.omiyadashpanels.crew.CrewFrame::register);
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.server.ServerStoppedEvent e) ->
+                com.shanhaii.omiyadashpanels.crew.CrewService.clear());
         ReverserBlocks.register(modEventBus);
         ReverserBlockEntities.register(modEventBus);
         ReverserEntityTypes.register(modEventBus);

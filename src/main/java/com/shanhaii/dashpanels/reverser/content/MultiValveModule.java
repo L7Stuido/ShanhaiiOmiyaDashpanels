@@ -233,7 +233,8 @@ public class MultiValveModule extends TransformableModule implements IExternalUp
                 poseStack.translate(0.0F, INSERTION_HEIGHT_OFFSET, 0.0F);
             }
             poseStack.rotateAround(
-                    Axis.YP.rotationDegrees(Mth.lerp(partialTick, this.lastRenderAngle, this.renderAngle)),
+                    Axis.YP.rotationDegrees(com.shanhaii.omiyadashpanels.crew.client.CrewActors.handle(
+                        panelBlockEntity.getBlockPos(), false, Mth.lerp(partialTick, this.lastRenderAngle, this.renderAngle))),
                     PIVOT_X,
                     PIVOT_Y,
                     PIVOT_Z

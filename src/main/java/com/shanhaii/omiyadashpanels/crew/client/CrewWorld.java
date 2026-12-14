@@ -136,8 +136,15 @@ final class CrewWorld {
 
     void render(RenderLevelStageEvent event, CrewDraft draft, Tool tool, double mx, double my) {
         var mc = Minecraft.getInstance();
+        var transform = relativePose(event, anchor, 1.018+draft.floorOffset()/16d);
+        inverse = new Matrix4f(event.getProjectionMatrix()).mul(event.getModelViewMatrix()).mul(transform).invert();
+        draw(event, draft, tool, mx, my, transform, mc);
+    }
+
+    static Matrix4f relativePose(RenderLevelStageEvent event, BlockPos anchor, double height) {
+        var mc = Minecraft.getInstance();
         var camera = event.getCamera().getPosition();
-        var origin = Vec3.atLowerCornerOf(anchor).add(0, 1.018+draft.floorOffset()/16d, 0);
+        var origin = Vec3.atLowerCornerOf(anchor).add(0, height, 0);
         Matrix4f transform = new Matrix4f();
         if (SableCompanion.INSTANCE.getContaining(mc.level, anchor) instanceof ClientSubLevel body) {
             var pose = body.renderPose(event.getPartialTick().getGameTimeDeltaPartialTick(false));
@@ -150,7 +157,11 @@ final class CrewWorld {
         }
         var relative = origin.subtract(camera);
         transform.setTranslation((float)relative.x, (float)relative.y, (float)relative.z);
-        inverse = new Matrix4f(event.getProjectionMatrix()).mul(event.getModelViewMatrix()).mul(transform).invert();
+        return transform;
+    }
+
+    private void draw(RenderLevelStageEvent event, CrewDraft draft, Tool tool, double mx, double my,
+                      Matrix4f transform, Minecraft mc) {
         var matrix = new Matrix4f(event.getPoseStack().last().pose()).mul(transform);
         var source = mc.renderBuffers().bufferSource();
         var layer = RenderType.debugStructureQuads();

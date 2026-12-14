@@ -1,0 +1,157 @@
+package com.shanhaii.omiyadashpanels.crew.client;
+
+import com.shanhaii.omiyadashpanels.crew.CrewFrame;
+import dev.ryanhcode.sable.companion.SableCompanion;
+import dev.ryanhcode.sable.sublevel.ClientSubLevel;
+import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.renderer.RenderType;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import net.neoforged.neoforge.common.NeoForge;
+import org.joml.Matrix4f;
+import org.joml.Vector3f;
+import com.shanhaii.dashpanels.reverser.content.PanelGeometry;
+import com.shanhaii.dashpanels.reverser.content.ElectricControllerModule;
+import com.shanhaii.dashpanels.reverser.content.MultiValveModule;
+import moth.boxxed.panels.api.panel.AbstractPanelBlockEntity;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+
+/** Passive actors in the model's coordinate frame. A snapshot never issues vehicle commands. */
+public final class CrewActors {
+    private record Sample(ClientLevel level, long received, CrewFrame frame) {}
+    private static final Map<UUID, Sample> samples = new HashMap<>();
+    private static final float PI = (float)Math.PI;
+
+    public static void register() {
+        CrewFrame.receive = frame -> {
+            var level = Minecraft.getInstance().level;
+            if (level != null) samples.put(frame.body(), new Sample(level, level.getGameTime(), frame));
+        };
+        NeoForge.EVENT_BUS.addListener(CrewActors::render);
+        NeoForge.EVENT_BUS.addListener(CrewActors::logout);
+    }
+
+    private static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
+        samples.clear();
+        PassengerSkin.clear();
+    }
+
+    private static void render(RenderLevelStageEvent event) {
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES || samples.isEmpty()) return;
+        var level = Minecraft.getInstance().level;
+        if (level == null) return;
+        long now = level.getGameTime();
+        samples.values().removeIf(s -> s.level() != level || now - s.received() > 12);
+        for (var sample : samples.values()) {
+            var frame = sample.frame();
+            if (!(SableCompanion.INSTANCE.getContaining(level,frame.anchor()) instanceof ClientSubLevel body)
+                    || !body.getUniqueId().equals(frame.body())) continue;
+            var base = new Matrix4f(event.getPoseStack().last().pose())
+                    .mul(CrewWorld.relativePose(event,frame.anchor(),1.54))
+                    .translate(.5f,0,.5f);
+            base.rotateY(-frame.facing()*PI/2);
+            double tick = frame.tick() + now - sample.received() + event.getPartialTick().getGameTimeDeltaPartialTick(false);
+            var rear = new Matrix4f(event.getPoseStack().last().pose())
+                    .mul(CrewWorld.relativePose(event,frame.tail(),1.54))
+                    .translate(.5f,0,.5f).rotateY(PI-frame.facing()*PI/2);
+            renderCar(base, rear, frame, tick);
+        }
+    }
+
+    private static float ramp(double t, double duration) {
+        float f = (float)Math.clamp(t/duration,0,1);
+        return f*f*(3-2*f);
+    }
+
+    private static float pulse(double t, long start, int length) {
+        if (start == 0) return 0;
+        return ramp(t-start,6)*ramp(start+length-t,6);
+    }
+
+    private static BlockPos desk(CrewFrame frame, boolean throttle) {
+        var forward = Direction.from2DDataValue(frame.facing());
+        var panel = frame.anchor().relative(forward,11).above(3);
+        return throttle ? panel.relative(forward.getCounterClockWise()) : panel;
+    }
+
+    private static float angle(CrewFrame frame, boolean throttle) {
+        return throttle ? -270*Math.clamp(frame.power(),0,1) : 22.5f-112.5f*frame.brake();
+    }
+
+    /** The automatic desk animation changes neither the module notch nor its output. */
+    public static float handle(BlockPos panel, boolean throttle, float manual) {
+        for (var sample : samples.values()) {
+            var frame = sample.frame();
+            if ((frame.occupied() & 2) == 0 && desk(frame,throttle).equals(panel)) return angle(frame,throttle);
+        }
+        return manual;
+    }
+
+    // Reuse the panel renderer's transform, including the module adjustment from the wrench.
+    private static Vector3f grip(CrewFrame frame, boolean throttle) {
+        var pos = desk(frame,throttle);
+        if (!(Minecraft.getInstance().level.getBlockEntity(pos) instanceof AbstractPanelBlockEntity panel)) return null;
+        for (var module : panel.getModules().values()) {
+            if (throttle ? !(module instanceof ElectricControllerModule) : !(module instanceof MultiValveModule)) continue;
+            var offset = pos.subtract(frame.anchor());
+            var matrix = new Matrix4f().rotateY(frame.facing()*PI/2)
+                    .translate(offset.getX()-.5f,offset.getY()-1.54f,offset.getZ()-.5f)
+                    .mul(PanelGeometry.model(module)).translate(1.5f/16,0,1.5f/16)
+                    .rotateY(PI+(float)Math.toRadians(angle(frame,throttle)));
+            var point = throttle ? new Vector3f(0,1.6f,2) : new Vector3f(3.8f,2.3f,0);
+            return matrix.transformPosition(point.div(16));
+        }
+        return null;
+    }
+
+    private static void renderCar(Matrix4f base, Matrix4f rear, CrewFrame frame, double tick) {
+        var source = Minecraft.getInstance().renderBuffers().bufferSource();
+        var layer = RenderType.debugQuads();
+        var buffer = source.getBuffer(layer);
+        if ((frame.occupied() & 2) == 0) {
+            CrewPreview.driver(base,buffer,grip(frame,true),grip(frame,false),pulse(tick,frame.point(),28));
+        }
+        int side = frame.side() == 0 ? 1 : frame.side();
+        if (!frame.anchor().equals(frame.tail()) && (frame.occupied() & 4) == 0) {
+            CrewPreview.seat(new Matrix4f(rear).translate(.88f,1.38f,10.18f).scale(.88f),buffer);
+            double elapsed = frame.rise() == 0 ? 0 : tick-frame.rise();
+            double away = frame.depart() == 0 ? 0 : tick-frame.depart();
+            float standing = ramp(elapsed,12)*(1-ramp(away-84,12));
+            float walk = ramp(elapsed-12,54)*(1-ramp(away-30,54));
+            float stride = (float)Math.sin(19*walk)*4*walk*(1-walk);
+            float lean = frame.close()==0 ? 0 : ramp(tick-frame.close()-16,12)*(1-ramp(away-16,13));
+            float press = Math.max(pulse(tick,frame.open(),17),pulse(tick,frame.close(),15));
+            float descend = ramp(walk-.22,.4);
+            float across = ramp(walk-.58,.42);
+            float x = .88f*(1-ramp(walk,.24))-side*(1.07f+.19f*lean)*across;
+            var guard = new Matrix4f(rear).translate(x,1.38f*(1-descend),10.18f+.19f*ramp(walk,.22)-.70f*descend)
+                    .rotateY(-PI*.5f*ramp(walk,.19f)*(1-across) -side*PI*across*(.47f+.53f*lean)).scale(.88f+.08f*descend);
+            CrewPreview.guard(guard,buffer,standing,press,side*lean,stride);
+        }
+        source.endBatch(layer);
+        if (frame.board() != 0 && (frame.occupied() & 1) == 0) passenger(base,frame,side,tick);
+    }
+
+    private static void passenger(Matrix4f base, CrewFrame frame, int side, double tick) {
+        boolean leaving = frame.alight()!=0;
+        double t = leaving ? 114-(tick-frame.alight()) : tick-frame.board();
+        if (t < 0) return;
+        float crossing = (float)Math.clamp(t/48,0,1);
+        float aisle = (float)Math.clamp((t-48)/44,0,1);
+        float row = ramp(t-92,12);
+        float sit = ramp(t-104,10);
+        float x = side*4.25f*(1-crossing)+.7578125f*row;
+        float z = -7.5625f+3.265625f*aisle;
+        float yaw = -side*(1-ramp(t-44,8))*PI/2;
+        if (leaving) yaw += PI*(1-ramp(t-92,12));
+        float swing = (float)Math.sin(t*.37)*(1-sit);
+        var position = new Matrix4f(base).translate(x,0,z).rotateY(yaw);
+        PassengerSkin.draw(position,frame.passenger(),swing,sit);
+    }
+}

@@ -103,7 +103,8 @@ public final class ElectricControllerModule extends TransformableModule
 
         poseStack.pushPose();
         poseStack.rotateAround(
-                Axis.YP.rotationDegrees(Mth.lerp(partialTick, this.lastRenderAngle, this.renderAngle)),
+                Axis.YP.rotationDegrees(com.shanhaii.omiyadashpanels.crew.client.CrewActors.handle(
+                        panelBlockEntity.getBlockPos(), true, Mth.lerp(partialTick, this.lastRenderAngle, this.renderAngle))),
                 PIVOT_X,
                 PIVOT_Y,
                 PIVOT_Z

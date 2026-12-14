@@ -531,6 +531,7 @@ public final class TrainControlNetwork {
         CabOutputAuthority.commit(level, permissions, modeSelectors, activeTransmitters, heldBodies, localDoorOutputs);
         com.shanhaii.omiyadashpanels.operations.AutomaticDriving.tick(level);
         com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.tick(level);
+        com.shanhaii.omiyadashpanels.crew.CrewService.tick(level, nextViews.keySet());
         com.shanhaii.omiyadashpanels.operations.TimetableRecorder.tick(level);
     }
     private static boolean observeBrakeHandles(TrainControlModule desk, List<Module> modules) {

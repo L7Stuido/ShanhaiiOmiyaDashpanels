@@ -5,6 +5,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.RenderType;
 import org.joml.Matrix4f;
+import org.joml.Vector3f;
 
 import static com.shanhaii.omiyadashpanels.crew.client.CrewDraft.*;
 
@@ -24,6 +25,53 @@ final class CrewPreview {
         var model = new CrewPreview(new Matrix4f(transform).scale(.05859375f).translate(0, 12, 0), consumer);
         model.person(new Pose(0,0,0,0,0,30,slim), Role.PASSENGER, 3, swing);
     }
+
+    static void passenger(Matrix4f transform, VertexConsumer consumer, float swing, float sit) {
+        var model = new CrewPreview(new Matrix4f(transform).scale(.05859375f).translate(0, 12-2*sit, 0), consumer);
+        model.standing = 1-sit;
+        model.stride = swing;
+        model.person(new Pose(0,0,0,0,0,81,false), Role.PASSENGER, 4, 0);
+    }
+
+    static void seat(Matrix4f transform, VertexConsumer consumer) {
+        new CrewPreview(new Matrix4f(transform).scale(.05859375f).translate(0,10.7f,0),consumer).chair();
+    }
+
+    static void driver(Matrix4f car, VertexConsumer consumer, Vector3f throttle, Vector3f valve, float point) {
+        var origin = new Vector3f(.8f,1.38f,10.30f);
+        var pose = new Matrix4f(car).translate(origin).scale(.88f);
+        seat(pose,consumer);
+        float unit = .05859375f*.88f;
+        var model = new CrewPreview(new Matrix4f(pose).scale(.05859375f).translate(0,10.7f,0),consumer);
+        if (throttle != null) model.throttle = throttle.sub(origin).div(unit).sub(0,10.7f,0);
+        if (valve != null) model.valve = valve.sub(origin).div(unit).sub(0,10.7f,0);
+        model.person(new Pose(0,0,0,0,7,81,false),Role.DRIVER,1,point);
+    }
+
+    private Vector3f throttle, valve;
+
+    private void reach(Matrix4f torso, int side, Vector3f target, float point, int coat) {
+        var shoulder = torso.transformPosition(new Vector3f(side*5.8f,10,0));
+        var direction = new Vector3f(target).sub(shoulder);
+        if (side < 0) direction.lerp(new Vector3f(0,3.7f,10),point);
+        float length = direction.length();
+        if (length < .01f) return;
+        var arm = new Matrix4f(base).translate(shoulder)
+                .rotateTowards(direction.normalize(),new Vector3f(0,1,0));
+        box(arm,0,0,length*.45f,3.8f,3.8f,length*.9f,coat);
+        box(arm,0,0,length-2.2f,3.9f,3.9f,.55f,GOLD);
+        box(arm,0,0,length,3.8f,3.8f,2.7f,WHITE);
+    }
+
+    static void guard(Matrix4f pose, VertexConsumer consumer, float standing, float press, float lean, float stride) {
+        var model = new CrewPreview(new Matrix4f(pose).scale(.05859375f).translate(0,10.7f+1.3f*standing,0),consumer);
+        model.press = press;
+        model.stride = stride;
+        model.standing = standing;
+        model.person(new Pose(0,0,0,0,0,81,true),Role.CONDUCTOR,4,lean);
+    }
+
+    private float standing, stride, press;
 
     private CrewPreview(GuiGraphics graphics, int cx, int cy, float scale, float yaw, float pitch) {
         graphics.flush();
@@ -67,21 +115,22 @@ final class CrewPreview {
             case PASSENGER -> 0xffc78148;
         };
         boolean rise = action == 2 && !driver;
-        float standing = rise ? blend : 0;
+        float standing = action==4 ? this.standing : rise ? blend : 0;
         float turn = !driver && action == 1 ? -40 * blend : 0;
-        Matrix4f hip = new Matrix4f(base).translate(pose.lateral(), pose.height()+standing*1.5f,
-                pose.forward()+standing*8).rotateY(rad(pose.yaw()));
+        Matrix4f hip = new Matrix4f(base).translate(pose.lateral(), pose.height()+(rise ? standing*1.5f : 0),
+                pose.forward()+(rise ? standing*8 : 0)).rotateY(rad(pose.yaw()));
         boolean walking = action == 3;
         for (int side : new int[]{-1, 1}) {
             Matrix4f leg = new Matrix4f(hip).translate(side * 2, 0, 0);
-            if (walking) leg.rotateX(rad(side*blend*25));
+            if (action==4) leg.rotateX(rad(-81*(1-standing)+side*stride*26));
+            else if (walking) leg.rotateX(rad(side*blend*25));
             else leg.rotateY(rad(side*10*(1-standing))).rotateX(rad(-pose.legs()*(1-standing)));
             box(leg, 0, -5, 0, 3.95f, 10, 4, 0xff263647);
             box(leg, 0, -11, .25f, 4, 2, 4.5f, BOOT);
         }
         float lean = pose.lean() + (driver && action == 2 ? 10*blend : 0);
         Matrix4f body = new Matrix4f(hip).rotateX(rad(lean)).rotateY(rad(turn))
-                .rotateZ(rad(role == Role.CONDUCTOR ? 22*standing : 0));
+                .rotateZ(rad(action==4 ? -39*blend : role == Role.CONDUCTOR ? 22*standing : 0));
         box(body, 0, 6, 0, 8, 12, 4, coat);
         box(body, 0, 1.3f, 0, 8.1f, .9f, 4.1f, BOOT);
         if (!passenger) {
@@ -91,7 +140,7 @@ final class CrewPreview {
             for (int y = 3; y < 8; y += 2) box(body, 0, y, 2.1f, .5f, .5f, .3f, GOLD);
         }
         Matrix4f head = new Matrix4f(body).translate(0, 12, 0).rotateX(rad(-lean*.8f))
-                .rotateY(rad(action == 1 ? -18*blend : 0));
+                .rotateY(rad(action == 1 ? -18*blend : action==4 ? 35*blend : 0));
         box(head, 0, 4, 0, 8, 8, 8, SKIN);
         box(head, 0, 5, -1.7f, 8.15f, 6.2f, 5, HAIR);
         box(head, 0, 7, 0, 8.2f, 2.3f, 8.2f, HAIR);
@@ -108,11 +157,17 @@ final class CrewPreview {
             box(head, 0, 8, 4.7f, 1.5f, 1.5f, .4f, GOLD);
         }
         for (int side : new int[]{-1, 1}) {
-            float angle = driver ? 53 : 28;
+            Vector3f target = side > 0 ? throttle : valve;
+            if (driver && target != null && target.lengthSquared() < 24*24) {
+                reach(new Matrix4f().rotateX(rad(lean)),side,target,blend,coat);
+                continue;
+            }
+            float angle = driver ? 58 : 28;
             if (walking) angle = side*blend*18;
-            if (action == 1 && side == -1 && !passenger) angle += (driver ? 57 : 48) * blend;
+            if (action == 1 && side == -1 && !passenger) angle += (driver ? 43 : 48) * blend;
             if (action == 2 && driver) angle += 18 * blend;
             angle *= 1-standing;
+            if (action==4) angle += side*stride*21+(side<0?press*62:0);
             float size = pose.slim() ? 3 : 4;
             Matrix4f arm = new Matrix4f(body).translate(side * (4+size/2), 10, 0).rotateX(rad(-angle));
             box(arm, 0, -2.75f, 0, size, 9.5f, 4, coat);
