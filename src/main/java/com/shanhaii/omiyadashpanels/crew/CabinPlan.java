@@ -20,7 +20,7 @@ import java.util.function.Consumer;
 
 /** Car-local passenger routes are saved on the Workshop model's parent block. */
 public record CabinPlan(int floor, List<Point> aisle, List<Point> doors, List<Point> seats, List<Point> stands,
-                        Editor editor, Uniforms uniforms) {
+                        Editor editor, Uniforms uniforms, CabinDuty cab) {
     private static final Gson JSON = new Gson();
     private static final String KEY = "OmiyaPassengerLayout";
     private static final int LIMIT = 28000;
@@ -62,12 +62,27 @@ public record CabinPlan(int floor, List<Point> aisle, List<Point> doors, List<Po
         this(floor,aisle,doors,seats,stands,editor,null);
     }
 
+    public CabinPlan(int floor, List<Point> aisle, List<Point> doors, List<Point> seats, List<Point> stands,
+                     Editor editor, Uniforms uniforms) {
+        this(floor, aisle, doors, seats, stands, editor, uniforms, null);
+    }
+
     public boolean defaultRoute() { return doors.isEmpty(); }
 
     static CabinPlan withUniforms(CabinPlan route, Uniforms uniforms) {
-        if (route==null || route.defaultRoute())
-            return new CabinPlan(0,List.of(),List.of(),List.of(),List.of(),null,uniforms);
-        return new CabinPlan(route.floor,route.aisle,route.doors,route.seats,route.stands,route.editor,uniforms);
+        if (route==null) return defaults(uniforms, null);
+        return new CabinPlan(route.floor,route.aisle,route.doors,route.seats,route.stands,route.editor,uniforms,route.cab);
+    }
+
+    private static CabinPlan defaults(Uniforms uniforms, CabinDuty cab) {
+        return new CabinPlan(0,List.of(),List.of(),List.of(),List.of(),null,uniforms,cab);
+    }
+
+    // An older route draft doesn't carry the cab installed with the car.
+    CabinPlan inherit(CabinPlan saved) {
+        if (saved==null) return this;
+        return new CabinPlan(floor,aisle,doors,seats,stands,editor,
+                uniforms==null ? saved.uniforms : uniforms, cab==null ? saved.cab : cab);
     }
 
     public CabinPlan {
@@ -82,7 +97,7 @@ public record CabinPlan(int floor, List<Point> aisle, List<Point> doors, List<Po
             }
             for (int count : counts) if (count!=0) throw new IllegalArgumentException("车厢标记不完整");
         }
-        boolean defaultRoute = uniforms!=null && editor==null && aisle.isEmpty() && doors.isEmpty()
+        boolean defaultRoute = (uniforms!=null || cab!=null) && editor==null && aisle.isEmpty() && doors.isEmpty()
                 && seats.isEmpty() && stands.isEmpty();
         if (!defaultRoute && (aisle.isEmpty() || doors.isEmpty() || seats.isEmpty() && stands.isEmpty()))
             throw new IllegalArgumentException("请标记客门、过道以及座位入口或站立点");
@@ -112,10 +127,9 @@ public record CabinPlan(int floor, List<Point> aisle, List<Point> doors, List<Po
         return json.isEmpty() ? null : decode(json);
     }
 
-    private static Uniforms savedUniforms(BlockEntity owner) {
+    private static CabinPlan savedPlan(BlockEntity owner) {
         try {
-            var plan = read(owner);
-            return plan==null ? null : plan.uniforms;
+            return read(owner);
         } catch (IllegalArgumentException | com.google.gson.JsonParseException | NullPointerException invalid) {
             // A broken older route must still be replaceable or resettable.
             return null;
@@ -247,14 +261,14 @@ public record CabinPlan(int floor, List<Point> aisle, List<Point> doors, List<Po
                 if (!isWorkshop(owner))
                     throw new IllegalArgumentException("请用扳手点选时装工坊车体");
                 if (json.isEmpty()) {
-                    var uniforms = savedUniforms(owner);
-                    if (uniforms==null) owner.getPersistentData().remove(KEY);
-                    else owner.getPersistentData().putString(KEY,withUniforms(null,uniforms).encoded());
+                    var saved = savedPlan(owner);
+                    if (saved==null || saved.uniforms==null && saved.cab==null) owner.getPersistentData().remove(KEY);
+                    else owner.getPersistentData().putString(KEY,defaults(saved.uniforms,saved.cab).encoded());
                     player.sendSystemMessage(Component.literal("已恢复车厢默认路线"));
                 } else {
                     var plan = decode(json);
                     if (plan.defaultRoute()) throw new IllegalArgumentException("请先标记车内路线");
-                    if (plan.uniforms==null) plan = withUniforms(plan,savedUniforms(owner));
+                    plan = plan.inherit(savedPlan(owner));
                     var car = ModelSeats.configured(level,owner,plan);
                     owner.getPersistentData().putString(KEY,plan.encoded());
                     player.sendSystemMessage(Component.literal("已应用车厢路线 · 客门 "+car.doors.size()

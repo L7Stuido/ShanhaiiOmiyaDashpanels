@@ -48,10 +48,30 @@ public record CrewFrame(UUID body, BlockPos anchor, BlockPos tail, long tick, in
 
     @Override public Type<CrewFrame> type() { return TYPE; }
 
+    /** Additional local geometry only for trains that need it. Legacy TN frames keep the original codec. */
+    public record Placed(UUID train, CrewFrame motion, CabinDuty driver, CabinDuty guard, UUID rearBody,
+                         int rearFacing) implements CustomPacketPayload {
+        public static final Type<Placed> TYPE = new Type<>(ReverserAddon.path("crew_placed"));
+        public static Consumer<Placed> receive = packet -> {};
+        private static final StreamCodec<RegistryFriendlyByteBuf, Placed> CODEC = StreamCodec.of((buf,p) -> {
+            buf.writeUUID(p.train);
+            CrewFrame.CODEC.encode(buf,p.motion);
+            buf.writeNullable(p.driver,(b,c) -> c.write(b));
+            buf.writeNullable(p.guard,(b,c) -> c.write(b));
+            buf.writeUUID(p.rearBody);
+            buf.writeByte(p.rearFacing);
+        }, buf -> new Placed(buf.readUUID(),CrewFrame.CODEC.decode(buf),buf.readNullable(CabinDuty::read),
+                buf.readNullable(CabinDuty::read),buf.readUUID(),buf.readByte()));
+
+        @Override public Type<Placed> type() { return TYPE; }
+    }
+
     public static void register(RegisterPayloadHandlersEvent event) {
         PlatformPlan.register(event);
         CabinPlan.register(event);
         CrowdFrame.register(event);
+        event.registrar("crew_placed_1").optional().playToClient(Placed.TYPE, Placed.CODEC,
+                (packet,ctx) -> ctx.enqueueWork(() -> Placed.receive.accept(packet)));
         event.registrar("crew_1").optional().playToClient(TYPE, CODEC,
                 (frame,ctx) -> ctx.enqueueWork(() -> receive.accept(frame)));
     }

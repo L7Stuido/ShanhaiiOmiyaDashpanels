@@ -23,8 +23,7 @@ import java.util.*;
 public final class CrewService {
     private static final Map<ServerLevel,Map<UUID,CrewService>> ACTIVE = new WeakHashMap<>();
     private static final Map<ServerLevel,Crowd> CROWDS = new WeakHashMap<>();
-    private List<ModelSeats> cars = List.of();
-    private ModelSeats model, tail;
+    private CrewConsist consist;
     private Direction facingCab;
 
     static void refreshModels(ServerLevel level) {
@@ -89,47 +88,65 @@ public final class CrewService {
                 || run.controller!=null && !manual.controller.equals(run.controller))) manual = null;
         Direction forward = automatic ? (run.automaticDirection<0 ? cab.forward.getOpposite() : cab.forward)
                 : manualDirection(controller,cab.forward);
-        if (now >= nextLookup || facingCab != forward) {
-            cars = ModelSeats.find(level,body);
+        if (facingCab!=null && facingCab!=forward) {
+            // Door and pointing animations belong to the previous operating end.
+            rise = open = close = depart = point = board = alight = 0;
+            action = null;
+            called = null;
+            waiting = berthed = false;
+        }
+        if (now >= nextLookup || facingCab != forward || consist==null) {
+            consist = CrewConsist.find(level,body,forward);
             facingCab = forward;
-            model = cars.stream().filter(c -> c.forward==facingCab).findFirst().orElse(null);
-            tail = cars.stream().filter(c -> c.forward==facingCab.getOpposite()).findFirst().orElse(null);
             nextLookup = now + 40;
+            occupied = 0;
         }
         Boarding stop = null;
         if (automatic) {
             if (now%Crowd.STEP==0 || !crowd.managed) stop = Boarding.automatic(level,run);
         } else if (manual!=null) {
-            stop = manual.observe(level,cars,speed,now);
+            stop = manual.observe(level,consist.cars(),speed,now);
         }
-        crowd.train(level,body,cars,forward,stop);
-        if (model == null) return;
-        updateGuard(run,automatic,speed,stop,crowd.managed,now);
-        if (now%4==0) {
-            if (automatic) signal(level,controller,run,now,forward==cab.forward ? 1 : -1);
-            occupied = 0;
-            for (var player : level.players()) {
-                var seat = player.getVehicle();
-                if (seat == null) continue;
-                if (seat.getPersistentData().getInt("OmiyaSeatIndex")==2
-                        && seat.position().distanceToSqr(Vec3.atCenterOf(model.anchor()))<100) occupied |= 1;
-                var occupiedSeat = CabBindings.occupiedSeat(player);
-                if (cab.seat.equals(occupiedSeat) || model.cabSeat().equals(occupiedSeat)) occupied |= 2;
-                if (tail != null && tail.cabSeat().equals(occupiedSeat)) occupied |= 4;
-            }
-        }
+        crowd.train(level,consist.cars(),stop);
+        var front = consist.head();
+        var rear = consist.tail();
+        if (front==null && rear==null) return;
+        ModelSeats model = front==null ? null : front.model();
+        ModelSeats tail = rear==null ? null : rear.model();
+        updateGuard(run,automatic,speed,stop,crowd.managed,now,model);
+        if (now%4==0 && automatic && front!=null)
+            signal(level,controller,run,now,forward==cab.forward ? 1 : -1);
         if (now%2!=0) return;
-        var command = automatic ? AutomaticDriving.directCommand(controller) : null;
-        var uniforms = model.uniforms;
-        if (uniforms==null && tail!=null) uniforms = tail.uniforms;
-        int flags = CrewFrame.flags(automatic ? occupied : occupied | 2,uniforms==null ? Uniforms.DEFAULT : uniforms);
-        var frame = new CrewFrame(body.getUniqueId(),model.anchor(),tail == null ? model.anchor() : tail.anchor(),now,forward.get2DDataValue(),
-                side,command==null?0:(float)command.request(),command==null?0:(float)command.brakeDemand(),
-                point,rise,open,close,depart,board,alight,passenger,flags);
-        Vec3 world = body.logicalPose().transformPosition(model.anchor().getCenter());
+        occupied = 0;
         for (var player : level.players()) {
-            if (player.distanceToSqr(world)<128*128 && player.connection.hasChannel(CrewFrame.TYPE))
-                PacketDistributor.sendToPlayer(player,frame);
+            var seat = player.getVehicle();
+            if (seat == null) continue;
+            if (model!=null && model.cab==null && seat.getPersistentData().getInt("OmiyaSeatIndex")==2
+                    && seat.position().distanceToSqr(Vec3.atCenterOf(model.anchor()))<100) occupied |= 1;
+            var bound = CabBindings.occupiedSeat(player);
+            if (model!=null && (model.occupied(bound,seat) || cab.forward==forward && cab.seat.equals(bound))) occupied |= 2;
+            if (tail!=null && (tail.occupied(bound,seat) || cab.forward!=forward && cab.seat.equals(bound))) occupied |= 4;
+        }
+        if (!automatic || front==null) occupied |= 2;
+        if (rear==null) occupied |= 4;
+        var command = automatic ? AutomaticDriving.directCommand(controller) : null;
+        var uniforms = model==null ? null : model.uniforms;
+        if (uniforms==null && tail!=null) uniforms = tail.uniforms;
+        int flags = CrewFrame.flags(occupied,uniforms==null ? Uniforms.DEFAULT : uniforms);
+        var primary = front==null ? rear : front;
+        var last = rear==null ? primary : rear;
+        var frame = new CrewFrame(primary.body().getUniqueId(),primary.model().anchor(),last.model().anchor(),
+                now,primary.travel().get2DDataValue(),side,
+                command==null?0:(float)command.request(),command==null?0:(float)command.brakeDemand(),
+                point,rise,open,close,depart,board,alight,passenger,flags);
+        boolean legacy = model!=null && model.cab==null && (tail==null || tail.cab==null && rear.body()==front.body());
+        var packet = legacy ? frame : new CrewFrame.Placed(body.getUniqueId(),frame,model==null ? null : model.cab,
+                tail==null ? null : tail.cab,last.body().getUniqueId(),last.travel().getOpposite().get2DDataValue());
+        var start = primary.center();
+        var end = last.center();
+        for (var player : level.players()) {
+            if (Math.min(player.distanceToSqr(start),player.distanceToSqr(end))<128*128 && player.connection.hasChannel(packet.type()))
+                PacketDistributor.sendToPlayer(player,packet);
         }
     }
 
@@ -141,8 +158,8 @@ public final class CrewService {
     }
 
     private void updateGuard(RailwayOperations.Run run, boolean automatic, double speed,
-                             Boarding stop, boolean managed, long now) {
-        if (managed) board = alight = 0;
+                             Boarding stop, boolean managed, long now, ModelSeats model) {
+        if (managed || model==null || model.cab!=null) board = alight = 0;
         var step = manual==null ? run.route.steps().get(run.step) : manual.step;
         var current = manual==null ? run.actionId() : manual.action;
         boolean approaching = run.distanceKnown && run.remaining>=-.75 && run.remaining<Math.max(7,speed*5);
@@ -170,7 +187,7 @@ public final class CrewService {
                 if (open==0 || close!=0) open = now;
                 close = 0;
             } else if (open!=0 && close==0) close = now;
-            if (!managed && stop!=null && stop.seconds()>10 && model.rearDoorOpen(side,now)) {
+            if (!managed && model!=null && model.cab==null && stop!=null && stop.seconds()>10 && model.rearDoorOpen(side,now)) {
                 if (board==0 && alight==0 && (occupied & 1)==0 && step.action()!=RailwayOperations.Action.TERMINATE) {
                     board = now;
                     passenger = current.hashCode();

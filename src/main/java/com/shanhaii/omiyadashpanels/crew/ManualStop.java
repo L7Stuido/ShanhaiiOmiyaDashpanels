@@ -41,15 +41,15 @@ final class ManualStop {
         return now<terminalUntil;
     }
 
-    Boarding observe(ServerLevel level, List<ModelSeats> cars, double speed, long now) {
+    Boarding observe(ServerLevel level, List<CrewConsist.Car> cars, double speed, long now) {
         double progress = 0;
         for (var car : cars) {
-            for (var door : car.doors) {
-                if (!door.serves(forward,step.doorSide())) continue;
+            for (var door : car.model().doors) {
+                if (!door.serves(car.travel(),step.doorSide())) continue;
                 double value = door.leaf().opening(now);
                 if (value>progress) {
                     progress = value;
-                    side = door.side(forward);
+                    side = door.side(car.travel());
                 }
             }
         }

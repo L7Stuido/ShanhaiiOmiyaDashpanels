@@ -175,10 +175,10 @@ public final class CrewScreen extends Screen {
         }
         try {
             var plan = packet.plan();
-            var restored = plan.defaultRoute() ? draft.dressed(plan.uniforms()) : CrewDraft.fromCabin(plan);
+            var restored = plan.defaultRoute() ? draft.fittings(plan) : CrewDraft.fromCabin(plan);
             if (manualRead) change(restored);
             else saved = draft = restored;
-            message(plan.defaultRoute() ? "已读取制服 · 本车使用默认路线" : "已读取本车路线",false);
+            message(plan.defaultRoute() ? "已读取乘务配置 · 本车使用默认路线" : "已读取本车路线",false);
         } catch (RuntimeException invalid) {
             message("车厢配置无效",true);
         }

@@ -578,13 +578,13 @@ public final class AirBrakeNetwork {
     }
 
     public static int roleSignal(final AirBrakeBlockEntity node) {
-        if (node.isSingleValveOnly()) return 15;
-        return command(node, AirControlNetwork.ControlChannel.ROLE, () -> node.rightSignal());
+        return command(node, AirControlNetwork.ControlChannel.ROLE,
+                () -> node.isSingleValveOnly() ? 15 : node.rightSignal());
     }
 
     public static int compressorSignal(final AirBrakeBlockEntity node) {
-        if (node.isSingleValveOnly()) return 15;
-        return command(node, AirControlNetwork.ControlChannel.COMPRESSOR, () -> node.leftSignal());
+        return command(node, AirControlNetwork.ControlChannel.COMPRESSOR,
+                () -> node.isSingleValveOnly() ? 15 : node.leftSignal());
     }
 
     public static int cutInSignal(final AirBrakeBlockEntity node) {

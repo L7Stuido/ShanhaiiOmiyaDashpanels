@@ -112,6 +112,19 @@ public final class TrainDynamicsSampler {
         }
     }
 
+    /** Reuse the dynamics display's loaded, mechanically coupled body graph for car-local systems. */
+    public static List<ServerSubLevel> connectedBodies(ServerLevel level, ServerSubLevel seed) {
+        ServerSubLevelContainer container = SubLevelContainer.getContainer(level);
+        if (container == null) return List.of(seed);
+        var connected = topology(level, container, seed, level.getGameTime());
+        var result = new ArrayList<ServerSubLevel>();
+        for (var id : connected.bodies()) {
+            if (container.getSubLevel(id) instanceof ServerSubLevel body && !body.isRemoved() && body.getPlot()!=null)
+                result.add(body);
+        }
+        return result;
+    }
+
     private static Topology topology(ServerLevel level, ServerSubLevelContainer container,
                                      ServerSubLevel seed, long tick) {
         Map<UUID, Topology> perLevel = TOPOLOGY.computeIfAbsent(level, ignored -> new HashMap<>());

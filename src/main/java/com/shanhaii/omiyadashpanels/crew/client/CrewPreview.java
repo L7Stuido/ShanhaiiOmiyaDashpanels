@@ -41,14 +41,15 @@ final class CrewPreview {
         new CrewPreview(new Matrix4f(transform).scale(.05859375f).translate(0,10.7f,0),consumer).chair();
     }
 
+    static Vector3f tnSeat() { return new Vector3f(.8f,1.38f,10.30f); }
+
     static Matrix4f drivingSeat(Matrix4f car) {
-        return new Matrix4f(car).translate(.8f,1.38f,10.30f).scale(.88f);
+        return new Matrix4f(car).translate(tnSeat()).scale(.88f);
     }
 
     static void driver(Matrix4f car, VertexConsumer consumer, Uniforms.Style style,
-                       Vector3f throttle, Vector3f valve, float point) {
-        var origin = new Vector3f(.8f,1.38f,10.30f);
-        var pose = drivingSeat(car);
+                       Vector3f origin, Vector3f throttle, Vector3f valve, float point) {
+        var pose = new Matrix4f(car).translate(origin).scale(.88f);
         float unit = .05859375f*.88f;
         var model = new CrewPreview(new Matrix4f(pose).scale(.05859375f).translate(0,10.7f,0),consumer);
         model.uniform = new UniformMesh(consumer,style.cap);

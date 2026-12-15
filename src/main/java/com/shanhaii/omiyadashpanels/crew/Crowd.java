@@ -1,9 +1,7 @@
 package com.shanhaii.omiyadashpanels.crew;
 
 import com.shanhaii.omiyadashpanels.operations.RailwayOperations;
-import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.network.PacketDistributor;
@@ -51,13 +49,16 @@ final class Crowd {
         }
     }
 
-    void train(ServerLevel level, ServerSubLevel body, List<ModelSeats> models, Direction forward, Boarding stop) {
+    void train(ServerLevel level, List<CrewConsist.Car> models, Boarding stop) {
         long now = level.getGameTime();
         if (!configured || now%STEP!=0) return;
-        for (var car : models) {
+        for (var entry : models) {
+            var car = entry.model();
+            if (car.places.isEmpty() || car.doors.isEmpty() || entry.body().isRemoved()) continue;
+            var body = entry.body();
             var key = new Car(body.getUniqueId(),car.anchor());
             var manifest = cars.computeIfAbsent(key,k -> new CarPassengers());
-            manifest.update(level,body,car,stop,active,forward,now);
+            manifest.update(level,body,car,stop,active,entry.travel(),now);
             var group = new ArrayList<CrowdFrame.Person>();
             manifest.append(group);
             if (!group.isEmpty()) visible.add(new Group(body.logicalPose().transformPosition(car.anchor().getCenter()),group));

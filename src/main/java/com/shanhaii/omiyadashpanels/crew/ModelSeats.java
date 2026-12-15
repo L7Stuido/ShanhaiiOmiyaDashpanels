@@ -53,24 +53,27 @@ final class ModelSeats {
     final Direction forward;
     final CabinPlan plan;
     final Uniforms uniforms;
+    final CabinDuty cab;
 
     private ModelSeats(ServerLevel level, BlockEntity owner, CabinPlan plan) throws ReflectiveOperationException {
         anchor = owner.getBlockPos().immutable();
         uniforms = plan==null ? null : plan.uniforms();
+        cab = plan==null ? null : plan.cab();
         if (plan!=null && plan.defaultRoute()) plan = null;
         this.plan = plan;
         var geometry=new WorkshopCar(level,owner);
         seats=geometry.seats;
-        forward=tnDirection();
+        forward=cab==null ? tnDirection() : cab.facing();
         if (plan==null) {
             walk=null;
             aisle=List.of();
-            if (forward!=null) defaults(geometry);
+            if (forward!=null && cab==null) defaults(geometry);
         } else {
             walk=geometry.marked ? new CabinWalk(level,anchor,plan.floor()) : null;
             aisle=plan.aisle().stream().map(plan::at).toList();
             matchDoors(geometry);
             matchPlaces();
+            if (cab!=null) places.removeIf(place -> !place.standing() && isCabSeat(seats.get(place.seat)));
         }
     }
 
@@ -158,7 +161,22 @@ final class ModelSeats {
     }
 
     BlockPos anchor() { return anchor; }
-    BlockPos cabSeat() { return anchor.above(3).relative(forward,10).relative(forward.getCounterClockWise()); }
+    private boolean isCabSeat(Vec3 cushion) {
+        return cab.seat().local().distanceToSqr(cushion)<.16;
+    }
+
+    boolean occupied(BlockPos boundSeat, net.minecraft.world.entity.Entity mount) {
+        if (cab==null)
+            return anchor.above(3).relative(forward,10).relative(forward.getCounterClockWise()).equals(boundSeat);
+        Vec3 origin = Vec3.atLowerCornerOf(anchor);
+        if (boundSeat!=null) {
+            var cushion = origin.add(cab.seat().local());
+            if (BlockPos.containing(cushion).equals(boundSeat) ||
+                    BlockPos.containing(cushion.add(0,-.01,0)).equals(boundSeat)) return true;
+        }
+        return mount.getPersistentData().getInt("OmiyaSeatIndex")>0 && isCabSeat(mount.position().subtract(origin));
+    }
+
 
     boolean rearDoorOpen(int side,long now) {
         Vec3 rear = new Vec3(.5,1.54,.5).relative(forward,-7.546875).relative(forward.getCounterClockWise(),side*2);
@@ -183,7 +201,7 @@ final class ModelSeats {
                 try {
                     if (owner.getClass().getMethod("getParent").invoke(owner)!=owner) continue;
                     var car = new ModelSeats(level,owner,CabinPlan.read(owner));
-                    if (!car.doors.isEmpty()) cars.add(car);
+                    if (car.cab!=null || !car.doors.isEmpty()) cars.add(car);
                 } catch (ReflectiveOperationException | LinkageError | IllegalArgumentException | com.google.gson.JsonParseException ignored) {
                     // Unrelated Workshop props and incompatible layouts do not supply passenger routes.
                 }
