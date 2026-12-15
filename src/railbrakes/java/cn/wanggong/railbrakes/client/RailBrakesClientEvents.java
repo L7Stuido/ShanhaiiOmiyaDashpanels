@@ -98,7 +98,11 @@ public final class RailBrakesClientEvents {
                 air.getMrPressure(), air.getBcPressure()), x, y, 0xffffff, true);
         graphics.drawString(minecraft.font, "单阀 Single valve: " + singleValveName(air),
                 x, y + 14, 0xfff0d080, true);
-        graphics.drawString(minecraft.font, "本务 Lead: fixed  compressor permission: on (fixed)",
+        int role = AirBrakeNetwork.roleSignal(air);
+        int compressor = AirBrakeNetwork.compressorSignal(air);
+        graphics.drawString(minecraft.font, "SG %d  %s    CP %d  %s".formatted(
+                role, role >= 8 ? "本务 Lead" : "重联 MU",
+                compressor, compressor >= 8 ? "允许 On" : "禁用 Off"),
                 x, y + 28, 0xffb8e0e0, false);
         graphics.drawString(minecraft.font,
                 "compressor: " + (air.isCompressorRunning() ? "running" : "stopped"),
