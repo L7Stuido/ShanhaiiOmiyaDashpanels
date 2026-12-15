@@ -168,6 +168,7 @@ final class ModelSeats {
     boolean occupied(BlockPos boundSeat, net.minecraft.world.entity.Entity mount) {
         if (cab==null)
             return anchor.above(3).relative(forward,10).relative(forward.getCounterClockWise()).equals(boundSeat);
+        if (anchor.equals(boundSeat)) return true;
         Vec3 origin = Vec3.atLowerCornerOf(anchor);
         if (boundSeat!=null) {
             var cushion = origin.add(cab.seat().local());

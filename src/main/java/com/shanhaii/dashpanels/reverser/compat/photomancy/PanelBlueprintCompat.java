@@ -294,7 +294,13 @@ public final class PanelBlueprintCompat implements SableBlueprintEvent, SableBlu
     private static boolean isPlacedSeat(BlueprintPlaceSession session, BlockPos position) {
         for (var block : session.placedBlocks().blocks()) {
             BlockPos mapped = session.mapBlock(block.ref());
-            if (position.equals(mapped) && block.state().getBlock() instanceof SeatBlock) return true;
+            if (!position.equals(mapped)) continue;
+            if (block.state().getBlock() instanceof SeatBlock) return true;
+            // A new Sable plot may not be visible to VehicleSeats yet. Only restore the
+            // binding here. Live input still requires the occupied driver seat.
+            var parent = block.blockEntity();
+            if (CabinPlan.isWorkshop(parent) && parent.saveWithoutMetadata(session.level().registryAccess())
+                    .getCompound("OmiyaAssemblyMounts").getInt("DriverSeat") > 0) return true;
         }
         return false;
     }

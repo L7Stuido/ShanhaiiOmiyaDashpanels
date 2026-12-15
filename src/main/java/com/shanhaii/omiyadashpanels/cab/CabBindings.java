@@ -149,7 +149,9 @@ public final class CabBindings extends SavedData {
         cab.panels.addAll(filtered);
     }
     public static boolean isSeat(ServerLevel level, BlockPos pos) {
-        if (pos == null) return false;
+        return pos != null && (isCreateSeat(level, pos) || WorkshopSeats.isDriverSeat(level, pos));
+    }
+    private static boolean isCreateSeat(ServerLevel level, BlockPos pos) {
         var body = SableCompanion.INSTANCE.getContaining(level, pos);
         if (body instanceof dev.ryanhcode.sable.sublevel.ServerSubLevel sub) {
             if (sub.getPlot() == null) return false;
@@ -159,7 +161,8 @@ public final class CabBindings extends SavedData {
         return level.hasChunkAt(pos) && level.getBlockState(pos).getBlock() instanceof SeatBlock;
     }
     public static BlockPos occupiedSeat(ServerPlayer player) {
-        if (!(player.getVehicle() instanceof SeatEntity seat)) return null;
+        if (player.getVehicle() == null) return null;
+        if (!(player.getVehicle() instanceof SeatEntity seat)) return WorkshopSeats.occupiedCab(player);
         BlockPos pos = seat.blockPosition();
         // SimuRail Plus stores the original seat block when its visible seat is offset.
         try {
@@ -167,7 +170,7 @@ public final class CabBindings extends SavedData {
             if (anchor instanceof BlockPos original) pos = original;
         } catch (NoSuchMethodException absent) {
         } catch (ReflectiveOperationException failure) { return null; }
-        return isSeat(player.serverLevel(), pos) ? pos.immutable() : null;
+        return isCreateSeat(player.serverLevel(), pos) ? pos.immutable() : null;
     }
     public boolean bind(ServerLevel level, BlockPos seat, BlockPos panel) {
         if (!isSeat(level, seat) || !(SableDashpanelsAccess.findBlockEntity(level, panel) instanceof AbstractPanelBlockEntity)) return false;

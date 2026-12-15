@@ -233,11 +233,16 @@ public final class ControlSessions {
     /** Called from the server tick; exposed for integration tests using real seat entities. */
     public static void pollSeat(ServerPlayer player) {
         BlockPos seat = CabBindings.occupiedSeat(player);
-        if (seat == null) { SUPPRESSED_SEATS.remove(player.getUUID()); return; }
-        if (seat.equals(SUPPRESSED_SEATS.get(player.getUUID())) || !player.isAlive() || player.isSpectator()) return;
+        UUID id = player.getUUID();
+        State current = SESSIONS.get(id);
+        if (current != null && current.cab != null) {
+            if (current.cab.seat.equals(seat) && valid(current)) return;
+            stop(player, true);
+        }
+        if (seat == null) { SUPPRESSED_SEATS.remove(id); return; }
+        if (seat.equals(SUPPRESSED_SEATS.get(id)) || !player.isAlive() || player.isSpectator()) return;
+        SUPPRESSED_SEATS.remove(id);
         var cab = CabBindings.get(player.serverLevel()).at(seat);
-        State current = SESSIONS.get(player.getUUID());
-        if (current != null && current.cab == cab && valid(current)) return;
         if (cab == null || cab.panels.isEmpty()) return;
         ServerSubLevel body = bodyAt(player.serverLevel(), seat); if (body == null) return;
         for (State other : SESSIONS.values()) if (other.player != player && other.level == player.serverLevel()

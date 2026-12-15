@@ -40,6 +40,7 @@ public final class ControlAdapters {
         ControlAdapter adapter = custom(module);
         if (adapter != null) return List.copyOf(adapter.actions(module));
         if (module instanceof TrainControlModule) return List.of("open_gui");
+        if (module instanceof ReverserControllerModule) return List.of("up", "down", "press");
         if (module instanceof JoystickModule) return List.of("left", "right", "up", "down", "press");
         // Schema must exist before saved button-count config is loaded.
         if (module instanceof PushButtonModule) return BUTTONS;
@@ -131,6 +132,14 @@ public final class ControlAdapters {
         } else if (module instanceof MNotchControllerModule notch) {
             int next = position(now, old, repeat, notch.getPosition(), 0, notch.getMaxPosition(), 1);
             if (next != notch.getPosition()) updateInt(notch, player, "position", next);
+        } else if (module instanceof ReverserControllerModule reverser) {
+            boolean up = down(now, "up");
+            boolean down = down(now, "down");
+            if (up && down) return;
+            if (up || down) {
+                if (!edge(now, old, up ? "up" : "down") || up == (reverser.getAnalog() > 0)) return;
+            } else if (!edge(now, old, "press")) return;
+            reverser.onUse(player.level(), player);
         } else if (module instanceof KeyedReverserModule reverser) {
             if (reverser.isEmpty()) return;
             int next = position(now, old, repeat, reverser.getPosition(), -1, 1, 1);

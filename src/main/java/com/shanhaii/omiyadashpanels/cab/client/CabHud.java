@@ -45,7 +45,9 @@ public final class CabHud {
                 detailPage = (detailPage+1) % (2+pages);
             }
             while (EDIT.consumeClick()) if (current() && Minecraft.getInstance().screen == null) Minecraft.getInstance().setScreen(new CabHudEditor());
-            if (!current()) clear();
+            // The cab snapshot can arrive before the vanilla passenger packet.
+            // Keep it for deltas until the session ends, but draw only while riding.
+            if (!fresh()) clear();
         });
     }
     private static void drawDetails(GuiGraphics g) {
@@ -74,10 +76,13 @@ public final class CabHud {
         return Double.isFinite(value) ? String.format(java.util.Locale.ROOT,"%.1f",value) : "—";
     }
     public static void clear() { detailPage=0; if(data!=null)TrainDynamicsClient.clear(data.cab()); data = null; parking=null; dataLevel = null; CabHudRenderer.clear(); }
-    public static boolean current() {
+    private static boolean fresh() {
         var mc = Minecraft.getInstance();
         return data != null && mc.level != null && mc.level == dataLevel && mc.player != null
-                && mc.player.isPassenger() && System.nanoTime() - received < 3_000_000_000L;
+                && System.nanoTime() - received < 3_000_000_000L;
+    }
+    public static boolean current() {
+        return fresh() && Minecraft.getInstance().player.isPassenger();
     }
     static CabBindings.Widget widget(Map<String, CabBindings.Widget> layout, String key, int index) {
         return layout.getOrDefault(key, layout.isEmpty() ? defaultWidget(index,key) : defaultWidget(index,key).visibility(true));
