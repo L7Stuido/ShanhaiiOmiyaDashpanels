@@ -52,9 +52,12 @@ final class ModelSeats {
     final List<Vec3> aisle;
     final Direction forward;
     final CabinPlan plan;
+    final Uniforms uniforms;
 
     private ModelSeats(ServerLevel level, BlockEntity owner, CabinPlan plan) throws ReflectiveOperationException {
         anchor = owner.getBlockPos().immutable();
+        uniforms = plan==null ? null : plan.uniforms();
+        if (plan!=null && plan.defaultRoute()) plan = null;
         this.plan = plan;
         var geometry=new WorkshopCar(level,owner);
         seats=geometry.seats;

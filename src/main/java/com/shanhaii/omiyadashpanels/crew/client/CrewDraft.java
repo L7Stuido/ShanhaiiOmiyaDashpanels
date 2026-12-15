@@ -2,6 +2,7 @@ package com.shanhaii.omiyadashpanels.crew.client;
 
 import com.shanhaii.omiyadashpanels.crew.CabinPlan.Pose;
 import com.shanhaii.omiyadashpanels.crew.CabinPlan;
+import com.shanhaii.omiyadashpanels.crew.Uniforms;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import net.minecraft.client.Minecraft;
@@ -20,7 +21,7 @@ import java.util.UUID;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 /** Client authoring data. All horizontal coordinates are offsets from the selected block. */
-record CrewDraft(int format, List<Pose> poses, List<Mark> marks, Flow flow, int floorOffset) {
+record CrewDraft(int format, List<Pose> poses, List<Mark> marks, Flow flow, int floorOffset, Uniforms uniforms) {
     private static final Gson JSON = new GsonBuilder().setPrettyPrinting().create();
     private static final int FORMAT = 1;
     static final int MAX_MARKS = 1024;
@@ -105,18 +106,24 @@ record CrewDraft(int format, List<Pose> poses, List<Mark> marks, Flow flow, int 
     static CrewDraft empty() {
         var poses = new ArrayList<Pose>();
         for (var role : Role.values()) poses.add(initial(role));
-        return new CrewDraft(FORMAT, poses, List.of(), new Flow(12, 80, 30, 14), 0);
+        return new CrewDraft(FORMAT, poses, List.of(), new Flow(12, 80, 30, 14), 0, null);
+    }
+
+    Uniforms outfit() { return uniforms==null ? Uniforms.DEFAULT : uniforms; }
+
+    CrewDraft dressed(Uniforms next) {
+        return new CrewDraft(format,poses,marks,flow,floorOffset,next);
     }
 
     CrewDraft pose(Role role, Pose next) {
         var changed = new ArrayList<>(poses);
         changed.set(role.ordinal(), next);
-        return new CrewDraft(format, changed, marks, flow, floorOffset);
+        return new CrewDraft(format, changed, marks, flow, floorOffset, uniforms);
     }
 
-    CrewDraft markers(List<Mark> next) { return new CrewDraft(format, poses, next, flow, floorOffset); }
-    CrewDraft traffic(Flow next) { return new CrewDraft(format, poses, marks, next, floorOffset); }
-    CrewDraft floor(int offset) { return new CrewDraft(format, poses, marks, flow, offset); }
+    CrewDraft markers(List<Mark> next) { return new CrewDraft(format, poses, next, flow, floorOffset, uniforms); }
+    CrewDraft traffic(Flow next) { return new CrewDraft(format, poses, marks, next, floorOffset, uniforms); }
+    CrewDraft floor(int offset) { return new CrewDraft(format, poses, marks, flow, offset, uniforms); }
     int layer() { return Math.floorDiv(floorOffset+15, 16); }
 
     private List<CabinPlan.Point> points(Tool type) {
@@ -128,7 +135,7 @@ record CrewDraft(int format, List<Pose> poses, List<Mark> marks, Flow flow, int 
         var order = marks.stream().filter(m -> !m.tool().area())
                 .map(m -> CabinPlan.Kind.valueOf(m.tool().name())).toList();
         var editor = new CabinPlan.Editor(poses,points(Tool.DUTY),points(Tool.WINDOW),order,flow.speedTenths);
-        return new CabinPlan(floorOffset,points(Tool.AISLE),points(Tool.DOOR),points(Tool.SEAT),points(Tool.STAND),editor);
+        return new CabinPlan(floorOffset,points(Tool.AISLE),points(Tool.DOOR),points(Tool.SEAT),points(Tool.STAND),editor,uniforms);
     }
 
     private static Mark pointMark(Tool tool,CabinPlan.Point point) {
@@ -144,7 +151,7 @@ record CrewDraft(int format, List<Pose> poses, List<Mark> marks, Flow flow, int 
         if (!keepAisle) scan.aisle().forEach(p->result.add(pointMark(Tool.AISLE,p)));
         scan.seats().forEach(p->result.add(pointMark(Tool.SEAT,p)));
         for (var m:marks) if (m.tool!=Tool.SEAT && m.tool!=Tool.DOOR) result.add(m);
-        return new CrewDraft(format,poses,result,flow,keepAisle ? floorOffset : scan.floor());
+        return new CrewDraft(format,poses,result,flow,keepAisle ? floorOffset : scan.floor(),uniforms);
     }
 
     static CrewDraft fromCabin(CabinPlan plan) {
@@ -170,7 +177,7 @@ record CrewDraft(int format, List<Pose> poses, List<Mark> marks, Flow flow, int 
         var defaults = empty();
         var flow = editor==null ? defaults.flow : new Flow(defaults.flow.perMinute,defaults.flow.capacity,
                 defaults.flow.alighting,editor.speed());
-        return new CrewDraft(FORMAT,editor==null ? defaults.poses : editor.poses(),marks,flow,plan.floor());
+        return new CrewDraft(FORMAT,editor==null ? defaults.poses : editor.poses(),marks,flow,plan.floor(),plan.uniforms());
     }
 
     static Path location(Minecraft mc, BlockPos anchor) {

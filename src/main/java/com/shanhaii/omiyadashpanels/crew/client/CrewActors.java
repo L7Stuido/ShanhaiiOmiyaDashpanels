@@ -123,13 +123,19 @@ public final class CrewActors {
     private static void renderCar(Matrix4f base, Matrix4f rear, CrewFrame frame, double tick) {
         var source = Minecraft.getInstance().renderBuffers().bufferSource();
         var layer = RenderType.debugQuads();
-        var buffer = source.getBuffer(layer);
-        if ((frame.occupied() & 2) == 0) {
-            CrewPreview.driver(base,buffer,grip(frame,true),grip(frame,false),pulse(tick,frame.point(),28));
+        boolean driver = (frame.occupied() & 2) == 0;
+        boolean conductor = !frame.anchor().equals(frame.tail()) && (frame.occupied() & 4) == 0;
+        if (driver) CrewPreview.seat(CrewPreview.drivingSeat(base),source.getBuffer(layer));
+        if (conductor) CrewPreview.seat(new Matrix4f(rear).translate(.88f,1.38f,10.18f).scale(.88f),source.getBuffer(layer));
+        source.endBatch(layer);
+        var outfit = frame.uniforms();
+        if (driver) {
+            var jacket = UniformMesh.layer(outfit.driver(),true);
+            CrewPreview.driver(base,source.getBuffer(jacket),outfit.driver(),grip(frame,true),grip(frame,false),pulse(tick,frame.point(),28));
+            source.endBatch(jacket);
         }
         int side = frame.side() == 0 ? 1 : frame.side();
-        if (!frame.anchor().equals(frame.tail()) && (frame.occupied() & 4) == 0) {
-            CrewPreview.seat(new Matrix4f(rear).translate(.88f,1.38f,10.18f).scale(.88f),buffer);
+        if (conductor) {
             double elapsed = frame.rise() == 0 ? 0 : tick-frame.rise();
             double away = frame.depart() == 0 ? 0 : tick-frame.depart();
             float standing = ramp(elapsed,12)*(1-ramp(away-84,12));
@@ -142,9 +148,10 @@ public final class CrewActors {
             float x = .88f*(1-ramp(walk,.24))-side*(1.07f+.19f*lean)*across;
             var guard = new Matrix4f(rear).translate(x,1.38f*(1-descend),10.18f+.19f*ramp(walk,.22)-.70f*descend)
                     .rotateY(-PI*.5f*ramp(walk,.19f)*(1-across) -side*PI*across*(.47f+.53f*lean)).scale(.88f+.08f*descend);
-            CrewPreview.guard(guard,buffer,standing,press,side*lean,stride);
+            var jacket = UniformMesh.layer(outfit.conductor(),false);
+            CrewPreview.guard(guard,source.getBuffer(jacket),outfit.conductor(),standing,press,side*lean,stride);
+            source.endBatch(jacket);
         }
-        source.endBatch(layer);
         if (frame.board() != 0 && (frame.occupied() & 1) == 0) passenger(base,frame,side,tick);
     }
 

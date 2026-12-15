@@ -120,9 +120,12 @@ public final class CrewService {
         }
         if (now%2!=0) return;
         var command = automatic ? AutomaticDriving.directCommand(controller) : null;
+        var uniforms = model.uniforms;
+        if (uniforms==null && tail!=null) uniforms = tail.uniforms;
+        int flags = CrewFrame.flags(automatic ? occupied : occupied | 2,uniforms==null ? Uniforms.DEFAULT : uniforms);
         var frame = new CrewFrame(body.getUniqueId(),model.anchor(),tail == null ? model.anchor() : tail.anchor(),now,forward.get2DDataValue(),
                 side,command==null?0:(float)command.request(),command==null?0:(float)command.brakeDemand(),
-                point,rise,open,close,depart,board,alight,passenger,automatic ? occupied : occupied | 2);
+                point,rise,open,close,depart,board,alight,passenger,flags);
         Vec3 world = body.logicalPose().transformPosition(model.anchor().getCenter());
         for (var player : level.players()) {
             if (player.distanceToSqr(world)<128*128 && player.connection.hasChannel(CrewFrame.TYPE))

@@ -1,6 +1,7 @@
 package com.shanhaii.omiyadashpanels.crew.client;
 
 import com.mojang.blaze3d.platform.NativeImage;
+import com.shanhaii.dashpanels.reverser.ReverserAddon;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.PlayerModel;
@@ -19,12 +20,14 @@ import java.util.List;
 
 final class PassengerSkin {
     private static final List<ResourceLocation> textures = new ArrayList<>();
+    private static int localCount;
     private static PlayerModel<?> model;
     private static PassengerSprites sprites;
 
     static void clear() {
         var manager = Minecraft.getInstance().getTextureManager();
-        textures.forEach(manager::release);
+        textures.subList(0,localCount).forEach(manager::release);
+        localCount = 0;
         textures.clear();
         if (sprites!=null) sprites.close();
         sprites = null;
@@ -36,17 +39,34 @@ final class PassengerSkin {
         model.young = false;
         sprites = new PassengerSprites();
         loadSkins(client);
+        localCount = textures.size();
+        for (int i=0; i<6 && textures.size()<PassengerSprites.MAX_SKINS; i++) {
+            var id = ReverserAddon.path("textures/crew/commuter_"+i+".png");
+            try (var stream = client.getResourceManager().open(id); var skin = NativeImage.read(stream)) {
+                if (!accepted(skin)) continue;
+                sprites.add(textures.size(),skin);
+                textures.add(id);
+            } catch (IOException ignored) {
+                // A resource pack may omit or replace a skin.
+            }
+        }
         sprites.upload(textures.isEmpty());
+    }
+
+    private static boolean accepted(NativeImage skin) {
+        return skin.getWidth()==64 && skin.getHeight()==64 && PassengerPalette.accepts(skin::getPixelRGBA);
     }
 
     private static void loadSkins(Minecraft client) {
         var folder = client.gameDirectory.toPath().resolve("omiya_crew/skins");
         if (!Files.isDirectory(folder)) return;
         try (var files = Files.list(folder)) {
-            for (var path : files.filter(p -> p.toString().endsWith(".png")).sorted().limit(PassengerSprites.MAX_SKINS).toList()) {
-                try (var stream = Files.newInputStream(path)) {
+            var candidates = files.filter(p -> p.toString().toLowerCase(java.util.Locale.ROOT).endsWith(".png"))
+                    .sorted().iterator();
+            while (textures.size()<PassengerSprites.MAX_SKINS && candidates.hasNext()) {
+                try (var stream = Files.newInputStream(candidates.next())) {
                     var image = NativeImage.read(stream);
-                    if (image.getWidth()!=64 || image.getHeight()!=64) {
+                    if (!accepted(image)) {
                         image.close();
                         continue;
                     }
@@ -57,7 +77,7 @@ final class PassengerSkin {
                 }
             }
         } catch (IOException ignored) {
-            // The uniform fallback remains available without a skin folder.
+            // Built-in commuters remain available without a skin folder.
         }
     }
 

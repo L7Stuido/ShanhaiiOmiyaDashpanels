@@ -1,7 +1,9 @@
 package com.shanhaii.omiyadashpanels.crew.client;
 
 import com.shanhaii.omiyadashpanels.crew.CabinPlan.Pose;
+import com.shanhaii.omiyadashpanels.crew.Uniforms;
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.platform.Lighting;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.RenderType;
@@ -13,7 +15,8 @@ import static com.shanhaii.omiyadashpanels.crew.client.CrewDraft.*;
 /** A block-scale calibration mannequin. Model units are sixteenths of a block, Y up and Z forward. */
 final class CrewPreview {
     private static final int BOOT = 0xff1a222c, SKIN = 0xffedb693, HAIR = 0xff392c29;
-    private static final int GOLD = 0xfff7cb69, WHITE = 0xffeef7f5, TRIM = 0xff57d79f;
+    private static final int WHITE = 0xffeef7f5;
+    private UniformMesh uniform;
     private final Matrix4f base;
     private final VertexConsumer vertices;
 
@@ -38,12 +41,17 @@ final class CrewPreview {
         new CrewPreview(new Matrix4f(transform).scale(.05859375f).translate(0,10.7f,0),consumer).chair();
     }
 
-    static void driver(Matrix4f car, VertexConsumer consumer, Vector3f throttle, Vector3f valve, float point) {
+    static Matrix4f drivingSeat(Matrix4f car) {
+        return new Matrix4f(car).translate(.8f,1.38f,10.30f).scale(.88f);
+    }
+
+    static void driver(Matrix4f car, VertexConsumer consumer, Uniforms.Style style,
+                       Vector3f throttle, Vector3f valve, float point) {
         var origin = new Vector3f(.8f,1.38f,10.30f);
-        var pose = new Matrix4f(car).translate(origin).scale(.88f);
-        seat(pose,consumer);
+        var pose = drivingSeat(car);
         float unit = .05859375f*.88f;
         var model = new CrewPreview(new Matrix4f(pose).scale(.05859375f).translate(0,10.7f,0),consumer);
+        model.uniform = new UniformMesh(consumer,style.cap);
         if (throttle != null) model.throttle = throttle.sub(origin).div(unit).sub(0,10.7f,0);
         if (valve != null) model.valve = valve.sub(origin).div(unit).sub(0,10.7f,0);
         model.person(new Pose(0,0,0,0,7,81,false),Role.DRIVER,1,point);
@@ -51,7 +59,7 @@ final class CrewPreview {
 
     private Vector3f throttle, valve;
 
-    private void reach(Matrix4f torso, int side, Vector3f target, float point, int coat) {
+    private void reach(Matrix4f torso, int side, Vector3f target, float point) {
         var shoulder = torso.transformPosition(new Vector3f(side*5.8f,10,0));
         var direction = new Vector3f(target).sub(shoulder);
         if (side < 0) direction.lerp(new Vector3f(0,3.7f,10),point);
@@ -59,13 +67,13 @@ final class CrewPreview {
         if (length < .01f) return;
         var arm = new Matrix4f(base).translate(shoulder)
                 .rotateTowards(direction.normalize(),new Vector3f(0,1,0));
-        box(arm,0,0,length*.45f,3.8f,3.8f,length*.9f,coat);
-        box(arm,0,0,length-2.2f,3.9f,3.9f,.55f,GOLD);
-        box(arm,0,0,length,3.8f,3.8f,2.7f,WHITE);
+        arm.rotateX(rad(-90));
+        uniform.sleeve(arm,side,3.8f,length+1.3f);
     }
 
-    static void guard(Matrix4f pose, VertexConsumer consumer, float standing, float press, float lean, float stride) {
+    static void guard(Matrix4f pose, VertexConsumer consumer, Uniforms.Style style, float standing, float press, float lean, float stride) {
         var model = new CrewPreview(new Matrix4f(pose).scale(.05859375f).translate(0,10.7f+1.3f*standing,0),consumer);
+        model.uniform = new UniformMesh(consumer,style.cap);
         model.press = press;
         model.stride = stride;
         model.standing = standing;
@@ -85,11 +93,23 @@ final class CrewPreview {
     private static float rad(float angle) { return (float) Math.toRadians(angle); }
 
     static void render(GuiGraphics graphics, int cx, int cy, float scale, float yaw, float pitch,
-                       Pose pose, Role role, int action, float blend) {
+                       Pose pose, Role role, int action, float blend, Uniforms outfit) {
         var view = new CrewPreview(graphics, cx, cy, scale, yaw, pitch);
         view.chair();
+        var source = graphics.bufferSource();
+        var layer = RenderType.gui();
+        if (role!=Role.PASSENGER) {
+            source.endBatch(layer);
+            // Match the upward normal used by the shaded uniform faces in the world.
+            Lighting.setupLevel();
+            boolean driver = role==Role.DRIVER;
+            var style = driver ? outfit.driver() : outfit.conductor();
+            layer = UniformMesh.layer(style,driver);
+            view.uniform = new UniformMesh(source.getBuffer(layer),style.cap);
+        }
         view.person(pose, role, action, blend);
-        graphics.bufferSource().endBatch(RenderType.gui());
+        source.endBatch(layer);
+        if (role!=Role.PASSENGER) Lighting.setupFor3DItems();
     }
 
     private void chair() {
@@ -110,11 +130,6 @@ final class CrewPreview {
     private void person(Pose pose, Role role, int action, float blend) {
         boolean passenger = role == Role.PASSENGER;
         boolean driver = role == Role.DRIVER;
-        int coat = switch (role) {
-            case DRIVER -> 0xff29445b;
-            case CONDUCTOR -> 0xff215748;
-            case PASSENGER -> 0xffc78148;
-        };
         boolean rise = action == 2 && !driver;
         float standing = action==4 ? this.standing : rise ? blend : 0;
         float turn = !driver && action == 1 ? -40 * blend : 0;
@@ -126,41 +141,26 @@ final class CrewPreview {
             if (action==4) leg.rotateX(rad(-81*(1-standing)+side*stride*26));
             else if (walking) leg.rotateX(rad(side*blend*25));
             else leg.rotateY(rad(side*10*(1-standing))).rotateX(rad(-pose.legs()*(1-standing)));
-            box(leg, 0, -5, 0, 3.95f, 10, 4, 0xff263647);
-            box(leg, 0, -11, .25f, 4, 2, 4.5f, BOOT);
+            if (passenger) {
+                box(leg, 0, -5, 0, 3.95f, 10, 4, 0xff263647);
+                box(leg, 0, -11, .25f, 4, 2, 4.5f, BOOT);
+            } else uniform.trouser(leg,side);
         }
         float lean = pose.lean() + (driver && action == 2 ? 10*blend : 0);
         Matrix4f body = new Matrix4f(hip).rotateX(rad(lean)).rotateY(rad(turn))
                 .rotateZ(rad(action==4 ? -39*blend : role == Role.CONDUCTOR ? 22*standing : 0));
-        box(body, 0, 6, 0, 8, 12, 4, coat);
-        box(body, 0, 1.3f, 0, 8.1f, .9f, 4.1f, BOOT);
-        if (!passenger) {
-            box(body, 0, 10.4f, 2.04f, 3, 3, .24f, WHITE);
-            box(body, 0, 9.5f, 2.25f, 1.15f, 4.2f, .32f, TRIM);
-            box(body, 2.5f, 8.4f, 2.1f, 2, .8f, .3f, GOLD);
-            for (int y = 3; y < 8; y += 2) box(body, 0, y, 2.1f, .5f, .5f, .3f, GOLD);
-        }
+        if (passenger) {
+            box(body, 0, 6, 0, 8, 12, 4, 0xff987253);
+            box(body, 0, 1.3f, 0, 8.1f, .9f, 4.1f, BOOT);
+        } else uniform.coat(body);
         Matrix4f head = new Matrix4f(body).translate(0, 12, 0).rotateX(rad(-lean*.8f))
                 .rotateY(rad(action == 1 ? -18*blend : action==4 ? 35*blend : 0));
-        box(head, 0, 4, 0, 8, 8, 8, SKIN);
-        box(head, 0, 5, -1.7f, 8.15f, 6.2f, 5, HAIR);
-        box(head, 0, 7, 0, 8.2f, 2.3f, 8.2f, HAIR);
-        for (int side : new int[]{-1, 1}) {
-            box(head, side*2, 3.5f, 4.05f, 1.7f, 1, .13f, WHITE);
-            box(head, side*1.7f, 3.5f, 4.15f, .95f, 1, .12f, BOOT);
-            box(head, side*2, 4.8f, 4.05f, 1.7f, .42f, .13f, HAIR);
-        }
-        box(head, 0, 1.5f, 4.08f, 1.8f, .45f, .16f, 0xffaa6554);
-        if (!passenger) {
-            box(head, 0, 8.1f, 0, 9.3f, 2.7f, 9.2f, coat);
-            box(head, 0, 7.1f, 0, 9.4f, .55f, 9.3f, GOLD);
-            box(head, 0, 6.6f, 1, 9, .55f, 11, BOOT);
-            box(head, 0, 8, 4.7f, 1.5f, 1.5f, .4f, GOLD);
-        }
+        if (passenger) passengerHead(head);
+        else uniform.head(head);
         for (int side : new int[]{-1, 1}) {
             Vector3f target = side > 0 ? throttle : valve;
             if (driver && target != null && target.lengthSquared() < 24*24) {
-                reach(new Matrix4f().rotateX(rad(lean)),side,target,blend,coat);
+                reach(new Matrix4f().rotateX(rad(lean)),side,target,blend);
                 continue;
             }
             float angle = driver ? 58 : 28;
@@ -171,10 +171,23 @@ final class CrewPreview {
             if (action==4) angle += side*stride*21+(side<0?press*62:0);
             float size = pose.slim() ? 3 : 4;
             Matrix4f arm = new Matrix4f(body).translate(side * (4+size/2), 10, 0).rotateX(rad(-angle));
-            box(arm, 0, -2.75f, 0, size, 9.5f, 4, coat);
-            if (!passenger) box(arm, 0, -6.5f, 0, size+.1f, .55f, 4.1f, GOLD);
-            box(arm, 0, -8.75f, 0, size, 2.5f, 4, passenger ? SKIN : WHITE);
+            if (passenger) {
+                box(arm, 0, -2.75f, 0, size, 9.5f, 4, 0xff987253);
+                box(arm, 0, -8.75f, 0, size, 2.5f, 4, SKIN);
+            } else uniform.sleeve(arm.translate(0,2,0),side,size,12);
         }
+    }
+
+    private void passengerHead(Matrix4f head) {
+        box(head, 0, 4, 0, 8, 8, 8, SKIN);
+        box(head, 0, 5, -1.7f, 8.15f, 6.2f, 5, HAIR);
+        box(head, 0, 7, 0, 8.2f, 2.3f, 8.2f, HAIR);
+        for (int side : new int[]{-1, 1}) {
+            box(head, side*2, 3.5f, 4.05f, 1.7f, 1, .13f, WHITE);
+            box(head, side*1.7f, 3.5f, 4.15f, .95f, 1, .12f, BOOT);
+            box(head, side*2, 4.8f, 4.05f, 1.7f, .42f, .13f, HAIR);
+        }
+        box(head, 0, 1.5f, 4.08f, 1.8f, .45f, .16f, 0xffaa6554);
     }
 
     private static int shade(int color, int percent) {

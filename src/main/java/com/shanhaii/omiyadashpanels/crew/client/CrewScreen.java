@@ -33,6 +33,7 @@ import java.util.function.IntConsumer;
 
 import com.shanhaii.omiyadashpanels.crew.PlatformPlan;
 import com.shanhaii.omiyadashpanels.crew.CabinPlan;
+import com.shanhaii.omiyadashpanels.crew.Uniforms;
 import static com.shanhaii.omiyadashpanels.crew.client.CrewDraft.*;
 
 @EventBusSubscriber(modid = ReverserAddon.MOD_ID, value = Dist.CLIENT)
@@ -119,7 +120,6 @@ public final class CrewScreen extends Screen {
         left = Math.clamp(width/5, 70, 145);
         right = width-Math.clamp(width/4, 96, 174);
         end = height-FOOTER;
-        step = Math.clamp((end-HEADER-30)/8, 17, 30);
         stopDrag();
         if (!askedCabin && minecraft.player.hasPermissions(2) && CabinPlan.isWorkshop(minecraft.level.getBlockEntity(anchor))) {
             askedCabin = true;
@@ -174,10 +174,11 @@ public final class CrewScreen extends Screen {
             return;
         }
         try {
-            var restored = CrewDraft.fromCabin(packet.plan());
+            var plan = packet.plan();
+            var restored = plan.defaultRoute() ? draft.dressed(plan.uniforms()) : CrewDraft.fromCabin(plan);
             if (manualRead) change(restored);
             else saved = draft = restored;
-            message("已读取本车路线",false);
+            message(plan.defaultRoute() ? "已读取制服 · 本车使用默认路线" : "已读取本车路线",false);
         } catch (RuntimeException invalid) {
             message("车厢配置无效",true);
         }
@@ -416,7 +417,27 @@ public final class CrewScreen extends Screen {
         var p = draft.poses().get(role.ordinal());
         int x = p.lateral(), y = p.height(), z = p.forward(), turn = p.yaw(), lean = p.lean(), legs = p.legs();
         boolean slim = p.slim();
-        title(g, "坐姿  ·  1/16 格", right, HEADER+4, width-right);
+        if (role!=Role.PASSENGER) {
+            step = Math.clamp((end-row-2)/11,12,26);
+            title(g, role.label+"制服", right, HEADER+4, width-right);
+            var outfit = draft.outfit();
+            boolean driver = role==Role.DRIVER;
+            int w = (width-right-12)/3;
+            for (var style : Uniforms.Style.values()) {
+                button(g,right+6+style.ordinal()*w,row,w-1,step-1,style.label,
+                        style==(driver ? outfit.driver() : outfit.conductor()), () ->
+                        change(draft.dressed(driver ? new Uniforms(style,outfit.conductor())
+                                : new Uniforms(outfit.driver(),style))));
+            }
+            row += step;
+            button(g,right+6,row,width-right-12,step-1,"应用两套制服",true,this::publishUniforms);
+            row += step;
+            text(g,"坐姿 · 1/16 格",right+8,row+(step-8)/2,SECONDARY);
+            row += step;
+        } else {
+            step = Math.clamp((end-row-2)/8,14,30);
+            title(g,"坐姿 · 1/16 格",right,HEADER+4,width-right);
+        }
         number(g, "左右", ""+x, x, -32, 32, v -> editPose(new Pose(v,y,z,turn,lean,legs,slim)));
         number(g, "高度", ""+y, y, -32, 32, v -> editPose(new Pose(x,v,z,turn,lean,legs,slim)));
         number(g, "前后", ""+z, z, -32, 32, v -> editPose(new Pose(x,y,v,turn,lean,legs,slim)));
@@ -427,6 +448,17 @@ public final class CrewScreen extends Screen {
         button(g, right+6, row+1, half, step-2, "宽臂", !slim, () -> editPose(new Pose(x,y,z,turn,lean,legs,false)));
         button(g, right+8+half, row+1, half, step-2, "细臂", slim, () -> editPose(new Pose(x,y,z,turn,lean,legs,true)));
         button(g, right+6, row+step+1, width-right-12, step-2, "重置坐姿", false, () -> editPose(initial(role)));
+    }
+
+    private void publishUniforms() {
+        var connection = minecraft.getConnection();
+        if (connection==null || !connection.hasChannel(CabinPlan.Outfit.TYPE)) {
+            message("服务器未启用乘务制服",true);
+            return;
+        }
+        cabinRequest = 0;
+        net.neoforged.neoforge.network.PacketDistributor.sendToServer(new CabinPlan.Outfit(anchor,draft.outfit()));
+        message("已提交两套制服，请查看服务器消息",false);
     }
 
     private void publishCabin(boolean enabled) {
@@ -551,7 +583,7 @@ public final class CrewScreen extends Screen {
             float scale = Math.min((right-left)/39f, (bottom-top)/43f)*zoom;
             float progress = Math.clamp((Util.getMillis()-actionStart)/550f, 0, 1);
             float blend = progress*progress*(3-2*progress);
-            CrewPreview.render(g, mx, my, scale, yaw, pitch, draft.poses().get(role.ordinal()), role, action, blend);
+            CrewPreview.render(g, mx, my, scale, yaw, pitch, draft.poses().get(role.ordinal()), role, action, blend, draft.outfit());
             g.disableScissor();
         } else if (!worldView()) map.render(g, left, top, right, bottom, displayDraft(), tool, mouseX, mouseY);
         g.fill(left, HEADER, right, top, BG);
