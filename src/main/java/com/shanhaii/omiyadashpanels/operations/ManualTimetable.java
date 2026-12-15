@@ -2,6 +2,7 @@ package com.shanhaii.omiyadashpanels.operations;
 
 import com.shanhaii.dashpanels.reverser.content.*;
 import com.shanhaii.dashpanels.reverser.traction.PhysicalTraction;
+import com.shanhaii.omiyadashpanels.crew.CrewService;
 import com.simibubi.create.content.trains.graph.TrackEdge;
 import jp.omiyalab.omiyasignals.data.DispatchSavedData;
 import jp.omiyalab.omiyasignals.rail.RailIds;
@@ -36,6 +37,9 @@ public final class ManualTimetable {
         var data=DispatchSavedData.get(level.getServer());
         var platform=step.passengerReversal()?null:platform(data,step);
         if(observePlatformStop(ops,run,p,platform,false)){
+            // A late train may advance immediately, before the driver has opened the doors.
+            CrewService.manualArrival(level,run,facing,sign==null || sign==0);
+            if(run.departureDue((long)ops.seconds()))ops.completeAction(run.id,run.actionId(),run.step);
             forget(run);
             return;
         }
@@ -65,8 +69,11 @@ public final class ManualTimetable {
             ready=continuous&&crossed(previous.distance,distance,speed);
         }else{
             if(atTarget&&!moving && run.arrived<0){run.arrived=now;ops.setDirty();}
-            if(atTarget&&!moving && run.arrived>=0 && !run.actionId().equals(run.manualArrivalAction)){
-                run.manualArrivalAction=run.actionId();ops.setDirty();
+            if(atTarget&&!moving){
+                CrewService.manualArrival(level,run,facing,sign==null || sign==0);
+                if(!run.actionId().equals(run.manualArrivalAction)){
+                    run.manualArrivalAction=run.actionId();ops.setDirty();
+                }
             }
             if(run.arrived>=0){
                 boolean leaving=moving&&continuous&&distance<-.75&&previous.distance>=-.75&&distance<previous.distance;
@@ -149,7 +156,7 @@ public final class ManualTimetable {
         run.remaining=0;run.lastSpeed=Math.abs(position.speed());run.lastObserved=now;
         run.distanceStep=run.step;run.distanceCycle=run.cycle;run.distanceKnown=true;
         AutomaticDriving.state(ops,run,automatic?"DWELL":"MANUAL","已在 "+track.name()+" 停妥，等待发车条件");
-        if(run.departureDue(now) && (!automatic || run.route.steps().get(run.step).doorSide()==RailwayOperations.DoorSide.NONE))
+        if(automatic && run.departureDue(now) && run.route.steps().get(run.step).doorSide()==RailwayOperations.DoorSide.NONE)
             ops.completeAction(run.id,run.actionId(),run.step);
         return true;
     }

@@ -51,13 +51,13 @@ final class Crowd {
         }
     }
 
-    void train(ServerLevel level, ServerSubLevel body, List<ModelSeats> models, Direction forward, RailwayOperations.Run run) {
+    void train(ServerLevel level, ServerSubLevel body, List<ModelSeats> models, Direction forward, Boarding stop) {
         long now = level.getGameTime();
         if (!configured || now%STEP!=0) return;
         for (var car : models) {
             var key = new Car(body.getUniqueId(),car.anchor());
             var manifest = cars.computeIfAbsent(key,k -> new CarPassengers());
-            manifest.update(level,body,car,run,active,forward,now);
+            manifest.update(level,body,car,stop,active,forward,now);
             var group = new ArrayList<CrowdFrame.Person>();
             manifest.append(group);
             if (!group.isEmpty()) visible.add(new Group(body.logicalPose().transformPosition(car.anchor().getCenter()),group));

@@ -17,7 +17,20 @@ public final class RailxPlatformDoors {
     private RailxPlatformDoors(){}
 
     static void bind(ServerLevel level,RailwayOperations ops,RailwayOperations.Run run){
-        var step=run.route.steps().get(run.step);
+        var selected=matching(level,run.route.steps().get(run.step));
+        for(var id:selected.keySet()){
+            if(ops.runs().stream().anyMatch(r->r!=run && r.platformDoorControls!=null && r.platformDoorControls.containsKey(id)))
+                throw new IllegalStateException("该站台屏蔽门正在服务另一班列车");
+        }
+        run.platformDoorControls=selected;ops.setDirty();
+    }
+
+    /** Observe existing doors without claiming a group or changing its inputs. */
+    public static Set<UUID> observe(ServerLevel level,RailwayOperations.Step step){
+        return TimetableDoors.PLATFORM_DOORS ? Set.copyOf(matching(level,step).keySet()) : Set.of();
+    }
+
+    private static Map<UUID,Integer> matching(ServerLevel level,RailwayOperations.Step step){
         var signals=DispatchSavedData.get(level.getServer());
         var berth=ManualTimetable.platform(signals,step);
         var station=step.stationId()==null?null:signals.getStation(step.stationId());
@@ -34,12 +47,10 @@ public final class RailxPlatformDoors {
                 }
                 if(matches==0)continue;
                 if(matches!=group.doors.size())throw new IllegalStateException("屏蔽门组跨越股道、开门侧或站界，请按站台侧拆分门组");
-                if(ops.runs().stream().anyMatch(r->r!=run && r.platformDoorControls!=null && r.platformDoorControls.containsKey(group.id)))
-                    throw new IllegalStateException("该站台屏蔽门正在服务另一班列车");
                 selected.put(group.id,group.manual);
             }
         }
-        run.platformDoorControls=selected;ops.setDirty();
+        return selected;
     }
 
     private static List<Rail> rails(StationZone station,StationTrack berth,RailwayOperations.Step step){
@@ -120,9 +131,13 @@ public final class RailxPlatformDoors {
     }
 
     public static boolean fullyOpen(ServerLevel level,RailwayOperations.Run run){
-        if(run.platformDoorControls==null || run.platformDoorControls.isEmpty())return true;
+        return run.platformDoorControls==null || fullyOpen(level,run.platformDoorControls.keySet());
+    }
+
+    public static boolean fullyOpen(ServerLevel level,Set<UUID> groups){
+        if(groups.isEmpty())return true;
         var data=DoorData.get(level);
-        for(var id:run.platformDoorControls.keySet()){
+        for(var id:groups){
             var group=group(data,id);
             if(!group.powered || group.doors.stream().anyMatch(d->!d.motion.open || d.motion.blocked || d.motion.moving() || d.motion.phase<1-1e-6))return false;
         }

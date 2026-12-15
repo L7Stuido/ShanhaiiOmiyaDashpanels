@@ -1,5 +1,6 @@
 package com.shanhaii.omiyadashpanels.crew;
 
+import com.shanhaii.omiyadashpanels.operations.RailwayOperations.DoorSide;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -22,7 +23,17 @@ final class ModelSeats {
         }
     }
 
-    record Door(WorkshopCar.Leaf leaf, Vec3 point) {}
+    record Door(WorkshopCar.Leaf leaf, Vec3 point) {
+        int side(Direction forward) {
+            var left = forward.getCounterClockWise();
+            double offset = (point.x-.5)*left.getStepX() + (point.z-.5)*left.getStepZ();
+            return Math.abs(offset)<.1 ? 0 : (offset>0 ? 1 : -1);
+        }
+        boolean serves(Direction forward, DoorSide requested) {
+            int side = side(forward);
+            return side!=0 && (requested==DoorSide.BOTH || requested==(side>0 ? DoorSide.LEFT : DoorSide.RIGHT));
+        }
+    }
     record Place(int seat, Vec3 point, Vec3 entrance) {
         boolean standing() { return seat<0; }
     }

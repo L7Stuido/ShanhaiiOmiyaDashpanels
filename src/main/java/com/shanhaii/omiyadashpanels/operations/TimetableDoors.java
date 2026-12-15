@@ -18,7 +18,7 @@ final class TimetableDoors {
     private static final int CLOSE_LEAD_SECONDS=5;
     private static final int MINIMUM_OPEN_TICKS=20;
 
-    private static final boolean PLATFORM_DOORS=platformDoorsAvailable();
+    static final boolean PLATFORM_DOORS=platformDoorsAvailable();
     private static boolean platformDoorsAvailable(){
         if(!ModList.get().isLoaded("railxomiyaplus"))return false;
         try{

@@ -19,13 +19,14 @@ final class WorkshopCar {
             String lower=name.toLowerCase(Locale.ROOT);
             return !lower.matches(".*(驾驶|乘务|司机|贯通|内门|運転|乗務|貫通|crew|driver|gangway|cab door).*");
         }
-        boolean open(long now) {
+        double opening(long now) {
             try {
-                return (double)progress.invoke(state,id,(double)now)>=.995;
+                return (double)progress.invoke(state,id,(double)now);
             } catch (ReflectiveOperationException failure) {
-                return false;
+                return 0;
             }
         }
+        boolean open(long now) { return opening(now)>=.995; }
     }
     final BlockPos anchor;
     final List<Vec3> seats = new ArrayList<>();

@@ -1,7 +1,6 @@
 package com.shanhaii.omiyadashpanels.crew;
 
 import com.shanhaii.omiyadashpanels.operations.RailwayOperations;
-import com.shanhaii.omiyadashpanels.operations.RailxPlatformDoors;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -40,7 +39,7 @@ final class CarPassengers {
 
     boolean stale(long now) { return now-lastSeen>60; }
 
-    void update(ServerLevel level, ServerSubLevel body, ModelSeats car, RailwayOperations.Run run,
+    void update(ServerLevel level, ServerSubLevel body, ModelSeats car, Boarding stop,
                 Collection<Platform> platforms, Direction forward, long now) {
         lastSeen = now;
         anchor = car.anchor();
@@ -53,23 +52,21 @@ final class CarPassengers {
             riders.values().removeIf(r -> r.place<0);
             layout = car.places;
         }
-        var step = run.route.steps().get(run.step);
-        var current = run.actionId();
-        if (!current.equals(action)) {
-            action = current;
-            for (var r : riders.values()) finish(r,car);
-        }
         reserve(level,car);
         var gates = new ArrayList<Gate>();
-        double seconds = 0;
-        if (step.doorSide()!=RailwayOperations.DoorSide.NONE && run.doorsOpenedAt!=null && run.doorsClosingAt==null && !run.paused && !run.platformObstruction
-                && Math.abs(run.lastSpeed)<.1 && RailxPlatformDoors.fullyOpen(level,run)) {
-            var ops = RailwayOperations.get(level.getServer());
-            seconds = (run.earliestDeparture()-ops.seconds())/Math.max(.001,ops.clockRate());
-            for (var platform : platforms) {
-                if (!platform.station.equals(step.stationId())) continue;
-                gates(body,car,platform,forward,step.doorSide(),level,now,gates);
-            }
+        if (stop==null) {
+            advance(car,gates);
+            return;
+        }
+        var step = stop.step();
+        if (!stop.action().equals(action)) {
+            action = stop.action();
+            for (var r : riders.values()) finish(r,car);
+        }
+        double seconds = stop.seconds();
+        for (var platform : platforms) {
+            if (!platform.station.equals(step.stationId())) continue;
+            gates(body,car,platform,forward,step.doorSide(),level,now,gates);
         }
         advance(car,gates);
         if (seconds<=6.5 || gates.isEmpty()) return;
@@ -134,12 +131,8 @@ final class CarPassengers {
         var origin = Vec3.atLowerCornerOf(anchor);
         var left = forward.getCounterClockWise();
         for (var door : car.doors) {
-            if (!car.open(door,now)) continue;
-            Vec3 point = door.point();
-            double offset = point.subtract(.5,0,.5).dot(Vec3.atLowerCornerOf(left.getNormal()));
-            if (Math.abs(offset)<.1 || offset<0 && side==RailwayOperations.DoorSide.LEFT
-                    || offset>0 && side==RailwayOperations.DoorSide.RIGHT) continue;
-            Vec3 outside = point.relative(left,Math.signum(offset));
+            if (!door.serves(forward,side) || !car.open(door,now)) continue;
+            Vec3 outside = door.point().relative(left,door.side(forward));
             var world = body.logicalPose().transformPosition(origin.add(outside));
             var landing = platform.landing(level,world);
             if (landing==null) continue;

@@ -2,9 +2,11 @@ package com.shanhaii.omiyadashpanels.crew;
 
 import com.shanhaii.dashpanels.reverser.content.CouplingPanels;
 import com.shanhaii.dashpanels.reverser.content.TrainControlModule;
+import com.shanhaii.dashpanels.reverser.content.ModuleIdentity;
 import com.shanhaii.omiyadashpanels.cab.CabBindings;
 import com.shanhaii.dashpanels.reverser.traction.PhysicalTraction;
 import com.shanhaii.omiyadashpanels.operations.*;
+import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import jp.omiyalab.omiyasignals.SignalRuntimeAccess;
 import jp.omiyalab.omiyasignals.block.OmiyaSignalBlockEntity;
@@ -17,7 +19,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
 
 import java.util.*;
 
-/** Observes completed automatic commands. No train, door or seat writes. */
+/** Observes automatic commands and physical manual stops. No train, door or seat writes. */
 public final class CrewService {
     private static final Map<ServerLevel,Map<UUID,CrewService>> ACTIVE = new WeakHashMap<>();
     private static final Map<ServerLevel,Crowd> CROWDS = new WeakHashMap<>();
@@ -29,11 +31,23 @@ public final class CrewService {
         var services = ACTIVE.get(level);
         if (services!=null) services.values().forEach(s -> s.nextLookup = 0);
     }
+    private ManualStop manual;
     private UUID action;
     private long nextLookup, point, rise, open, close, depart, board, alight;
     private int side, passenger, occupied;
     private String called;
-    private boolean waiting;
+    private boolean waiting, berthed;
+
+    public static void manualArrival(ServerLevel level, RailwayOperations.Run run, Direction forward, boolean neutral) {
+        var step = run.route.steps().get(run.step);
+        if (step.doorSide()==RailwayOperations.DoorSide.NONE || run.vehicle==null || run.controller==null) return;
+        var active = ACTIVE.computeIfAbsent(level, ignored -> new HashMap<>());
+        var crew = active.computeIfAbsent(run.vehicle, ignored -> new CrewService());
+        var stop = crew.manual;
+        if (stop!=null && stop.run==run && stop.action.equals(run.actionId()) && stop.controller.equals(run.controller)) return;
+        if (neutral && crew.facingCab!=null) forward = crew.facingCab;
+        crew.manual = new ManualStop(run,forward);
+    }
 
     public static void tick(ServerLevel level, Set<TrainControlModule> controllers) {
         var active = ACTIVE.computeIfAbsent(level, ignored -> new HashMap<>());
@@ -41,11 +55,20 @@ public final class CrewService {
         crowd.start(level);
         Set<UUID> seen = new HashSet<>();
         for (var controller : controllers) {
-            if (!controller.automatic() || !(CouplingPanels.body(controller) instanceof ServerSubLevel body)) continue;
-            var run = CabNavigation.matchingRun(level, controller);
-            if (run == null || !body.getUniqueId().equals(run.vehicle) || run.step < 0
-                    || run.step >= run.route.steps().size() || !seen.add(run.vehicle)) continue;
-            active.computeIfAbsent(run.vehicle, ignored -> new CrewService()).update(level, body, controller, run, crowd);
+            boolean automatic = controller.automatic();
+            if (!automatic && (controller.status()!=TrainControlModule.TRANSMITTING || !controller.isTransmitter())) continue;
+            if (!(CouplingPanels.body(controller) instanceof ServerSubLevel body)) continue;
+            var vehicle = body.getUniqueId();
+            var desk = ((ModuleIdentity)(Object)controller).moduleId();
+            var crew = active.get(vehicle);
+            var run = CabNavigation.matchingRun(level,controller);
+            if (run==null || !desk.equals(run.controller) || !vehicle.equals(run.vehicle)) {
+                if (automatic || crew==null || crew.manual==null || !desk.equals(crew.manual.controller)
+                        || !crew.manual.retainTerminal(level.getGameTime())) continue;
+                run = crew.manual.run;
+            }
+            if (!run.route.published() || run.step<0 || run.step>=run.route.steps().size() || !seen.add(vehicle)) continue;
+            active.computeIfAbsent(vehicle, ignored -> new CrewService()).update(level,body,controller,run,crowd);
         }
         active.keySet().retainAll(seen);
         crowd.send(level);
@@ -58,49 +81,32 @@ public final class CrewService {
         long now = level.getGameTime();
         var cab = PhysicalTraction.cab(controller);
         if (cab == null || cab.forward == null) return;
-        int facing = run.automaticDirection < 0 ? -1 : 1;
-        var forward = facing > 0 ? cab.forward : cab.forward.getOpposite();
+        boolean automatic = controller.automatic();
+        double speed = Math.abs(run.lastSpeed);
+        if ("COMPLETE".equals(run.state))
+            speed = Sable.HELPER.getVelocity(level,body,controller.getParentPos().getCenter()).length();
+        if (manual!=null && (automatic || manual.run!=run || !RailwayOperations.stopped(speed)
+                || run.controller!=null && !manual.controller.equals(run.controller))) manual = null;
+        Direction forward = automatic ? (run.automaticDirection<0 ? cab.forward.getOpposite() : cab.forward)
+                : manualDirection(controller,cab.forward);
         if (now >= nextLookup || facingCab != forward) {
             cars = ModelSeats.find(level,body);
             facingCab = forward;
-            model = cars.stream().filter(c -> c.forward==forward).findFirst().orElse(null);
-            tail = cars.stream().filter(c -> c.forward==forward.getOpposite()).findFirst().orElse(null);
+            model = cars.stream().filter(c -> c.forward==facingCab).findFirst().orElse(null);
+            tail = cars.stream().filter(c -> c.forward==facingCab.getOpposite()).findFirst().orElse(null);
             nextLookup = now + 40;
         }
-        crowd.train(level,body,cars,forward,run);
+        Boarding stop = null;
+        if (automatic) {
+            if (now%Crowd.STEP==0 || !crowd.managed) stop = Boarding.automatic(level,run);
+        } else if (manual!=null) {
+            stop = manual.observe(level,cars,speed,now);
+        }
+        crowd.train(level,body,cars,forward,stop);
         if (model == null) return;
-        if (crowd.managed) board = alight = 0;
-        var step = run.route.steps().get(run.step);
-        boolean station = step.doorSide()!=RailwayOperations.DoorSide.NONE;
-        if (station && !run.actionId().equals(action) && (run.doorsOpenedAt != null
-                || run.distanceKnown && run.remaining < Math.max(7,run.lastSpeed*5))) {
-            action = run.actionId();
-            side = (step.doorSide()==RailwayOperations.DoorSide.RIGHT ? -1 : 1);
-            rise = now;
-            open = close = depart = 0;
-            waiting = true;
-        }
-        if (waiting && run.doorsOpenedAt != null) {
-            if (open == 0 || close != 0 && run.doorsClosingAt == null) open = now;
-            if (run.doorsClosingAt == null) close = 0;
-            else if (close == 0) close = now;
-            var ops = RailwayOperations.get(level.getServer());
-            double seconds = (run.earliestDeparture()-ops.seconds())/Math.max(.001,ops.clockRate());
-            if (!crowd.managed && close==0 && !run.paused && !run.platformObstruction && Math.abs(run.lastSpeed)<.1
-                    && seconds > 10 && model.rearDoorOpen(side,now)) {
-                if (board==0 && alight==0 && (occupied & 1)==0) {
-                    board = now;
-                    passenger = run.actionId().hashCode();
-                } else if (board!=0 && alight==0 && board<rise) alight = now;
-            }
-        }
-        if (waiting && close>0 && run.doorsOpenedAt==null && Math.abs(run.lastSpeed)>.28) {
-            depart = now;
-            waiting = false;
-            if (alight!=0) board = alight = 0;
-        }
+        updateGuard(run,automatic,speed,stop,crowd.managed,now);
         if (now%4==0) {
-            signal(level,controller,run,now,facing);
+            if (automatic) signal(level,controller,run,now,forward==cab.forward ? 1 : -1);
             occupied = 0;
             for (var player : level.players()) {
                 var seat = player.getVehicle();
@@ -113,14 +119,60 @@ public final class CrewService {
             }
         }
         if (now%2!=0) return;
-        var command = AutomaticDriving.directCommand(controller);
+        var command = automatic ? AutomaticDriving.directCommand(controller) : null;
         var frame = new CrewFrame(body.getUniqueId(),model.anchor(),tail == null ? model.anchor() : tail.anchor(),now,forward.get2DDataValue(),
                 side,command==null?0:(float)command.request(),command==null?0:(float)command.brakeDemand(),
-                point,rise,open,close,depart,board,alight,passenger,occupied);
+                point,rise,open,close,depart,board,alight,passenger,automatic ? occupied : occupied | 2);
         Vec3 world = body.logicalPose().transformPosition(model.anchor().getCenter());
         for (var player : level.players()) {
             if (player.distanceToSqr(world)<128*128 && player.connection.hasChannel(CrewFrame.TYPE))
                 PacketDistributor.sendToPlayer(player,frame);
+        }
+    }
+
+    private Direction manualDirection(TrainControlModule controller, Direction cab) {
+        if (manual!=null) return manual.forward;
+        var sign = PhysicalTraction.reverserSign(controller,PhysicalTraction.cabModules(controller));
+        if (sign==null || sign==0) return facingCab==null ? cab : facingCab;
+        return sign<0 ? cab.getOpposite() : cab;
+    }
+
+    private void updateGuard(RailwayOperations.Run run, boolean automatic, double speed,
+                             Boarding stop, boolean managed, long now) {
+        if (managed) board = alight = 0;
+        var step = manual==null ? run.route.steps().get(run.step) : manual.step;
+        var current = manual==null ? run.actionId() : manual.action;
+        boolean approaching = run.distanceKnown && run.remaining>=-.75 && run.remaining<Math.max(7,speed*5);
+        boolean atStop = automatic ? run.doorsOpenedAt!=null : manual!=null;
+        // Passing the stop marker while still braking is not a departure.
+        if (waiting && berthed && !atStop && !RailwayOperations.stopped(speed) && (!automatic || close>0)) {
+            depart = now;
+            waiting = berthed = false;
+            if (alight!=0) board = alight = 0;
+        }
+        if (step.doorSide()!=RailwayOperations.DoorSide.NONE && (atStop || approaching)
+                && (!current.equals(action) || atStop && !waiting)) {
+            action = current;
+            side = step.doorSide()==RailwayOperations.DoorSide.RIGHT ? -1 : 1;
+            rise = now;
+            open = close = depart = 0;
+            waiting = true;
+            berthed = false;
+        }
+        if (waiting && atStop) {
+            berthed = true;
+            if (manual!=null) side = manual.side;
+            boolean opening = automatic ? run.doorsClosingAt==null : manual.opening;
+            if (opening) {
+                if (open==0 || close!=0) open = now;
+                close = 0;
+            } else if (open!=0 && close==0) close = now;
+            if (!managed && stop!=null && stop.seconds()>10 && model.rearDoorOpen(side,now)) {
+                if (board==0 && alight==0 && (occupied & 1)==0 && step.action()!=RailwayOperations.Action.TERMINATE) {
+                    board = now;
+                    passenger = current.hashCode();
+                } else if (board!=0 && alight==0 && board<rise) alight = now;
+            }
         }
     }
 
