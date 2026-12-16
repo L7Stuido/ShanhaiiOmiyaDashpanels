@@ -57,7 +57,11 @@ public final class UnifiedPanelRenderer<T extends AbstractPanelBlockEntity> impl
             if (target && !player.isSpectator() && !mc.options.hideGui) {
                 stack.pushPose(); stack.mulPose(PanelGeometry.shape(m));
                 // Socket's old override applies its own transform; draw its shape directly.
-                if (m instanceof CouplingSocketModule) {
+                if (m == selected && com.shanhaii.omiyadashpanels.controls.client.OperationHud.highlight(m)) {
+                    for (var box : PanelPicking.target(m).toAabbs())
+                        net.minecraft.client.renderer.LevelRenderer.renderLineBox(stack, buffers.getBuffer(RenderType.lines()),
+                                box.inflate(.0006), 1F, .82F, .28F, .93F);
+                } else if (m instanceof CouplingSocketModule) {
                     float c = m == selected ? 1 : 0;
                     for (var box : m.getVoxelShape().toAabbs()) net.minecraft.client.renderer.LevelRenderer.renderLineBox(stack,buffers.getBuffer(RenderType.lines()),box,c,c,c,.4F);
                 } else m.renderOutline(m == selected ? new ModuleHitResult(position.subtract(m.getPos().x/16.0,0,m.getPos().y/16.0)) : null,

@@ -1,6 +1,7 @@
 package com.shanhaii.dashpanels.reverser.mixin;
 
 import com.shanhaii.dashpanels.reverser.compat.SableDashpanelsAccess;
+import com.shanhaii.omiyadashpanels.controls.ControlSessions;
 import com.shanhaii.dashpanels.reverser.compat.PanelPacketValidation;
 import moth.boxxed.panels.api.module.IExternalUpdatable;
 import moth.boxxed.panels.api.panel.AbstractPanelBlockEntity;
@@ -36,7 +37,7 @@ public abstract class MixinDefaultModuleUpdatePacket {
             return;
         }
 
-        if (!com.shanhaii.omiyadashpanels.controls.ControlSessions.canOperate(context.player(), panel.getModule(packet.moduleName()))) {
+        if (!ControlSessions.canOperate(context.player(), panel.getModule(packet.moduleName()))) {
             ci.cancel();
             return;
         }
@@ -47,7 +48,10 @@ public abstract class MixinDefaultModuleUpdatePacket {
         }
         if (panel.getModule(packet.moduleName()) instanceof IExternalUpdatable updatable) {
             try {
+                var module = panel.getModule(packet.moduleName());
+                var before = ControlSessions.operationValue(module);
                 updatable.update(context.player(), packet.tag(), level.registryAccess());
+                ControlSessions.mouseFeedback(context.player(), module, before);
                 panel.setChanged();
                 panel.blockChanged();
             } catch (RuntimeException ignored) {

@@ -58,6 +58,9 @@ public final class ControlClient {
         if (registered) return;
         registered = true;
         ControlPackets.clientSessionHandler = ControlClient::setSession;
+        ControlPackets.clientFeedback = packet -> {
+            if (java.util.Objects.equals(packet.ticket(), ticket)) OperationHud.confirm(packet);
+        };
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(ControlClient::onClientTick);
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(ControlClient::onRightClick);
     }
@@ -77,6 +80,7 @@ public final class ControlClient {
         }
         Minecraft mc = Minecraft.getInstance();
         if (packet.ticket().equals(ticket)) return;
+        OperationHud.clear();
         ticket = packet.ticket();
         sequence = 0;
         session = true;
@@ -258,6 +262,7 @@ public final class ControlClient {
     }
 
     private static void reset() {
+        OperationHud.clear();
         ticket = null;
         session = false; seated = false; suspended = false;
         com.shanhaii.omiyadashpanels.cab.client.CabHud.clear();

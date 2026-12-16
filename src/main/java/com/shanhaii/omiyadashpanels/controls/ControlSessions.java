@@ -139,6 +139,25 @@ public final class ControlSessions {
         return state != null && state.player == player && valid(state) ? state.packet() : null;
     }
 
+    // Steam levers can move by less than one analog output detent.
+    public static Object operationValue(Module module) {
+        if (module instanceof com.shanhaii.omiyadashpanels.instrument.Instruments.Control custom && custom.lever())
+            return custom.instrument().values[0];
+        return com.shanhaii.dashpanels.reverser.content.CouplingControls.read(module);
+    }
+
+    public static void mouseFeedback(ServerPlayer player, Module module, Object before) {
+        if (before == null || before.equals(operationValue(module))) return;
+        var state = SESSIONS.get(player.getUUID());
+        feedback(player, module, state == null ? null : state.ticket());
+    }
+
+    private static void feedback(ServerPlayer player, Module module, ControlPackets.Ticket ticket) {
+        var state = CabTelemetry.operation(module);
+        if (state != null) PacketDistributor.sendToPlayer(player,
+                new ControlPackets.Feedback(ticket, CabTelemetry.displayName(module), state));
+    }
+
     public static boolean canOperate(ServerPlayer player, Module module) {
         if (module == null || module.parentBlockEntity == null) return false;
         var level = player.serverLevel();
@@ -684,7 +703,7 @@ public final class ControlSessions {
                 if (previous.equals(values) && (values.isEmpty() || !repeat)) continue;
                 INVOCATION.set(new Invocation(state.player, panel.getBlockPos()));
                 try {
-                    Object before = com.shanhaii.dashpanels.reverser.content.CouplingControls.read(module);
+                    Object before = operationValue(module);
                     if (state.desk != null && state.desk.automatic() && !values.isEmpty()
                             && (PhysicalTraction.throttle(module) || module instanceof ReverserControllerModule
                             || module instanceof KeyedReverserModule)) continue;
@@ -697,8 +716,9 @@ public final class ControlSessions {
                             state.desk.confirmDirection = false;
                     }
                     ControlAdapters.apply(module, state.player, values, previous, repeat);
-                    if (!java.util.Objects.equals(before, com.shanhaii.dashpanels.reverser.content.CouplingControls.read(module))) {
+                    if (!java.util.Objects.equals(before, operationValue(module))) {
                         state.hudDirty = true;
+                        if (!values.isEmpty()) feedback(state.player, module, state.ticket());
                     }
                     changed = true;
                 } finally {

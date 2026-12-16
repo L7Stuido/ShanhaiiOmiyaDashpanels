@@ -35,6 +35,7 @@ public final class CabHud {
                 draw(g, data.layout(), false, null);
                 if (detailPage > 0) drawDetails(g);
             }
+            com.shanhaii.omiyadashpanels.controls.client.OperationHud.render(g);
         }));
         com.shanhaii.dashpanels.reverser.content.TrainDynamicsPackets.clientHandler = TrainDynamicsClient::accept;
         CabPackets.clientHandler = p -> {

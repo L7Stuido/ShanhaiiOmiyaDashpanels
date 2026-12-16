@@ -164,6 +164,27 @@ public final class CabTelemetry {
         }
         return hints == null ? Map.of() : hints;
     }
+    /** The same wording for a confirmed change and the live mouse target. */
+    public static Component operation(Module module) {
+        Object value = CouplingControls.read(module);
+        if (value == null) return null;
+        if (module instanceof com.shanhaii.omiyadashpanels.instrument.Fitted
+                || module instanceof KeyedReverserModule
+                || module instanceof SingleValveModule
+                || module instanceof MultiValveModule
+                || module instanceof MNotchControllerModule) {
+            return sample("", module).state();
+        }
+        if (module instanceof ReverserControllerModule)
+            return label(Boolean.TRUE.equals(value) ? "forward" : "reverse");
+        if (value instanceof Boolean on) return Component.literal(on ? "开" : "关");
+        if (value instanceof Number n) {
+            String id = ModuleType.getKey(module.type).getPath();
+            return controlLabel(id, n.intValue(), true, true, Component.literal(String.valueOf(n)));
+        }
+        return null;
+    }
+
     public static String displayName(Module module) {
         String name = module.getName();
         if (module instanceof com.shanhaii.omiyadashpanels.instrument.Fitted fitted

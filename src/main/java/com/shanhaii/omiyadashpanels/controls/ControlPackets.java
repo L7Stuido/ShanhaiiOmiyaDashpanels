@@ -2,6 +2,8 @@ package com.shanhaii.omiyadashpanels.controls;
 
 import com.shanhaii.dashpanels.reverser.ReverserAddon;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.ComponentSerialization;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -19,10 +21,27 @@ public final class ControlPackets {
 
     public static Consumer<CabResources> clientResourcesHandler = resources -> {};
 
+    public static Consumer<Feedback> clientFeedback = feedback -> {};
+
+    public record Feedback(Ticket ticket, String name, Component state) implements CustomPacketPayload {
+        public static final Type<Feedback> TYPE = new Type<>(ReverserAddon.path("control_feedback"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, Feedback> CODEC = StreamCodec.of(
+                (buf, packet) -> {
+                    buf.writeBoolean(packet.ticket != null);
+                    if (packet.ticket != null) packet.ticket.write(buf);
+                    buf.writeUtf(packet.name);
+                    ComponentSerialization.STREAM_CODEC.encode(buf, packet.state);
+                }, buf -> new Feedback(buf.readBoolean() ? Ticket.read(buf) : null, buf.readUtf(),
+                        ComponentSerialization.STREAM_CODEC.decode(buf)));
+        @Override public Type<Feedback> type() { return TYPE; }
+    }
+
     private ControlPackets() {}
 
     public static void register(RegisterPayloadHandlersEvent event) {
         var registrar = event.registrar("controls_4");
+        registrar.playToClient(Feedback.TYPE, Feedback.CODEC, (packet, context) ->
+                context.enqueueWork(() -> clientFeedback.accept(packet)));
         registrar.playToClient(CabResources.TYPE, CabResources.CODEC, (packet, context) ->
                 context.enqueueWork(() -> clientResourcesHandler.accept(packet)));
         registrar.playToServer(CabReady.TYPE, CabReady.CODEC, (packet, context) ->

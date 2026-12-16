@@ -1,6 +1,7 @@
 package com.shanhaii.dashpanels.reverser.mixin;
 
 import com.shanhaii.dashpanels.reverser.compat.SableDashpanelsAccess;
+import com.shanhaii.omiyadashpanels.controls.ControlSessions;
 import com.shanhaii.dashpanels.reverser.content.KeyedReverserModule;
 import com.shanhaii.dashpanels.reverser.content.MultiValveModule;
 import com.shanhaii.dashpanels.reverser.content.SingleValveModule;
@@ -166,6 +167,17 @@ public abstract class MixinAbstractPanelBlockEntity implements com.shanhaii.dash
                 cir.setReturnValue(result);
             }
         }
+    }
+
+    @org.spongepowered.asm.mixin.injection.Redirect(method = "onUse", at = @At(value = "INVOKE",
+            target = "Lmoth/boxxed/panels/api/module/Module;onUse(Lmoth/boxxed/panels/api/module/ModuleHitResult;Lnet/minecraft/world/level/Level;Lnet/minecraft/world/entity/player/Player;)Lnet/minecraft/world/InteractionResult;"))
+    private InteractionResult sorr$use(Module module, ModuleHitResult hit, Level level, Player player) {
+        if (!(player instanceof net.minecraft.server.level.ServerPlayer server)) return module.onUse(hit, level, player);
+        if (!ControlSessions.canOperate(server, module)) return InteractionResult.FAIL;
+        var before = ControlSessions.operationValue(module);
+        var result = module.onUse(hit, level, player);
+        if (result.consumesAction()) ControlSessions.mouseFeedback(server, module, before);
+        return result;
     }
 
     private boolean couplingLocked(Player player, boolean keyInteraction) {
