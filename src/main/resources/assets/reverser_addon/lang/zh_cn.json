@@ -34,6 +34,8 @@
   "itemGroup.shanhaii_omiya_dashpanels": "旺宫铁道仪表设备",
   "module_config.value.control_key_close": "强制关闭键位",
   "module_config.value.control_key_press": "操作键位",
+  "module_config.value.control_key_horn": "按住鸣笛",
+  "module_config.value.control_key_bell": "切换车钟",
   "module_config.value.control_key_open_gui": "打开总控 GUI 键位",
   "instrument_mapping.reverser_addon.type": "数据类型",
   "instrument_mapping.reverser_addon.source": "源通道",

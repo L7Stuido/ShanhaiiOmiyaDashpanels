@@ -34,6 +34,8 @@
   "itemGroup.shanhaii_omiya_dashpanels": "RailwayDashpanels-SORR",
   "module_config.value.control_key_close": "Close key",
   "module_config.value.control_key_press": "Control key",
+  "module_config.value.control_key_horn": "Hold horn",
+  "module_config.value.control_key_bell": "Toggle bell",
   "module_config.value.control_key_open_gui": "Open total-controller GUI key",
   "instrument_mapping.reverser_addon.type": "Data type",
   "instrument_mapping.reverser_addon.source": "Source channel",

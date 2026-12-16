@@ -15,6 +15,9 @@ public final class TractionPackets {
     public static Consumer<Data> clientSettings=p->{};
     public static Consumer<Sound> clientSound=p->{};
     public static void register(RegisterPayloadHandlersEvent e){var r=e.registrar("traction_13");
+        r.playToClient(com.shanhaii.omiyadashpanels.api.VehicleAudioAccess.State.TYPE,
+                com.shanhaii.omiyadashpanels.api.VehicleAudioAccess.State.CODEC,
+                (p,c)->c.enqueueWork(()->p.accept(c.player().level())));
         r.playToClient(com.shanhaii.omiyadashpanels.api.DriveSnapshot.TYPE,
                 com.shanhaii.omiyadashpanels.api.DriveSnapshot.CODEC,
                 (p,c)->c.enqueueWork(()->p.accept(c.player().level())));

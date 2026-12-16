@@ -719,7 +719,7 @@ public final class ControlSessions {
                 Map<String, Float> values = new LinkedHashMap<>();
                 if (module instanceof ModuleBindings bindings) {
                     for (var binding : bindings.controls$bindings().entrySet()) {
-                        if (state.keys.contains(binding.getValue().get())) values.put(binding.getKey(), 1F);
+                        if (state.keys.contains(binding.getValue().effective(module, binding.getKey()))) values.put(binding.getKey(), 1F);
                     }
                     Map<String, Float> hardware = state.hardware.getOrDefault(target, Map.of());
                     List<String> actions = hardware.isEmpty() ? List.of() : ControlAdapters.actions(module);
@@ -833,6 +833,7 @@ public final class ControlSessions {
         SESSIONS.remove(player.getUUID());
         if (!old.crew() && old.desk != null) {
             var desk = old.desk;
+            desk.audio.reset();
             var run = desk.allowUnattended && desk.automatic() ? CabNavigation.matchingRun(old.level,desk) : null;
             boolean autonomous = run != null && !run.paused && !Set.of("FAULT","COMPLETE","CANCELLED","EMERGENCY").contains(run.state);
             desk.driverReleased = !autonomous;

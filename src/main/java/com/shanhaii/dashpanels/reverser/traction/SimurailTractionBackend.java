@@ -114,11 +114,15 @@ public final class SimurailTractionBackend {
                 continue;
             }
             var bogeys=new ArrayList<PhysicsBogeyBlockEntity>();
-            boolean compressor = false;
+            boolean compressor = false, whistle = false, hasWhistle = false;
             double mainReservoir=0, auxiliary=0;
             for(var holder:body.getPlot().getLoadedChunks())for(var be:holder.getChunk().getBlockEntities().values()) {
                 if (be.isRemoved()) continue;
                 if (be instanceof PhysicsBogeyBlockEntity b && b.getOptions().enabled) bogeys.add(b);
+                if (be instanceof cn.wanggong.railbrakes.blockentity.WhistleBlockEntity horn) {
+                    hasWhistle = true;
+                    whistle |= horn.isActive();
+                }
                 if (be instanceof cn.wanggong.railbrakes.blockentity.AirBrakeBlockEntity air) {
                     compressor |= air.isCompressorRunning();
                     auxiliary=Math.max(auxiliary,air.getAuxiliaryPressure());
@@ -138,7 +142,10 @@ public final class SimurailTractionBackend {
             if (!c.traction().full()) c.meters.publish(level,c,PhysicalTraction.Status.EMPTY,false,false,0);
             var bodyControllers=controllers.stream().filter(other->CouplingPanels.body(other)==body&&other.traction().enabled())
                     .sorted(PhysicalTraction.CONTROLLER_ORDER).toList();
+            c.audio.configure(bogeys, c.traction().steam());
+            if (!c.isTransmitter() || c.driverReleased) c.audio.reset();
             if(!c.traction().enabled()){
+                if (bodyControllers.isEmpty()) VehicleAudio.publish(body, bogeys, c, true, true, whistle, 0);
                 var forward=cab==null?null:cab.forward;
                 double grade=forward==null?0:body.logicalPose().transformNormal(new Vector3d(forward.getStepX(),forward.getStepY(),forward.getStepZ())).y*1000;
                 PhysicalTraction.status(c,new PhysicalTraction.Status(body.getMassTracker().getMass()/1000,Sable.HELPER.getVelocity(level,body,c.getParentPos().getCenter()).length()*3.6,grade,pressure.bc(),pressure.ibc(),pressure.bp(),0,0,bogeys.size(),powered,"无模拟 · 原生应力 / 红石制动",forward==null?"未校准":forward.getName()));continue;
@@ -174,6 +181,7 @@ public final class SimurailTractionBackend {
                 PhysicalTraction.status(c,status);
             if (owner) com.shanhaii.omiyadashpanels.api.DriveSnapshot.publish(level,c,status);
                 double nativeRequest=bogeys.stream().anyMatch(b->!b.isUnpowered()&&Math.abs(b.getSpeed())>.001)?1:0;
+                if (owner) VehicleAudio.publish(body, bogeys, c, true, authority == c, whistle, nativeRequest);
                 if(owner&&level.getGameTime()%4==0)TractionPackets.broadcast(level,c,status,TractionAudioModel.effort(c.traction(),status,
                         dev.ryanhcode.sable.physics.config.dimension_physics.DimensionPhysicsData.getGravity(level).length(),weather,nativeRequest),nativeRequest);
                 continue;
@@ -198,6 +206,7 @@ public final class SimurailTractionBackend {
             if (steam && owner) {
                 c.steam.tick(level,c,body,local,measured,PhysicalTraction.weatherAdhesion(level,CouplingPanels.worldPoint(c)),
                         !conflict && authority==c && c.isTransmitter(),directMode,direction,request,pressure,mainReservoir,auxiliary);
+                whistle |= c.steam.reading("STEAM_WHISTLE") > 0 && !hasWhistle;
                 if (!directMode) {
                     request=c.automatic()?0:c.steam.request();
                     direction=c.steam.direction();
@@ -272,10 +281,17 @@ public final class SimurailTractionBackend {
                 PhysicalTraction.status(c,status);
             if (owner) com.shanhaii.omiyadashpanels.api.DriveSnapshot.publish(level,c,status);
                 c.meters.publish(level,c,status,!conflict,compressor,request);
+                double effort = TractionAudioModel.effort(c.traction(), status,
+                        dev.ryanhcode.sable.physics.config.dimension_physics.DimensionPhysicsData.getGravity(level).length(),
+                        weather, request);
+                for (var car : consist.cars) {
+                    boolean localCar = car.body() == body;
+                    boolean connected = !receiverBrake(car.body()) && (localCar || car.motors() > 0);
+                    VehicleAudio.publish(car.body(), car.bogeys(), c, localCar, connected, localCar && whistle,
+                            car.motors() > 0 ? effort : 0);
+                }
                 if (level.getGameTime()%4 == 0) TractionPackets.broadcast(level,c,status,
-                        TractionAudioModel.effort(c.traction(),status,
-                            dev.ryanhcode.sable.physics.config.dimension_physics.DimensionPhysicsData.getGravity(level).length(),
-                            weather,request),request);
+                        effort, request);
                 continue;
             }
             // A configured receiver is driven exactly once by the mechanically connected source.
@@ -295,8 +311,14 @@ public final class SimurailTractionBackend {
             PhysicalTraction.status(c,status);
             if (owner) com.shanhaii.omiyadashpanels.api.DriveSnapshot.publish(level,c,status);
             c.meters.publish(level,c,status,authority==c&&!conflict,compressor,request);
-            if(owner&&level.getGameTime()%4==0)TractionPackets.broadcast(level,c,status,TractionAudioModel.effort(c.traction(),status,
-                    dev.ryanhcode.sable.physics.config.dimension_physics.DimensionPhysicsData.getGravity(level).length(),weather,request),request);
+            if (owner) {
+                double effort = TractionAudioModel.effort(c.traction(), status,
+                        dev.ryanhcode.sable.physics.config.dimension_physics.DimensionPhysicsData.getGravity(level).length(),
+                        weather, request);
+                VehicleAudio.publish(body, bogeys, inputController, !receivingCommand,
+                        authority == c && !separated, whistle, effort);
+                if (level.getGameTime() % 4 == 0) TractionPackets.broadcast(level, c, status, effort, request);
+            }
         }
         COMMANDS.entrySet().removeIf(e->e.getValue().body.getLevel()==level&&!live.contains(e.getKey()));prune();
     }

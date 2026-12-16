@@ -38,7 +38,7 @@ public final class TractionClientAudio {
         // Profile 5 is the server's explicit silent/zero-effort state.  It
         // must retire a voice that was created by the previous nonzero packet,
         // otherwise its loops remain audible until the three-second timeout.
-        if(p.profile()==5){if(v!=null){v.end();VOICES.remove(p.body());}return;}
+        if(p.profile()==5 || com.shanhaii.omiyadashpanels.api.VehicleAudioAccess.external(mc.level, p.anchor())){if(v!=null){v.end();VOICES.remove(p.body());}return;}
         var container=SubLevelContainer.getContainer(mc.level);
         var body=container==null?null:container.getSubLevel(p.body());
         if(!(body instanceof ClientSubLevel clientBody)||body.isRemoved()

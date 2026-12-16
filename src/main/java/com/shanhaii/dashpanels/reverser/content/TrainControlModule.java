@@ -197,6 +197,8 @@ public final class TrainControlModule extends TransformableModule implements IMu
     public boolean allowUnattended;
     public boolean rearActive;
     public boolean driverReleased;
+    public final com.shanhaii.dashpanels.reverser.traction.VehicleAudio audio =
+            new com.shanhaii.dashpanels.reverser.traction.VehicleAudio();
     public boolean confirmDirection;
     private boolean lastAutomatic;
     public void checkHandover() {

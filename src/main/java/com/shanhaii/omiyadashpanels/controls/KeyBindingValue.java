@@ -18,6 +18,12 @@ public final class KeyBindingValue extends ModuleConfigValue<Integer, KeyBinding
         withValidator(key -> key != null && (key == UNBOUND || isValidKey(key)));
     }
 
+    public int effective(moth.boxxed.panels.api.module.Module module, String action) {
+        if (get() == UNBOUND && module instanceof com.shanhaii.dashpanels.reverser.content.TrainControlModule desk)
+            return desk.audio.defaultKey(action);
+        return get();
+    }
+
     public static boolean isValidKey(int key) {
         return key == 32 || key == 39 || key >= 44 && key <= 57
                 || key == 59 || key == 61 || key >= 65 && key <= 93 || key == 96

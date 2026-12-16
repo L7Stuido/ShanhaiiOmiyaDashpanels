@@ -21,7 +21,7 @@ import java.util.function.Consumer;
 public final class WhistleClientAudio {
     private static final Map<WhistleBlockEntity, Audio> AUDIO = new IdentityHashMap<>();
     private WhistleClientAudio() { }
-    public static void tick(final WhistleBlockEntity node) { if (node.isRemoved()) { remove(node); return; } AUDIO.computeIfAbsent(node, n -> new Audio()).update(node); }
+    public static void tick(final WhistleBlockEntity node) { if (node.isRemoved() || com.shanhaii.omiyadashpanels.api.VehicleAudioAccess.replacesHorn(node)) { remove(node); return; } AUDIO.computeIfAbsent(node, n -> new Audio()).update(node); }
     public static void remove(final WhistleBlockEntity node) { final Audio audio = AUDIO.remove(node); if (audio != null) audio.stop(); }
     private static Vector3d pos(final WhistleBlockEntity node) { final Vector3d p = new Vector3d(node.getBlockPos().getX()+.5,node.getBlockPos().getY()+.5,node.getBlockPos().getZ()+.5); if (Sable.HELPER.getContainingClient(node) instanceof ClientSubLevel sub) sub.renderPose().transformPosition(p); return p; }
     private static void one(final WhistleBlockEntity node, final SoundEvent sound, final float pitch) {

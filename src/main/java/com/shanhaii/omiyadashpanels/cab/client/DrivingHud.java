@@ -16,7 +16,7 @@ final class DrivingHud {
     private static final List<String> CONTROLS = List.of("instrument_power", "instrument_reverser",
             "instrument_key", "instrument_train_valve", "instrument_brake", "instrument_engine_valve",
             "m_throttle_controller", "reverser_controller", "keyed_reverser", "multivalve", "singlevalve");
-    private static final List<String> ACTIONS = List.of("increase", "decrease", "up", "down", "press", "close", "open_gui");
+    private static final List<String> ACTIONS = List.of("increase", "decrease", "up", "down", "press", "close", "open_gui", "horn", "bell");
 
     private DrivingHud() {}
 
@@ -38,6 +38,8 @@ final class DrivingHud {
             String label = switch (action) {
                 case "increase" -> "+";
                 case "decrease" -> "−";
+                case "horn" -> "鸣笛 ";
+                case "bell" -> "车钟 ";
                 case "close" -> "关 ";
                 case "up" -> "前 ";
                 case "down" -> "后 ";

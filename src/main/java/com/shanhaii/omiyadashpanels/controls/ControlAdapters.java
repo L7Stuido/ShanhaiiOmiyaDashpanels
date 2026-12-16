@@ -39,7 +39,7 @@ public final class ControlAdapters {
     public static List<String> actions(Module module) {
         ControlAdapter adapter = custom(module);
         if (adapter != null) return List.copyOf(adapter.actions(module));
-        if (module instanceof TrainControlModule) return List.of("open_gui");
+        if (module instanceof TrainControlModule) return List.of("open_gui", "horn", "bell");
         if (module instanceof BlackSwitchModule) return List.of("press", "close");
         if (module instanceof ReverserControllerModule) return List.of("up", "down", "press");
         if (module instanceof JoystickModule) return List.of("left", "right", "up", "down", "press");
@@ -69,6 +69,7 @@ public final class ControlAdapters {
             // The binding is an edge-triggered action.  Keeping it in the normal
             // seat session means it inherits the same body/cab authorization as
             // every other hardware control.
+            controller.audio.input(player, controller, down(now, "horn"), edge(now, old, "bell"));
             if (edge(now, old, "open_gui"))
                 com.shanhaii.dashpanels.reverser.content.TrainControlMonitor.open(player, controller);
             return;

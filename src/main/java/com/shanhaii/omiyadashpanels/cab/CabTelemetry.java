@@ -184,7 +184,7 @@ public final class CabTelemetry {
         if (!(module instanceof com.shanhaii.omiyadashpanels.controls.ModuleBindings bindings)) return Map.of();
         Map<String, Integer> hints = null;
         for (var entry : bindings.controls$bindings().entrySet()) {
-            int key = entry.getValue().get();
+            int key = entry.getValue().effective(module, entry.getKey());
             if (key < 0) continue;
             if (hints == null) hints = new HashMap<>();
             hints.put(entry.getKey(), key);
