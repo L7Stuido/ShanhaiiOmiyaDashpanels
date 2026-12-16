@@ -20,8 +20,12 @@ final class DrivingHud {
 
     private DrivingHud() {}
 
+    static boolean fireman(List<Row> rows) {
+        return !rows.isEmpty() && rows.getFirst().key().equals("system/fireman");
+    }
+
     static boolean applies(List<Row> rows) {
-        return rows.stream().anyMatch(row -> type(row).startsWith("instrument_"));
+        return fireman(rows) || rows.stream().anyMatch(row -> type(row).startsWith("instrument_"));
     }
 
     private static String type(Row row) { return row.appearance().type().getPath(); }
@@ -69,7 +73,7 @@ final class DrivingHud {
 
     static List<String> shortcuts(List<Row> rows) {
         var lines = new ArrayList<String>();
-        lines.add("驾驶键位    KP 为数字小键盘");
+        lines.add(fireman(rows) ? "司炉键位    未绑定项用右键操作" : "驾驶键位    KP 为数字小键盘");
         for (var row : rows) {
             if (row.keyHints().isEmpty()) continue;
             var keys = hints(row);
@@ -85,6 +89,7 @@ final class DrivingHud {
         var doors = new StringJoiner("   ");
         String clock = "";
         String steam = "";
+        boolean fireman = fireman(rows);
         for (Row row : rows) {
             for (var value : row.readings()) {
                 String channel = value.channel().toUpperCase(Locale.ROOT);
@@ -95,6 +100,11 @@ final class DrivingHud {
                 }
                 Reading old = instruments.get(channel);
                 if (old == null || !old.available()) instruments.put(channel, value);
+            }
+            if (fireman) {
+                if (row.key().equals("system/fireman")) clock = "司炉席  ·  " + row.state().getString();
+                else if (!row.key().equals("system/boiler")) controls.add(row);
+                continue;
             }
             if (row.key().equals("system/clock")) clock = row.state().getString();
             if (CONTROLS.contains(type(row)) || type(row).equals("instrument_lever")
@@ -109,8 +119,8 @@ final class DrivingHud {
             }
         }
         controls.sort(Comparator.comparingInt(row -> CONTROLS.indexOf(type(row))));
-        int primary = Math.min(controls.size(), 5);
-        int height = 33 + 13 * primary + (steam.isEmpty() ? 0 : 14);
+        int primary = Math.min(controls.size(), fireman ? 7 : 5);
+        int height = 33 + 13 * primary + (steam.isEmpty() ? 0 : 14) + (fireman ? 48 : 0);
         float scale = Math.min(1f, Math.min((g.guiWidth() - 12f) / WIDTH, (g.guiHeight() - 76f) / height));
         if (g.guiWidth() < 740) scale = Math.min(scale, Math.max(.75f, (g.guiWidth() * .5f - 104) / WIDTH));
         int bottom = g.guiHeight() - (g.guiWidth() / 2 < WIDTH * scale + 100 ? 57 : 7);
@@ -142,13 +152,31 @@ final class DrivingHud {
                     + "%   火 " + reading(instruments.get("FIRE")) + "%   " + steam;
             g.drawString(font, font.plainSubstrByWidth(boiler, WIDTH-14), 7, height-12, GREEN, false);
         }
+        if (fireman) {
+            String direction = reading(instruments.get("TRAVEL"));
+            if (instruments.get("TRAVEL").value() > 0) direction = "+" + direction;
+            String drive = "汽门 " + reading(instruments.get("THROTTLE")) + "%    换向 " + direction
+                    + "%    单机制动 " + reading(instruments.get("IBC")) + " kPa";
+            g.drawString(font, drive, 7, 34, TEXT, false);
+            g.drawString(font, "只读", WIDTH - 27, 34, MUTED, false);
+            g.drawString(font, "锅炉 " + reading(instruments.get("BOILER")) + " kPa    水位 "
+                    + reading(instruments.get("WATER")) + "%    炉煤 " + reading(instruments.get("FIRE_KG")) + " kg",
+                    7, 48, GREEN, false);
+            g.drawString(font, "储煤 " + reading(instruments.get("COAL_KG")) + " kg    储水 "
+                    + reading(instruments.get("WATER_KG")) + " kg", 7, 62, GREEN, false);
+            g.fill(7, 76, WIDTH - 7, 77, 0x70488973);
+        }
         for (int index = 0; index < primary; index++) {
             Row row = controls.get(index);
-            int y = 34 + index * 13;
+            int y = (fireman ? 82 : 34) + index * 13;
             g.drawString(font, font.plainSubstrByWidth(row.name(), 72), 7, y, MUTED, false);
             g.drawString(font, font.plainSubstrByWidth(row.state().getString(), 82), 82, y,
                     row.appearance().ready() ? TEXT : 0xffffbd75, false);
             String keys = font.plainSubstrByWidth(hints(row), 78);
+            if (fireman && keys.isEmpty()) keys = "右键";
+            if (fireman && row.key().startsWith("standby/")) keys = "需投入本务";
+            if (fireman && row.key().startsWith("locked/")) keys = "远端控制";
+            if (fireman && instruments.get("AUTO_REQUEST").value() > 0) keys = "自动接管";
             g.drawString(font, keys, WIDTH - 7 - font.width(keys), y, GREEN, false);
         }
         g.pose().popPose();

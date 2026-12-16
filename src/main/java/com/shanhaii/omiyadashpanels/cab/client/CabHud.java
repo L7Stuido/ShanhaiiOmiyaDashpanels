@@ -71,7 +71,7 @@ public final class CabHud {
                 int pages = latest == null ? 1 : Math.max(1,(latest.cars().size()+5)/6);
                 detailPage = (detailPage+1) % (2 + pages + (DrivingHud.applies(data.rows()) ? 1 : 0));
             }
-            while (EDIT.consumeClick()) if (current() && Minecraft.getInstance().screen == null) Minecraft.getInstance().setScreen(new CabHudEditor());
+            while (EDIT.consumeClick()) if (current() && !DrivingHud.fireman(data.rows()) && Minecraft.getInstance().screen == null) Minecraft.getInstance().setScreen(new CabHudEditor());
             // The cab snapshot can arrive before the vanilla passenger packet.
             // Keep it for deltas until the session ends, but draw only while riding.
             if (!fresh()) clear();

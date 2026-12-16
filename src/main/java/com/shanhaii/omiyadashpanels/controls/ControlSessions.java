@@ -55,7 +55,12 @@ public final class ControlSessions {
         int seatIndex;
         int doorSides;
         boolean dualSeat;
-        boolean conductor() { return end == 2; }
+        boolean fireman() { return end == 3; }
+        boolean crew() { return end == 2 || fireman(); }
+        boolean allowsInput(Module module) {
+            if (fireman()) return SteamDrive.firemanControl(module) && !desk.automatic();
+            return end != 2 || doorAllowed(this, module);
+        }
         long topology = 1, sequence;
         Set<UUID> bodies = Set.of();
         Set<String> wires = Set.of();
@@ -101,7 +106,7 @@ public final class ControlSessions {
 
     public static void select(ServerPlayer player, BlockPos pos) {
         if (!CabConfig.LEGACY_SHIFT_CONTROL.get()) return;
-        if (CabBindings.occupiedSeat(player) != null) return;
+        if (CabBindings.occupiedSeat(player) != null || crewAnchor(player) != null) return;
         if (!player.isAlive() || player.isSpectator() || !player.isShiftKeyDown()
                 || !player.getMainHandItem().isEmpty()
                 || !SableDashpanelsAccess.isWithinInteractionRange(player, pos)
@@ -120,7 +125,7 @@ public final class ControlSessions {
                 stop(other.player, false);
                 continue;
             }
-            if (!other.conductor() && other.player != player && other.level == player.serverLevel() && other.body.equals(body.getUniqueId())) {
+            if (!other.crew() && other.player != player && other.level == player.serverLevel() && other.body.equals(body.getUniqueId())) {
                 player.displayClientMessage(Component.translatable("controls.reverser_addon.busy"), true);
                 return;
             }
@@ -166,8 +171,9 @@ public final class ControlSessions {
         var current = SESSIONS.get(player.getUUID());
         if (current != null && current.player == player && current.body.equals(body.getUniqueId())
                 && valid(current) && allowsPanel(current,module.parentBlockEntity)) {
-            return !current.conductor() || doorAllowed(current,module);
+            return current.allowsInput(module);
         }
+        if (current != null && current.fireman()) return false;
         // SteamDrive verifies the operator of each auxiliary against the real fireman's seat.
         if (module instanceof com.shanhaii.omiyadashpanels.instrument.Instruments.Control ctl
                 && !ctl.instrument().definition.channels.isEmpty()
@@ -181,13 +187,13 @@ public final class ControlSessions {
 
     public static long topology(TrainControlModule controller) {
         for (var state : SESSIONS.values())
-            if (state.desk == controller && !state.conductor()) return state.topology;
+            if (state.desk == controller && !state.crew()) return state.topology;
         return 0;
     }
 
     public static int activeEnd(TrainControlModule controller) {
         for (State state : SESSIONS.values())
-            if (!state.conductor() && state.desk == controller && valid(state)) return state.end;
+            if (!state.crew() && state.desk == controller && valid(state)) return state.end;
         return 0;
     }
 
@@ -252,7 +258,7 @@ public final class ControlSessions {
         }
         var owners = new ArrayList<>(SESSIONS.values());
         for (State a : owners) for (State b : owners) {
-            if (a == b || a.conductor() || b.conductor() || a.level != b.level || Collections.disjoint(a.bodies,b.bodies)) continue;
+            if (a == b || a.crew() || b.crew() || a.level != b.level || Collections.disjoint(a.bodies,b.bodies)) continue;
             for (var conflict : List.of(a,b)) {
                 if (conflict.cab != null) SUPPRESSED_SEATS.put(conflict.player.getUUID(),conflict.cab.seat);
                 stop(conflict.player,true);
@@ -290,7 +296,7 @@ public final class ControlSessions {
                 }
                 state.ticks++;
                 if (state.cab != null && (state.hudDirty || state.ticks % 2 == 0)) sendCab(state);
-                if (state.cab != null && state.ticks % 2 == 0)
+                if (state.cab != null && !state.fireman() && state.ticks % 2 == 0)
                     com.shanhaii.dashpanels.reverser.content.TrainControlMonitor.sendCabDynamics(state.player, state.cab, state.level);
             } catch (RuntimeException failure) {
                 LogUtils.getLogger().warn("Ending panel control session after a failed update", failure);
@@ -303,9 +309,12 @@ public final class ControlSessions {
         try {
             return state.player.isAlive() && !state.player.isSpectator()
                     && state.player.serverLevel() == state.level
+                    && (!state.fireman() || state.desk.steam.assistant(state.player, bodyAt(state.level, state.anchor))
+                        && state.desk.parentBlockEntity != null && !state.desk.parentBlockEntity.isRemoved()
+                        && state.desk.parentBlockEntity.getModule(state.desk.getName()) == state.desk)
                     && (state.cab == null || state.seatIndex == seatIndex(state.player))
                     && (state.cab == null ? SableDashpanelsAccess.isWithinInteractionRange(state.player, state.anchor)
-                        : state.cab.seat.equals(state.conductor() ? crewAnchor(state.player) : CabBindings.occupiedSeat(state.player))
+                        : state.cab.seat.equals(state.crew() ? crewAnchor(state.player) : CabBindings.occupiedSeat(state.player))
                         && CabBindings.get(state.level).at(state.cab.seat) == state.cab
                         && sameBody(state, state.cab.seat))
                     && SableDashpanelsAccess.findBlockEntity(state.level, state.anchor) instanceof AbstractPanelBlockEntity panel
@@ -391,7 +400,7 @@ public final class ControlSessions {
     private static boolean claim(State state) {
         refreshTopology(state);
         for (var other : SESSIONS.values()) {
-            if (state.conductor() || other.conductor() || other.player == state.player || other.level != state.level || !valid(other)) continue;
+            if (state.crew() || other.crew() || other.player == state.player || other.level != state.level || !valid(other)) continue;
             if (!Collections.disjoint(state.bodies,other.bodies)) {
                 if (state.level.getGameTime()%20 == 0)
                     state.player.displayClientMessage(Component.literal("编组驾驶席已占用"),true);
@@ -464,10 +473,10 @@ public final class ControlSessions {
 
     private static boolean pollCab(ServerPlayer player, PendingCab receipt) {
         BlockPos seat = CabBindings.occupiedSeat(player);
-        boolean conductor = seat == null;
-        if (conductor) seat = crewAnchor(player);
+        boolean crewSeat = seat == null;
+        if (crewSeat) seat = crewAnchor(player);
         UUID id = player.getUUID();
-        if (conductor || seat == null || !player.isAlive() || player.isSpectator()) WAITING.remove(id);
+        if (crewSeat || seat == null || !player.isAlive() || player.isSpectator()) WAITING.remove(id);
         State current = SESSIONS.get(id);
         if (current != null && current.cab != null) {
             if (current.cab.seat.equals(seat) && valid(current)) return false;
@@ -494,22 +503,25 @@ public final class ControlSessions {
         state.seatIndex = seatIndex(player);
         if (state.seatIndex > 0 && state.level.getBlockEntity(seat) != null) {
             var mounts = state.level.getBlockEntity(seat).saveWithFullMetadata(state.level.registryAccess()).getCompound("OmiyaAssemblyMounts");
-            if (conductor) {
-                if (state.seatIndex != mounts.getInt("ConductorSeat")) return false;
+            if (crewSeat && state.seatIndex == mounts.getInt("ConductorSeat")) {
                 state.end = 2;
                 state.doorSides = mounts.contains("ConductorSides") ? mounts.getInt("ConductorSides") & 3 : 3;
-            } else {
+            } else if (!crewSeat) {
                 state.dualSeat = mounts.getInt("RearDriverSeat") > 0 && mounts.getInt("DriverSeat") > 0;
                 state.end = mounts.getInt("RearDriverSeat") == state.seatIndex ? -1 : 1;
             }
         }
-        if (conductor && !state.conductor()) return false;
         var boundPanels = panels(state);
         for (var bound : boundPanels) for (var module : bound.getModules().values())
             if (module instanceof TrainControlModule controller) state.desk = controller;
+        if (crewSeat && !state.crew()) {
+            if (state.desk == null || !state.desk.traction().steam() || !state.desk.traction().full()
+                    || !state.desk.steam.assistant(player, body)) return false;
+            state.end = 3;
+        }
         if (!claim(state)) return false;
-        if (!state.conductor() && !readyForCab(state, boundPanels, receipt)) return false;
-        if (!state.conductor() && state.desk != null) {
+        if (!state.crew() && !readyForCab(state, boundPanels, receipt)) return false;
+        if (!state.crew() && state.desk != null) {
             var desk = state.desk;
             if (desk.rearActive != (state.end < 0)) {
                 if (desk.automatic() || body.latestLinearVelocity.length() > .05
@@ -535,7 +547,7 @@ public final class ControlSessions {
         if(com.shanhaii.omiyadashpanels.operations.AutomaticDriving.owns(module))return true;
         if (!(com.shanhaii.dashpanels.reverser.content.CouplingPanels.root(module) instanceof ServerLevel level)) return true;
         var body = bodyAt(level, module.getParentPos()); if (body == null) return true;
-        for (State state : SESSIONS.values()) if (!state.conductor() && state.level == level && state.body.equals(body.getUniqueId()) && valid(state))
+        for (State state : SESSIONS.values()) if (!state.crew() && state.level == level && state.body.equals(body.getUniqueId()) && valid(state))
             return allowsPanel(state, module.parentBlockEntity);
         // A configured vehicle has no active driving end while nobody owns its seat.
         return CabBindings.get(level).all().stream().noneMatch(c -> bodyAt(level, c.seat) == body);
@@ -574,6 +586,7 @@ public final class ControlSessions {
 
     private static List<CabTelemetry.Row> cabRows(State state) {
         List<CabTelemetry.Row> rows = new ArrayList<>();
+        if (state.fireman()) CabTelemetry.firemanReadings(state.desk.steam, rows);
         com.shanhaii.dashpanels.reverser.content.DoorFeedback doors = null;
         state.hudModules.keySet().retainAll(state.cab.panels);
         panels: for (var ref : state.cab.panels) {
@@ -581,7 +594,20 @@ public final class ControlSessions {
             for (var entry : hudModules(state, ref, panel)) {
                 if (rows.size() >= CabBindings.MAX_WIDGETS - 7) break panels;
                 Module module = entry.module;
-                if (state.conductor() && !doorAllowed(state,module)) continue;
+                if (state.fireman()) {
+                    if (SteamDrive.firemanControl(module)) {
+                        var row = CabTelemetry.sample(entry.key, module);
+                        if (state.desk.automatic() || TrainControlNetwork.locked(module)) {
+                            String lock = CabOutputAuthority.access(module) == CabOutputAuthority.Access.STANDBY
+                                    ? "standby/" : "locked/";
+                            row = new CabTelemetry.Row(lock + entry.key, row.name(), row.state(),
+                                    row.readings(), row.appearance(), "", Map.of(), null);
+                        }
+                        rows.add(row);
+                    }
+                    continue;
+                }
+                if (!state.allowsInput(module)) continue;
                 String key = entry.key;
                 String legacy = entry.legacy;
                 if(state.cab.layout.containsKey(legacy)) {
@@ -608,6 +634,7 @@ public final class ControlSessions {
                 }
             }
         }
+        if (state.fireman()) return rows;
         if (doors != null) {
             for (int i = 0; i < rows.size(); i++) {
                 var row = rows.get(i);
@@ -625,31 +652,35 @@ public final class ControlSessions {
         return rows;
     }
     private static void sendCab(State state) {
-        var packet=new CabPackets.Data(state.cab.id,cabRows(state),state.cab.layoutFor(state.player.getUUID()),Map.copyOf(state.cab.layout),state.cab.layoutRevision,state.cab.canEditShared(state.player));
+        var packet = state.fireman()
+                ? new CabPackets.Data(state.cab.id, cabRows(state), Map.of(), Map.of(), 0, false)
+                : new CabPackets.Data(state.cab.id, cabRows(state), state.cab.layoutFor(state.player.getUUID()),
+                        Map.copyOf(state.cab.layout), state.cab.layoutRevision, state.cab.canEditShared(state.player));
         boolean full = state.lastHud == null || ++state.hudPackets % 8 == 0;
         if (full) PacketDistributor.sendToPlayer(state.player, packet);
         else PacketDistributor.sendToPlayer(state.player,CabPackets.Delta.between(state.lastHud,packet));
         state.hudDirty = false;
         state.lastHud=packet;
+        if (state.fireman()) return;
         var options = com.shanhaii.omiyadashpanels.operations.CabNavigation.options(state.level, state.cab.id);
         if (full || !options.equals(state.lastOptions)) PacketDistributor.sendToPlayer(state.player, options);
         state.lastOptions = options;
     }
     public static void selectService(ServerPlayer player,CabPackets.SelectService packet){
         var state=SESSIONS.get(player.getUUID());
-        if(state==null||state.conductor()||state.cab==null||!state.cab.id.equals(packet.cab())||!valid(state))return;
+        if(state==null||state.crew()||state.cab==null||!state.cab.id.equals(packet.cab())||!valid(state))return;
         com.shanhaii.omiyadashpanels.operations.CabNavigation.selectService(state.level,state.cab,packet.service());
         sendCab(state);
     }
     public static void selectParking(ServerPlayer player,CabPackets.SelectParking packet){
         var state=SESSIONS.get(player.getUUID());
-        if(state==null||state.conductor()||state.cab==null||!state.cab.id.equals(packet.cab())||!valid(state))return;
+        if(state==null||state.crew()||state.cab==null||!state.cab.id.equals(packet.cab())||!valid(state))return;
         cabRows(state); // Revalidate the current path before accepting a client-selected marker.
         if(com.shanhaii.omiyadashpanels.operations.CabNavigation.choose(state.level,state.cab.id,packet.marker()))sendCab(state);
     }
     public static void saveLayout(ServerPlayer player, CabPackets.Layout packet) {
         State state = SESSIONS.get(player.getUUID());
-        if (state == null || state.conductor() || state.cab == null || !state.cab.id.equals(packet.cab()) || !valid(state) || !player.mayBuild()) return;
+        if (state == null || state.crew() || state.cab == null || !state.cab.id.equals(packet.cab()) || !valid(state) || !player.mayBuild()) return;
         Set<String> live=new HashSet<>();cabRows(state).forEach(row->live.add(row.key()));
         Set<String> allowed = new HashSet<>(state.cab.layout.keySet());allowed.addAll(state.cab.personalLayouts.getOrDefault(player.getUUID(),Map.of()).keySet());allowed.addAll(live);
         if(packet.shared() && (!state.cab.canEditShared(player)||packet.expectedRevision()!=state.cab.layoutRevision)) {sendCab(state);return;}
@@ -678,7 +709,7 @@ public final class ControlSessions {
         for (AbstractPanelBlockEntity panel : panels(state)) {
             boolean changed = false;
             for (Module module : panel.getModules().values()) {
-                if (state.conductor() && !doorAllowed(state,module)) continue;
+                if (!state.allowsInput(module)) continue;
                 if (TrainControlNetwork.locked(module)) continue;
                 Target target = new Target(panel.getBlockPos(), module.getName());
                 seen.add(target);
@@ -771,7 +802,7 @@ public final class ControlSessions {
     /** GUI polling remains authorized only while the same validated seat session owns this panel. */
     public static boolean authorizesPanel(ServerPlayer player, Module module) {
         State state=SESSIONS.get(player.getUUID());
-        return state!=null && !state.conductor() && state.player==player && state.cab!=null && module.parentBlockEntity!=null && valid(state)
+        return state!=null && !state.crew() && state.player==player && state.cab!=null && module.parentBlockEntity!=null && valid(state)
                 && sameBody(state,module.getParentPos()) && allowsPanel(state,module.parentBlockEntity);
     }
 
@@ -800,7 +831,7 @@ public final class ControlSessions {
         State old = SESSIONS.get(player.getUUID());
         if (old == null || old.player != player) return;
         SESSIONS.remove(player.getUUID());
-        if (!old.conductor() && old.desk != null) {
+        if (!old.crew() && old.desk != null) {
             var desk = old.desk;
             var run = desk.allowUnattended && desk.automatic() ? CabNavigation.matchingRun(old.level,desk) : null;
             boolean autonomous = run != null && !run.paused && !Set.of("FAULT","COMPLETE","CANCELLED","EMERGENCY").contains(run.state);
@@ -820,7 +851,7 @@ public final class ControlSessions {
         }
         if (notify && player.connection.isAcceptingMessages()) {
             PacketDistributor.sendToPlayer(player, new ControlPackets.Session(false));
-            player.displayClientMessage(Component.translatable("controls.reverser_addon.inactive"), true);
+            if (!old.fireman()) player.displayClientMessage(Component.translatable("controls.reverser_addon.inactive"), true);
         }
     }
 

@@ -8,7 +8,6 @@ import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import moth.boxxed.panels.api.module.Module;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 
@@ -68,7 +67,13 @@ public final class SteamDrive {
         try{return samples[SteamAccess.Reading.valueOf(name).ordinal()];}
         catch(IllegalArgumentException ex){return Double.NaN;}
     }
-    private boolean assistant(ServerPlayer p,ServerSubLevel body){
+    public double fireKg() { return plant.fire; }
+
+    public static boolean firemanControl(Module module) {
+        return module instanceof Instruments.Control control && FIREMAN.contains(channel(control));
+    }
+
+    public boolean assistant(ServerPlayer p,ServerSubLevel body){
         var seat=p.getVehicle();
         return firemanSeat>0 && seat!=null && seat.getPersistentData().getInt("OmiyaSeatIndex")==firemanSeat
                 && p.isAlive() && !p.isSpectator() && station != null
@@ -229,12 +234,6 @@ public final class SteamDrive {
         set(STEAM_IBC,air.ibc());
         if(before!=outputMask())CouplingPanels.sync(c);
         SteamAccess.publish(level,body,c.getParentPos(),CouplingPanels.worldPoint(c),samples);
-        if (helper && level.getGameTime()%10==0) {
-            var message = Component.literal(String.format(Locale.ROOT,
-                    "%s  %.0f kPa  水位 %.0f%%  炉煤 %.0f kg  煤/水 %.0f/%.0f kg",
-                    mode(), plant.pressure, plant.level*100, plant.fire, tank.coal, tank.water));
-            for (var player : level.players()) if (assistant(player,body)) player.displayClientMessage(message,true);
-        }
     }
 
     private int outputMask(){

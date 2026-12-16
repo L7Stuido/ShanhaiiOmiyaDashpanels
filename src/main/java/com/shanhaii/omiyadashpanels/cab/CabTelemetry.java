@@ -1,6 +1,7 @@
 package com.shanhaii.omiyadashpanels.cab;
 
 import com.shanhaii.dashpanels.reverser.content.*;
+import com.shanhaii.dashpanels.reverser.traction.SteamDrive;
 import com.shanhaii.omiyadashpanels.telemetry.*;
 import moth.boxxed.panels.api.module.Module;
 import moth.boxxed.panels.api.module.ModuleType;
@@ -32,6 +33,33 @@ public final class CabTelemetry {
             this(key, name, state, readings, Appearance.UNKNOWN);
         }
     }
+    // The wire format allows eight channels per row. Keep driver data read-only.
+    public static void firemanReadings(SteamDrive steam, List<Row> rows) {
+        rows.add(new Row("system/fireman", "司炉席", Component.literal(steam.mode()), List.of(
+                steamValue(steam, "SPEED", "km/h"), steamValue(steam, "MR", "kPa"),
+                steamValue(steam, "BC", "kPa"), steamValue(steam, "BP", "kPa"),
+                steamValue(steam, "IBC", "kPa"), steamValue(steam, "THROTTLE", "%"),
+                steamValue(steam, "TRAVEL", "%"), steamValue(steam, "CYLINDER", "kPa"))));
+        rows.add(new Row("system/boiler", "锅炉", Component.empty(), List.of(
+                steamValue(steam, "BOILER", "kPa"), steamValue(steam, "WATER", "%"),
+                new Reading("FIRE_KG", Math.round(steam.fireKg()), "kg", 0, 1000),
+                steamValue(steam, "COAL_KG", "kg"), steamValue(steam, "WATER_KG", "kg"),
+                steamValue(steam, "AUTO_REQUEST", ""))));
+    }
+
+    private static Reading steamValue(SteamDrive steam, String field, String unit) {
+        int max = switch (unit) {
+            case "%" -> 100;
+            case "kg" -> 100000;
+            case "km/h" -> 300;
+            case "kPa" -> 2500;
+            default -> 1;
+        };
+        double value = steam.reading("STEAM_" + field);
+        return new Reading(field, Math.round(unit.equals("%") ? value * 100 : value), unit,
+                field.equals("TRAVEL") ? -100 : 0, max);
+    }
+
     public static Row sample(String key, Module module) {
         return sample(key,module,null);
     }
