@@ -34,6 +34,11 @@ public final class TrainControlNetwork {
     public static View view(ServerLevel level, TrainControlModule controller) {
         return VIEWS.getOrDefault(level, Map.of()).get(controller);
     }
+    static List<TrainControlModule> dualDesks(ServerLevel level) {
+        return VIEWS.getOrDefault(level,Map.of()).keySet().stream()
+                .filter(TrainControlModule::dualCab).toList();
+    }
+
     public static boolean locked(Module module) {
         return CabOutputAuthority.locked(module) || remotelyDriven(module);
     }

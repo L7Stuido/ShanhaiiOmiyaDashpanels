@@ -7,6 +7,9 @@ import edn.lakeopossmc.drivebysable.compat.dashpanels.DashPanelCableBridge;
 import moth.boxxed.panels.api.module.Module;
 import moth.boxxed.panels.api.module.io.*;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.item.DyeColor;
+import com.shanhaii.omiyadashpanels.instrument.Instruments;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 import java.util.*;
@@ -15,7 +18,8 @@ import java.util.*;
 public final class CabOutputAuthority {
     public enum Access { LOCAL, REMOTE, STANDBY, ARMING }
     private record Frame(Map<Module, Access> access, Set<Module> selectors, Set<UUID> heldBodies,
-                         Map<Module, Map<String,Integer>> signals, Map<Module, Map<String,Double>> floats) {}
+                         Map<Module, Map<String,Integer>> signals, Map<Module, Map<String,Double>> floats,
+                         Map<Module, EndLights> endLights) {}
     // Pneumatic integration may read the published immutable frame on Sable's physics thread.
     // Level unload explicitly removes it; publishing through CHM supplies the visibility barrier.
     private static final Map<ServerLevel, Frame> FRAMES = new java.util.concurrent.ConcurrentHashMap<>();
@@ -66,7 +70,7 @@ public final class CabOutputAuthority {
             remoteFloat.put(module, floats);
         }
         var previous = FRAMES.put(level, new Frame(new IdentityHashMap<>(access), Set.copyOf(selectors),
-                Set.copyOf(heldBodies), remote, remoteFloat));
+                Set.copyOf(heldBodies), remote, remoteFloat, endLights(level)));
         // Drive caches unchanged source values. Re-publish through its per-edge gate so
         // revocation removes old contributions even when no handle has moved.
         var manager = CableNetworkManager.get(level);
@@ -125,9 +129,59 @@ public final class CabOutputAuthority {
         return access == Access.STANDBY || access == Access.REMOTE;
     }
 
+    // Both ends of an existing locomotive share one HEAD wire and one TAIL wire.
+    // Only the opposite bank swaps inputs. Keep all other consumers on the original wire.
+    private record EndLights(BlockPos center, Direction forward, Instruments.Control head, Instruments.Control tail) {
+        int project(Level level, Module source, String channel, CableNetworkSink sink, int signal) {
+            boolean white = source == head;
+            if (!channel.endsWith(white ? " - HEAD" : " - TAIL")) return signal;
+            var pos = BlockPos.of(sink.position());
+            if ((pos.getX()-center.getX()) * forward.getStepX() + (pos.getZ()-center.getZ()) * forward.getStepZ() >= 0) return signal;
+            var target = CabOutputAuthority.source(level, pos, sink.sinkChannel());
+            if (!(target instanceof RoundLightModule lamp) || CouplingPanels.body(source) != CouplingPanels.body(lamp)
+                    || lamp.lightColor() != (white ? DyeColor.WHITE : DyeColor.RED)) return signal;
+            var peer = white ? tail : head;
+            if (!outputAllowed(peer)) return 0;
+            String name = DashPanelCableBridge.channelName(peer.getName(),white ? "TAIL" : "HEAD");
+            return publishedSignal(peer,name,peer.getAnalog());
+        }
+    }
+
+    private static Map<Module, EndLights> endLights(ServerLevel level) {
+        var result = new IdentityHashMap<Module, EndLights>();
+        for (var desk : TrainControlNetwork.dualDesks(level)) {
+            var cab = PhysicalTraction.cab(desk);
+            if (cab == null || cab.forward == null || !(CouplingPanels.body(desk) instanceof dev.ryanhcode.sable.sublevel.ServerSubLevel body)) continue;
+            Instruments.Control head = null, tail = null;
+            for (var module : TrainControlNetwork.view(level,desk).controllable()) {
+                if (!(module instanceof Instruments.Control control)) continue;
+                var channels = control.instrument().definition.channels;
+                if (channels.size() != 1) continue;
+                switch (channels.getFirst().name) {
+                    case "HEAD" -> head = control;
+                    case "TAIL" -> tail = control;
+                }
+            }
+            if (head != null && tail != null) {
+                var lights = new EndLights(body.getPlot().getCenterBlock(),cab.forward,head,tail);
+                result.put(head,lights);
+                result.put(tail,lights);
+            }
+        }
+        return result;
+    }
+
     public static int filter(Level level, long position, String channel, CableNetworkSink sink, int signal) {
         var module = source(level, BlockPos.of(position), channel);
-        if (module == null || outputAllowed(module)) return publishedSignal(module, channel, signal);
+        if (module == null || outputAllowed(module)) {
+            int value = publishedSignal(module, channel, signal);
+            if (module != null && sink.isModule() && level instanceof ServerLevel server) {
+                var frame = FRAMES.get(server);
+                var lights = frame == null ? null : frame.endLights.get(module);
+                if (lights != null) return lights.project(level,module,channel,sink,value);
+            }
+            return value;
+        }
         // Exemption is on the destination edge: a selector wired to a second device
         // must not leak a live output from the inactive cab to that device.
         if (sink.isModule() && controlInput(level, module, sink)) return signal;

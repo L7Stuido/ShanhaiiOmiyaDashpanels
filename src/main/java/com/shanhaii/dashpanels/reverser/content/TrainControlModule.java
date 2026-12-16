@@ -204,6 +204,8 @@ public final class TrainControlModule extends TransformableModule implements IMu
         lastAutomatic = automatic;
     }
     private double rearOffset = Double.NaN;
+    public boolean dualCab() { return Double.isFinite(rearOffset) || dualSeat; }
+    public boolean dualSeat;
     public double effectiveOffset() {
         return rearActive && Double.isFinite(rearOffset) ? rearOffset : frontOffset.get();
     }

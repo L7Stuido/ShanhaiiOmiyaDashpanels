@@ -54,6 +54,7 @@ public final class ControlSessions {
         int end = 1;
         int seatIndex;
         int doorSides;
+        boolean dualSeat;
         boolean conductor() { return end == 2; }
         long topology = 1, sequence;
         Set<UUID> bodies = Set.of();
@@ -478,7 +479,10 @@ public final class ControlSessions {
                 if (state.seatIndex != mounts.getInt("ConductorSeat")) return false;
                 state.end = 2;
                 state.doorSides = mounts.contains("ConductorSides") ? mounts.getInt("ConductorSides") & 3 : 3;
-            } else state.end = mounts.getInt("RearDriverSeat") == state.seatIndex ? -1 : 1;
+            } else {
+                state.dualSeat = mounts.getInt("RearDriverSeat") > 0 && mounts.getInt("DriverSeat") > 0;
+                state.end = mounts.getInt("RearDriverSeat") == state.seatIndex ? -1 : 1;
+            }
         }
         if (conductor && !state.conductor()) return false;
         var boundPanels = panels(state);
@@ -500,6 +504,7 @@ public final class ControlSessions {
                 desk.observedSignal = null;
                 CouplingPanels.sync(desk);
             }
+            desk.dualSeat = state.dualSeat;
             desk.driverReleased=false;
         }
         SESSIONS.put(player.getUUID(), state);
