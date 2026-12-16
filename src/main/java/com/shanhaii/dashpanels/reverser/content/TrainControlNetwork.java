@@ -372,6 +372,8 @@ public final class TrainControlNetwork {
             int travelSign = sign == null ? 0 : sourceController.rememberTravelSign(sign);
             var travelForward = armed ? PhysicalTraction.worldForward(sourceController) : null;
             if (travelForward != null && travelSign != 0) travelForward.mul(travelSign);
+            // Door labels and relay wiring refer to the fixed vehicle front.
+            if (sourceController != null && sourceController.rearActive) travelSign = -travelSign;
             var trailerAxes=new IdentityHashMap<Module,Vector3d>();
             var trailerPanels = new IdentityHashMap<Vehicle, Collection<List<Module>>>();
             Map<String,Vector3d> headings=Map.of();
@@ -379,7 +381,10 @@ public final class TrainControlNetwork {
                 for(var car:allCars)for(var desk:car.controllers){
                     var scope=PhysicalTraction.receiverModules(desk,car.modules);
                     var axis=DoorControls.wiredForward(level,desk,scope,cables,modeSelectors);
-                    if(axis==null)axis=PhysicalTraction.worldForward(desk);
+                    if(axis==null) {
+                        axis=PhysicalTraction.worldForward(desk);
+                        if (axis != null && desk.rearActive) axis.negate();
+                    }
                     if(axis==null && doorCommand!=null)axis=doorForward(desk);
                     doorAxes.put(desk,axis);
                 }

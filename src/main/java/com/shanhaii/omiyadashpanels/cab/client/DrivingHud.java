@@ -84,16 +84,22 @@ final class DrivingHud {
         var controls = new ArrayList<Row>();
         var doors = new StringJoiner("   ");
         String clock = "";
+        String steam = "";
         for (Row row : rows) {
             for (var value : row.readings()) {
                 String channel = value.channel().toUpperCase(Locale.ROOT);
                 if (value.unit().equals("km/h") && channel.isEmpty()) channel = "SPEED";
+                if (channel.startsWith("CAB_") && row.display() != null) {
+                    steam = row.state().getString();
+                    channel = channel.substring(4);
+                }
                 Reading old = instruments.get(channel);
                 if (old == null || !old.available()) instruments.put(channel, value);
             }
             if (row.key().equals("system/clock")) clock = row.state().getString();
-            if (CONTROLS.contains(type(row))) controls.add(row);
-            else if (row.keyHints().containsKey("close")) {
+            if (CONTROLS.contains(type(row)) || type(row).equals("instrument_lever")
+                    && row.keyHints().containsKey("increase")) controls.add(row);
+            else if (row.keyHints().containsKey("close") && !row.name().equals("自动驾驶")) {
                 String side = row.name().startsWith("左") ? "左门" : "右门";
                 var press = row.keyHints().get("press");
                 if (press != null) {
@@ -104,7 +110,7 @@ final class DrivingHud {
         }
         controls.sort(Comparator.comparingInt(row -> CONTROLS.indexOf(type(row))));
         int primary = Math.min(controls.size(), 5);
-        int height = 33 + 13 * primary;
+        int height = 33 + 13 * primary + (steam.isEmpty() ? 0 : 14);
         float scale = Math.min(1f, Math.min((g.guiWidth() - 12f) / WIDTH, (g.guiHeight() - 76f) / height));
         if (g.guiWidth() < 740) scale = Math.min(scale, Math.max(.75f, (g.guiWidth() * .5f - 104) / WIDTH));
         int bottom = g.guiHeight() - (g.guiWidth() / 2 < WIDTH * scale + 100 ? 57 : 7);
@@ -131,6 +137,11 @@ final class DrivingHud {
         g.drawString(font, font.plainSubstrByWidth(second, 116), 82, 18, MUTED, false);
         String help = detailsKey + " 键位";
         g.drawString(font, help, WIDTH - font.width(help) - 6, 18, GREEN, false);
+        if (!steam.isEmpty()) {
+            String boiler = reading(instruments.get("BOILER")) + " kPa   水 " + reading(instruments.get("WATER"))
+                    + "%   火 " + reading(instruments.get("FIRE")) + "%   " + steam;
+            g.drawString(font, font.plainSubstrByWidth(boiler, WIDTH-14), 7, height-12, GREEN, false);
+        }
         for (int index = 0; index < primary; index++) {
             Row row = controls.get(index);
             int y = 34 + index * 13;

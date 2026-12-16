@@ -14,7 +14,13 @@ import java.util.function.Consumer;
 public final class TractionPackets {
     public static Consumer<Data> clientSettings=p->{};
     public static Consumer<Sound> clientSound=p->{};
-    public static void register(RegisterPayloadHandlersEvent e){var r=e.registrar("traction_11");
+    public static void register(RegisterPayloadHandlersEvent e){var r=e.registrar("traction_13");
+        r.playToClient(com.shanhaii.omiyadashpanels.api.DriveSnapshot.TYPE,
+                com.shanhaii.omiyadashpanels.api.DriveSnapshot.CODEC,
+                (p,c)->c.enqueueWork(()->p.accept(c.player().level())));
+        r.playToClient(com.shanhaii.omiyadashpanels.api.SteamAccess.Telemetry.TYPE,
+                com.shanhaii.omiyadashpanels.api.SteamAccess.Telemetry.CODEC,
+                (p,c)->c.enqueueWork(()->p.accept(c.player().level())));
         r.playToServer(Edit.TYPE,Edit.CODEC,(p,c)->c.enqueueWork(()->TrainControlMonitor.vehicle((ServerPlayer)c.player(),p)));
         r.playToClient(Data.TYPE,Data.CODEC,(p,c)->c.enqueueWork(()->clientSettings.accept(p)));
         r.playToClient(Sound.TYPE,Sound.CODEC,(p,c)->c.enqueueWork(()->clientSound.accept(p)));}

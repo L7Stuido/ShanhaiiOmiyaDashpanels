@@ -33,12 +33,13 @@ public final class TrainVehicleScreen extends Screen {
     private TractionSettings loadedSettings;
     private VehicleParameters loadedParameters;
     private boolean keepSession,loaded,internalAts,noTrainNumber;
+    private boolean steam;
     private TractionSettings.Mode mode=TractionSettings.Mode.NONE;
     private int profile=3,left,top,w,h,ticks,revision,page,channel,scroll,contentX,contentWidth,viewport,viewHeight,cursor;
     private boolean dragging;
     private AbstractWidget requestedFocus;
     private int dragOffset;
-    private ControllerWidgets.Action atsMode,numberMode,enableButton,soundButton,apply,calibrate,type;
+    private ControllerWidgets.Action powerType,atsMode,numberMode,enableButton,soundButton,apply,calibrate,type;
     private String result="";
     private boolean updatingFields;
     public TrainVehicleScreen(UUID token,TrainControlScreen monitor){super(Component.literal("列车总控制器"));this.token=token;this.monitor=monitor;}
@@ -92,6 +93,7 @@ public final class TrainVehicleScreen extends Screen {
         fields[9].setResponder(value->{noTrainNumber=value.isBlank();edited();updateNumberMode();});
         for(int i:new int[]{15,16,17})fields[i].setHint(Component.literal("自动识别"));
         enableButton=action("",()->toggleChoices(enableButton));
+        powerType=action("",()->{steam=!steam;edited();update();});
         atsMode=action("",()->{internalAts=!internalAts;edited();update();});
         soundButton=action("",()->toggleChoices(soundButton));
         numberMode=action("",()->{boolean next=!noTrainNumber;fields[9].setValue("");noTrainNumber=next;updateNumberMode();});
@@ -142,7 +144,7 @@ public final class TrainVehicleScreen extends Screen {
     private void layoutPage(){
         captions.clear();slots.clear();cursor=2;
         for(var f:fields)f.visible=false;
-        for(var button:List.of(atsMode,enableButton,soundButton,calibrate,numberMode,type))button.visible=false;
+        for(var button:List.of(powerType,atsMode,enableButton,soundButton,calibrate,numberMode,type))button.visible=false;
         for(var b:channels)b.visible=false;
         for(var b:choices)b.visible=false;
         for(int i=0;i<tabs.length;i++)tabs[i].selected=i==page;
@@ -150,6 +152,7 @@ public final class TrainVehicleScreen extends Screen {
             case 0 -> {
                 pair("模拟模式",enableButton,"运行音效",soundButton);
                 choiceRows();
+                property("动力类型",powerType,contentX,contentWidth);cursor+=26;
                 group("牵引");pair(1,2);pair(19,5);pair(4,7);
                 group("制动");pair(14,3);
             }
@@ -253,12 +256,12 @@ public final class TrainVehicleScreen extends Screen {
     private void dragScroll(double y){scroll=(int)((y-viewport-dragOffset)*maxScroll()/Math.max(1,viewHeight-thumbHeight()));layoutPage();}
     @Override public boolean mouseDragged(double x,double y,int b,double dx,double dy){if(dragging){dragScroll(y);return true;}return super.mouseDragged(x,y,b,dx,dy);}
     @Override public boolean mouseReleased(double x,double y,int b){if(dragging){dragging=false;return true;}return super.mouseReleased(x,y,b);}
-    private void setFields(TractionSettings s,VehicleParameters p){mode=s.mode();profile=s.sound();internalAts=p.internalAts();
+    private void setFields(TractionSettings s,VehicleParameters p){steam=s.steam();mode=s.mode();profile=s.sound();internalAts=p.internalAts();
         String[] v={"",Double.toString(s.powerKW()),Double.toString(s.forceKN()),Double.toString(s.brakeKN()),Double.toString(s.maxKmh()),Double.toString(s.responseSeconds()),"",Double.toString(s.adhesion()),p.moduleName(),p.trainNumber(),p.trainName(),p.driverName(),p.trainColor(),Double.toString(p.frontOffset()),Double.toString(p.serviceDeceleration()),p.autoThrottle(),p.autoBrake(),p.autoReverser(),p.atsOutput(),Double.toString(s.maxAcceleration())};
         for(int i=0;i<v.length;i++)if(i!=0&&i!=6)fields[i].setValue(v[i]);
         noTrainNumber=p.noTrainNumber();
         for(int m=0;m<CHANNEL.length;m++){final String channel=ControllerInputMapping.CHANNELS.get(m);var input=p.inputs().stream().filter(a->a.channel().equals(channel)).findFirst().orElseThrow();int i=20+m*4;fields[i].setValue(input.type());fields[i+1].setValue(input.source());fields[i+2].setValue(Double.toString(input.minimum()));fields[i+3].setValue(Double.toString(input.maximum()));}}
-    private TractionSettings draft(){return new TractionSettings(mode,number(1),number(2),number(3),number(4),number(5),number(7),number(19),profile);}
+    private TractionSettings draft(){return new TractionSettings(mode,number(1),number(2),number(3),number(4),number(5),number(7),number(19),profile,steam);}
     private VehicleParameters parameters(){return new VehicleParameters(value(9),value(10),data!=null && !data.seatDriver().isEmpty() ? loadedParameters.driverName() : value(11),value(12),value(15),value(16),value(17),value(18),number(13),number(14),value(8),mappingDraft(),internalAts,noTrainNumber);}
     private List<ControllerInputMapping> mappingDraft(){var list=new ArrayList<ControllerInputMapping>();for(int m=0;m<CHANNEL.length;m++){int i=20+m*4;list.add(new ControllerInputMapping(ControllerInputMapping.CHANNELS.get(m),value(i),value(i+1),number(i+2),number(i+3)));}return List.copyOf(list);}
     private static final com.shanhaii.omiyadashpanels.telemetry.InstrumentChannelConfig.DataType[] DATA_TYPES=
@@ -330,6 +333,7 @@ public final class TrainVehicleScreen extends Screen {
     }
     private void update(){
         boolean can=data!=null&&data.editable();
+        powerType.setMessage(Component.literal(steam?"蒸汽机车 STEAM":"标准牵引"));
         enableButton.setMessage(Component.literal(mode.label));
         enableButton.setTooltip(Tooltip.create(Component.literal(mode.description)));
         atsMode.setMessage(Component.literal(internalAts?"总控内置":"外置接线"));
@@ -339,7 +343,7 @@ public final class TrainVehicleScreen extends Screen {
         apply.setMessage(Component.literal(stale?"载入新参数":"保存更改"));
         apply.active=can||stale;
         calibrate.active=can&&!stale;
-        numberMode.active=enableButton.active=soundButton.active=atsMode.active=type.active=can;
+        powerType.active=numberMode.active=enableButton.active=soundButton.active=atsMode.active=type.active=can;
         updateNumberMode();
         type.setMessage(Component.literal(typeName(value(20+channel*4))));
         if(!can)choosing=null;

@@ -57,7 +57,7 @@ public final class TimetableRecorder extends SavedData {
         headings.put(id,heading);
         var p=heading<0&&raw!=null?TrackPath.reversed(raw):raw;
         // Record the same logical controller reference in both directions. Visual/model offsets never add mileage.
-        if(controller.frontOffset.get()!=0)journey.issue("录制以总控逻辑位置为停车基准；回放请将 front_offset 设为 0，或在草稿中校准各作业点");
+        if(controller.effectiveOffset()!=0)journey.issue("录制以总控逻辑位置为停车基准；回放请将 front_offset 设为 0，或在草稿中校准各作业点");
         Map<String,RecordedJourney.Control> readings=new LinkedHashMap<>();
         for(Module m:view.controllable()){
             if(view.modeSelectors().contains(m))continue;

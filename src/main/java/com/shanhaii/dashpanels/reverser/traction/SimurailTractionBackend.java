@@ -71,13 +71,17 @@ public final class SimurailTractionBackend {
             }
             var bogeys=new ArrayList<PhysicsBogeyBlockEntity>();
             boolean compressor = false;
+            double mainReservoir=0, auxiliary=0;
             for(var holder:body.getPlot().getLoadedChunks())for(var be:holder.getChunk().getBlockEntities().values()) {
                 if (be.isRemoved()) continue;
                 if (be instanceof PhysicsBogeyBlockEntity b && b.getOptions().enabled) bogeys.add(b);
-                if (be instanceof cn.wanggong.railbrakes.blockentity.AirBrakeBlockEntity air && air.isCompressorRunning())
-                    compressor = true;
+                if (be instanceof cn.wanggong.railbrakes.blockentity.AirBrakeBlockEntity air) {
+                    compressor |= air.isCompressorRunning();
+                    auxiliary=Math.max(auxiliary,air.getAuxiliaryPressure());
+                    mainReservoir = Math.max(mainReservoir,air.getMrPressure());
+                }
             }
-            int powered=(int)bogeys.stream().filter(b->!b.isUnpowered()).count();
+            int powered=(int)bogeys.stream().filter(b->ManualConsist.motor(b,c.traction())).count();
             var pressure=PhysicalTraction.pressures(body);var brakeUnits=PhysicalTraction.brakeUnits(body);var cab=PhysicalTraction.cab(c);
             // Translational velocity avoids the cab's lever arm amplifying angular shake on curves.
             var velocity = body.latestLinearVelocity;
@@ -124,6 +128,7 @@ public final class SimurailTractionBackend {
                 var status=new PhysicalTraction.Status(body.getMassTracker().getMass()/1000,Sable.HELPER.getVelocity(level,body,c.getParentPos().getCenter()).length()*3.6,
                         grade,pressure.bc(),pressure.ibc(),pressure.bp(),traction/1000,brake/1000,bogeys.size(),powered,message,forward==null?"原生转向架":forward.getName());
                 PhysicalTraction.status(c,status);
+            if (owner) com.shanhaii.omiyadashpanels.api.DriveSnapshot.publish(level,c,status);
                 double nativeRequest=bogeys.stream().anyMatch(b->!b.isUnpowered()&&Math.abs(b.getSpeed())>.001)?1:0;
                 if(owner&&level.getGameTime()%4==0)TractionPackets.broadcast(level,c,status,TractionAudioModel.effort(c.traction(),status,
                         dev.ryanhcode.sable.physics.config.dimension_physics.DimensionPhysicsData.getGravity(level).length(),weather,nativeRequest),nativeRequest);
@@ -145,6 +150,16 @@ public final class SimurailTractionBackend {
             int direction=directMode?direct.direction():(reverserDirection==null?0:reverserDirection);
             var forward=commandForward(inputCab,inputController,body,receivingCommand);
             double speed=Sable.HELPER.getVelocity(level,body,c.getParentPos().getCenter()).length();
+            boolean steam=c.traction().steam() && !receivingCommand;
+            if (steam && owner) {
+                c.steam.tick(level,c,body,local,measured,PhysicalTraction.weatherAdhesion(level,CouplingPanels.worldPoint(c)),
+                        !conflict && authority==c && c.isTransmitter(),directMode,direction,request,pressure,mainReservoir,auxiliary);
+                if (!directMode) {
+                    request=c.automatic()?0:c.steam.request();
+                    direction=c.steam.direction();
+                }
+            }
+            if (owner) c.checkHandover();
             boolean useProfiles = !inputController.automatic() || directMode;
             // With two transmitting cabs no desk is allowed to pull. Keep a single
             // automatic brake writer until the duplicate transmitter is released.
@@ -166,8 +181,8 @@ public final class SimurailTractionBackend {
             else if(authority!=c)error=authority==null?"等待本车驾驶席接管":"本驾驶席待命";
             else if(inputCab==null)error=receivingCommand?"本务驾驶台未绑定座椅":"总控与驾驶台须唯一绑定同一座椅";
             else if(forward==null)error=receivingCommand?"本务驾驶台方向未校准":"请校准驾驶座位前方";
-            else if(!directMode&&(throttle==null||reverser==null||reverserDirection==null))error="同驾驶位牵引或换向器缺失 / 不唯一";
-            else if(!directMode&&(!CouplingControls.ready(throttle)||!CouplingControls.ready(reverser)))error="操作钥匙未就位";
+            else if(!steam&&!directMode&&(throttle==null||reverser==null||reverserDirection==null))error="同驾驶位牵引或换向器缺失 / 不唯一";
+            else if(!steam&&!directMode&&(!CouplingControls.ready(throttle)||!CouplingControls.ready(reverser)))error="操作钥匙未就位";
             else if(!directMode&&!pressure.tractionReady()&&!poweredReceiverWithCarBrakes)error=pressure.problem()+"：切牵引";
             else if(c.emergency())error="紧急输入锁定：切牵引";
             else if(consist != null && !consist.complete)error="编组车辆参数缺失或不一致";
@@ -184,7 +199,8 @@ public final class SimurailTractionBackend {
             }
             if(!error.equals("运行就绪")||direction==0||forward==null)request=0;
             double brakeDemand=directMode?direct.brakeDemand():0;
-            if (holdConflict) {
+            if (holdConflict || c.driverReleased || !directMode && c.confirmDirection || steam && c.steam.unattended()) {
+                request = 0;
                 direction = 0;
                 brakeDemand = 1;
                 directMode = true;
@@ -208,6 +224,7 @@ public final class SimurailTractionBackend {
                 var status = driveConsist(c,consist,request,direction,measured,inputCab,weather,plus,pressure,
                         brakeDemand,directMode,emergency,grade,error,live);
                 PhysicalTraction.status(c,status);
+            if (owner) com.shanhaii.omiyadashpanels.api.DriveSnapshot.publish(level,c,status);
                 c.meters.publish(level,c,status,!conflict,compressor,request);
                 if (level.getGameTime()%4 == 0) TractionPackets.broadcast(level,c,status,
                         TractionAudioModel.effort(c.traction(),status,
@@ -221,7 +238,8 @@ public final class SimurailTractionBackend {
                     && profiles.containsKey(sourceBody)) owner = false;
             for(var b:bogeys){if(owner){
                 var localBrake=PhysicalTraction.brakeAt(brakeUnits,b.getBlockPos(),pressure.bc(),pressure.valid());
-                var cmd=new Command(body,c.traction(),request,direction,f.x,f.y,f.z,localBrake.bc(),localBrake.valid(),bogeys.size()*2,powered*2,weather,plus,maxDeceleration,brakeDemand,directMode,System.nanoTime(),-1);
+                double force=steam&&!directMode ? c.steam.effort()*1000 : -1;
+                var cmd=new Command(body,c.traction(),ManualConsist.motor(b,c.traction())?request:0,direction,f.x,f.y,f.z,localBrake.bc(),localBrake.valid(),bogeys.size()*2,powered*2,weather,plus,maxDeceleration,brakeDemand,directMode,System.nanoTime(),force);
                 live.add(b);COMMANDS.put(b,cmd);
             }for(boolean front:new boolean[]{true,false}){
                 var r=READINGS.get(b.getAxle(front));if(r!=null){traction+=r.traction();brake+=r.brake();}}}
@@ -229,6 +247,7 @@ public final class SimurailTractionBackend {
             var status=new PhysicalTraction.Status(body.getMassTracker().getMass()/1000,signedSpeed*3.6,grade,pressure.bc(),pressure.ibc(),pressure.bp(),traction/1000,brake/1000,bogeys.size(),powered,error,
                     inputCab==null?"未校准":inputCab.forward==null?"联控方向":inputCab.forward.getName());
             PhysicalTraction.status(c,status);
+            if (owner) com.shanhaii.omiyadashpanels.api.DriveSnapshot.publish(level,c,status);
             c.meters.publish(level,c,status,authority==c&&!conflict,compressor,request);
             if(owner&&level.getGameTime()%4==0)TractionPackets.broadcast(level,c,status,TractionAudioModel.effort(c.traction(),status,
                     dev.ryanhcode.sable.physics.config.dimension_physics.DimensionPhysicsData.getGravity(level).length(),weather,request),request);
@@ -246,6 +265,16 @@ public final class SimurailTractionBackend {
                 ? automaticAcceleration(train, settings, request, speed * direction)
                 : CarPerformance.acceleration(train.tonnes, train.power, train.force,
                         settings.maxAcceleration(), settings.maxKmh(), request, speed * direction);
+        if (desk.locomotive && !settings.steam() && !direct) {
+            double force = Math.min(train.force, train.power / Math.max(1, Math.abs(speed)));
+            double taper = Math.clamp((settings.maxKmh()-Math.abs(speed)*3.6)/2, 0, 1);
+            acceleration = train.tonnes > 0 ? taper * request * Math.min(settings.maxAcceleration(),force/train.tonnes) : 0;
+        }
+        if(settings.steam() && !direct){
+            double limit = Math.min(train.force,Math.min(desk.steam.effort(),train.power/Math.max(1,Math.abs(speed))));
+            acceleration = request>0 && Math.abs(speed)*3.6<settings.maxKmh() && train.tonnes>0
+                    ? Math.min(settings.maxAcceleration(),limit/train.tonnes) : 0;
+        }
         double delivered = 0, brake = 0;
         int bogeyCount = 0;
         long stamp = System.nanoTime();
@@ -261,12 +290,16 @@ public final class SimurailTractionBackend {
             double force = car.motors() == 0 || train.force <= 0 ? 0
                     : acceleration * train.mass * car.profile().forceKN() / train.force;
             boolean controlled = emergency || direct && desk.trainlineCars.contains("body:" + body.getUniqueId());
+            if (settings.steam() && desk.automatic() && controlled) {
+                for (var node : car.brakes()) node.steamAutomaticBrake(body.getLevel().getGameTime(), brakeDemand);
+            }
             bogeyCount += car.bogeys().size();
             for (var bogey : car.bogeys()) {
                 var local = PhysicalTraction.brakeAt(units,bogey.getBlockPos(),0,false);
-                var cmd = new Command(body,settings,car.motors() == 0 ? 0 : request,direction,axis.x,axis.y,axis.z,
+                boolean motor = car.motors() > 0 && ManualConsist.motor(bogey, settings);
+                var cmd = new Command(body,settings,motor ? request : 0,direction,axis.x,axis.y,axis.z,
                         local.bc(),local.valid(),car.bogeys().size()*2,car.motors()*2,weather,plus,limit * ManualConsist.INERTIA,
-                        controlled ? brakeDemand : 0,controlled,stamp,force * ManualConsist.INERTIA);
+                        controlled ? brakeDemand : 0,controlled,stamp,motor ? force * ManualConsist.INERTIA : 0);
                 live.add(bogey);
                 COMMANDS.put(bogey,cmd);
                 for (int axle = 0; axle < 2; axle++) {

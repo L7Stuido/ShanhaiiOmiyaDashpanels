@@ -69,7 +69,7 @@ public abstract class PhysicalBogeyTractionMixin implements SimurailPlusAdhesion
         double direction=Math.signum(alignment)*command.direction();
         boolean fresh=System.nanoTime()-command.stamp()<SimurailTractionBackend.COMMAND_LEASE_NANOS;
         double request=fresh&&Math.abs(alignment)>.5?command.request():0;
-        sorr$force=command.direct()?request:TractionMath.ramp(sorr$force,request,1,p.responseSeconds(),dt);
+        sorr$force=command.direct()||p.steam()?request:TractionMath.ramp(sorr$force,request,1,p.responseSeconds(),dt);
         double mass=body.getMassTracker().getMass()/command.axles();
         if(!Double.isFinite(mass)||mass<=0)return;
         double desired=bogey.isUnpowered()||command.poweredAxles()==0||request==0?0:
@@ -92,7 +92,10 @@ public abstract class PhysicalBogeyTractionMixin implements SimurailPlusAdhesion
         double brake=Math.max(0,Math.abs(opposing)-rolling);
         bogeyForceFrame.direction.mul(drive*dt,queuedTractionForce);
         bogeyForceFrame.direction.mul(opposing*dt,queuedBrakeForce);
-        double limit = command.prototypeForce() >= 0 && !command.direct() ? CarPerformance.ceiling(request,p.maxKmh()) : p.maxKmh()*request;
+        double limit = p.maxKmh()*request;
+        if (command.prototypeForce() >= 0 && !command.direct()) {
+            limit = p.steam() ? p.maxKmh() : CarPerformance.ceiling(request,p.maxKmh());
+        }
         targetSpeed=limit/3.6*direction;visualSpeed=speed;
         if(command.plus()){
             if(!SimurailPlusAdhesion.apply(this,body,dt,command.weather(),queuedTractionForce,queuedBrakeForce)){

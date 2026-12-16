@@ -136,6 +136,7 @@ public class CouplingSocketModule extends TransformableModule implements IModule
 
     @Override
     public boolean saveData(CompoundTag tag, HolderLookup.Provider registries) {
+        if (tender != null) tag.put("steam_tender",tender.save());
         if (carProfile != null) tag.put("sorr_car", carProfile.copy());
         for(int i=0;i<portCount();i++)tag.putDouble("cable_slack_"+i,cableSlack[i]);
         tag.putBoolean("jumper_initialized", jumperInitialized);
@@ -158,6 +159,11 @@ public class CouplingSocketModule extends TransformableModule implements IModule
 
     @Override
     public boolean loadData(CompoundTag tag, HolderLookup.Provider registries) {
+        tender = null;
+        if (tag.contains("steam_tender",10)) {
+            tender = new com.shanhaii.dashpanels.reverser.traction.SteamPlant.Stores();
+            tender.load(tag.getCompound("steam_tender"));
+        }
         carProfile = tag.contains("sorr_car", 10) ? tag.getCompound("sorr_car").copy() : null;
         performance = null;
         if (carProfile != null) {
@@ -244,6 +250,7 @@ public class CouplingSocketModule extends TransformableModule implements IModule
     }
 
     public int portCount() { return dual ? 2 : 1; }
+    public com.shanhaii.dashpanels.reverser.traction.SteamPlant.Stores tender;
     private CompoundTag carProfile;
     private CarPerformance performance;
     public CarPerformance performance() { return performance; }

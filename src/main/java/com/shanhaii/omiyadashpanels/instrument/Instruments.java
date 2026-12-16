@@ -83,13 +83,13 @@ public final class Instruments {
                 var channel = channels.get(i);
                 if (channel.name.equals(name)) {
                     if (parentBlockEntity != null && parentBlockEntity.getLevel() instanceof ServerLevel level
-                            && switch (channel.source) {
+                            && (channel.name.startsWith("STEAM_") || switch (channel.source) {
                                 case "VOLTAGE", "CURRENT", "SPEED", "HOUR", "MINUTE" -> true;
                                 case "SERIES", "PARALLEL", "WEAK", "SERIES_END", "TRANSITION", "PARALLEL_END",
                                         "WEAK_END", "DOORS", "PROTECT", "FAULT", "ATS_POWER", "ATS_WARN", "ATS_ACK" ->
                                         data.definition.template == Template.LAMP;
                                 default -> false;
-                            }) {
+                            })) {
                         if (directUntil == null) directUntil = new long[data.values.length];
                         directUntil[i] = level.getGameTime() + 5;
                     }
@@ -117,6 +117,9 @@ public final class Instruments {
         }
         @Override public InteractionResult onUse(ModuleHitResult hit, Level level, Player player) {
             if (level.isClientSide) return InteractionResult.SUCCESS;
+            if (player instanceof net.minecraft.server.level.ServerPlayer server
+                    && com.shanhaii.dashpanels.reverser.traction.SteamDrive.input(this,server,player.isShiftKeyDown()?-1:1,true,true))
+                return InteractionResult.SUCCESS;
             int channel = 0;
             if (hit != null) {
                 double x = hit.location().x * 16, y = hit.location().z * 16;
@@ -130,6 +133,12 @@ public final class Instruments {
             if (lever()) change(channel, Math.floorMod(step + (player.isShiftKeyDown() ? -1 : 1), data.steps.length));
             else change(channel, data.definition.template == Template.BUTTON || data.values[channel] == 0 ? 1 : 0);
             return InteractionResult.SUCCESS;
+        }
+        public void steamPosition(double value) {
+            if (data.values[0] == value) return;
+            data.values[0]=value;
+            data.pulse=0;
+            if (parentBlockEntity!=null) publish();
         }
         public void change(int channel, int step) {
             var d = data.definition;

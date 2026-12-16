@@ -22,7 +22,7 @@ import com.shanhaii.dashpanels.reverser.traction.ControllerInputMapping;
 import java.util.function.BiConsumer;
 
 /** Sink-only: the permanent switch input selects RX=0 and TX=1..15. */
-public final class TrainControlModule extends TransformableModule implements IMultiOutput, IModuleLuaObject, IHoverTooltip {
+public final class TrainControlModule extends TransformableModule implements IMultiOutput, moth.boxxed.panels.api.module.io.IMultiInput, IModuleLuaObject, IHoverTooltip {
     private com.shanhaii.dashpanels.reverser.traction.TractionSettings traction = com.shanhaii.dashpanels.reverser.traction.TractionSettings.DEFAULT;
     // Live interlock feedback from the physical drive, recomputed on each server tick.
     public boolean directionInterlocked;
@@ -193,6 +193,20 @@ public final class TrainControlModule extends TransformableModule implements IMu
             if(config!=null)config.configure(input.type(),input.source(),input.minimum(),input.maximum());
         }
     }
+    public boolean locomotive;
+    public boolean allowUnattended;
+    public boolean rearActive;
+    public boolean driverReleased;
+    public boolean confirmDirection;
+    private boolean lastAutomatic;
+    public void checkHandover() {
+        if (lastAutomatic && !automatic && !traction.steam()) confirmDirection = true;
+        lastAutomatic = automatic;
+    }
+    private double rearOffset = Double.NaN;
+    public double effectiveOffset() {
+        return rearActive && Double.isFinite(rearOffset) ? rearOffset : frontOffset.get();
+    }
     public boolean automatic(){return automatic;}
     public static final int WAITING = 0, RECEIVING = 1, TRANSMITTING = 2, CONFLICT = 3, ISOLATED = 4;
     private boolean isolateInput, requireSelectorReset;
@@ -266,6 +280,13 @@ public final class TrainControlModule extends TransformableModule implements IMu
             TrainControlMonitor.open(serverPlayer, this);
         return net.minecraft.world.InteractionResult.SUCCESS;
     }
+    public final com.shanhaii.dashpanels.reverser.traction.SteamDrive steam = new com.shanhaii.dashpanels.reverser.traction.SteamDrive();
+
+    @Override public void getValues(BiConsumer<String, AnalogResult> output) {
+        if (traction.steam()) {
+            for (String channel : steam.outputs()) output.accept(channel, () -> steam.output(channel));
+        }
+    }
     @Override public void setValues(BiConsumer<String, AnalogRunnable> consumer) {
         consumer.accept(ATS_CONFIRM,signal->atsButton(true,signal>0));
         consumer.accept(ATS_RESET,signal->atsButton(false,signal>0));
@@ -283,8 +304,15 @@ public final class TrainControlModule extends TransformableModule implements IMu
         });
     }
     @Override public boolean saveData(CompoundTag tag, HolderLookup.Provider registries) {
+        if (traction.steam()) {
+            tag.putString("power_type","STEAM");
+            steam.save(tag);
+        }
         tag.put("physical_traction",traction.save());tag.putInt("traction_revision",tractionRevision);
         tag.put("vehicle_parameters",vehicleParameters().save());
+        tag.putBoolean("locomotive",locomotive);
+        tag.putBoolean("allow_unattended",allowUnattended);
+        if (Double.isFinite(rearOffset)) tag.putDouble("rear_offset",rearOffset);
         if(separateNumber!=null){
             tag.putString("separate_train_number",separateNumber);
             tag.putBoolean("separate_no_train_number",separateDisabled);
@@ -306,7 +334,13 @@ public final class TrainControlModule extends TransformableModule implements IMu
         separateNumber=tag.contains("separate_train_number",net.minecraft.nbt.Tag.TAG_STRING)?tag.getString("separate_train_number"):null;
         separateDisabled=tag.getBoolean("separate_no_train_number");
         consistLead=tag.getBoolean("consist_lead");
-        traction=com.shanhaii.dashpanels.reverser.traction.TractionSettings.load(tag.getCompound("physical_traction"));tractionRevision=tag.getInt("traction_revision");
+        traction=com.shanhaii.dashpanels.reverser.traction.TractionSettings.load(tag.getCompound("physical_traction"))
+                .withSteam("STEAM".equals(tag.getString("power_type")));
+        locomotive = tag.getBoolean("locomotive");
+        allowUnattended = tag.getBoolean("allow_unattended");
+        rearOffset = tag.contains("rear_offset",99) ? tag.getDouble("rear_offset") : Double.NaN;
+        if (traction.steam()) steam.load(tag);
+        tractionRevision=tag.getInt("traction_revision");
         if(tag.contains("vehicle_parameters",net.minecraft.nbt.Tag.TAG_COMPOUND)) vehicleParameters(VehicleParameters.load(tag.getCompound("vehicle_parameters")));
         else {
             // Migration for 1.1.69 and older blueprints, where these values lived in config.

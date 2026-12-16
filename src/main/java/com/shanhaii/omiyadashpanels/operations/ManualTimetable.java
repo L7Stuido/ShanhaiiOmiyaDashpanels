@@ -26,7 +26,7 @@ public final class ManualTimetable {
         var facing=cab!=null&&cab.forward!=null?cab.forward:c.parentBlockEntity.getBlockState().getValue(AbstractPanelBlock.FACING);
         var sign=PhysicalTraction.reverserSign(c,PhysicalTraction.cabModules(c));
         if(sign!=null&&sign<0)facing=facing.getOpposite();
-        var p=RailPosition.sample(level,c.getParentPos(),facing,c.frontOffset.get());
+        var p=RailPosition.sample(level,c.getParentPos(),facing,c.effectiveOffset());
         if(p==null||!p.vehicle().equals(run.vehicle)){
             forget(run);run.distanceKnown=false;
             AutomaticDriving.state(ops,run,"MANUAL","等待本车轨道定位");return;

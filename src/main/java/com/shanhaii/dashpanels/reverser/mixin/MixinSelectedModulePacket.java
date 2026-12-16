@@ -42,6 +42,7 @@ public abstract class MixinSelectedModulePacket {
         Module module = panel.getModule(moduleName);
         if (!PanelPacketValidation.isSafeModuleName(moduleName)
                 || module == null
+                || !com.shanhaii.omiyadashpanels.controls.ControlSessions.canOperate(context.player(),module)
                 || !PanelPacketValidation.isFinite(location)) {
             // Clear stale selection rather than leaving a server-side name
             // that can target a different module on the next click.

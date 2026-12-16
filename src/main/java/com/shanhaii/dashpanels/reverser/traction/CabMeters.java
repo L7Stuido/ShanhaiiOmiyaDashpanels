@@ -137,7 +137,8 @@ public final class CabMeters {
             var channels = state.definition.channels;
             for (int index = 0; index < channels.size(); index++) {
                 var channel = channels.get(index);
-                double value = switch (channel.name) {
+                double value = controller.traction().steam() && channel.name.startsWith("STEAM_")
+                        ? controller.steam.reading(channel.name) : switch (channel.name) {
                     case "LINE_V" -> "VOLTAGE".equals(channel.source) ? reading.lineV : Double.NaN;
                     case "CTRL_V" -> "VOLTAGE".equals(channel.source) ? reading.controlV : Double.NaN;
                     case "TRACTION_A" -> "CURRENT".equals(channel.source) ? reading.amps : Double.NaN;

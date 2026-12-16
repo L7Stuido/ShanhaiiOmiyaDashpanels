@@ -254,7 +254,7 @@ public final class AutomaticDriving {
             if(run.returnDirection!=0)travelSign=run.returnDirection;
             if(travelSign==0)travelSign=1;
             if(travelSign<0)direction=direction.getOpposite();
-            var p=RailPosition.sample(level,controller.getParentPos(),direction,controller.frontOffset.get());
+            var p=RailPosition.sample(level,controller.getParentPos(),direction,controller.effectiveOffset());
             if(p==null){halt(controller,throttle,brake);AutomaticCoupling.hold(level,ops,run);state(ops,run,"BLOCKED","实际轨道定位不可用");continue;}
             if(id.equals(run.controller) && run.numberVehicle!=null && !run.numberVehicle.equals(p.vehicle())
                     && !finishingSplit(run) && !consistBodies(level,controller,controllers).contains(run.numberVehicle)){
@@ -978,14 +978,14 @@ public final class AutomaticDriving {
         var sign=PhysicalTraction.reverserSign(controller,PhysicalTraction.cabModules(controller));
         var run=controller.automatic()?CabNavigation.matchingRun(level,controller):null;
         if(run!=null && run.returnDirection!=0){
-            var arrival=RailPosition.sample(level,controller.getParentPos(),run.returnDirection<0?facing.getOpposite():facing,controller.frontOffset.get());
+            var arrival=RailPosition.sample(level,controller.getParentPos(),run.returnDirection<0?facing.getOpposite():facing,controller.effectiveOffset());
             var reference=arrival!=null && run.returnMoving?TrackPath.reversed(arrival):arrival;
             return reference==null?null:directedSignal(level,controller,reference);
         }
         if(controller.automatic() && controller.traction().full()){
             if(run!=null && run.automaticDirection!=0)sign=run.automaticDirection;
         }
-        var p=RailPosition.sample(level,controller.getParentPos(),sign!=null&&sign<0?facing.getOpposite():facing,controller.frontOffset.get());
+        var p=RailPosition.sample(level,controller.getParentPos(),sign!=null&&sign<0?facing.getOpposite():facing,controller.effectiveOffset());
         if(p!=null)return directedSignal(level,controller,p);
         return null;
     }

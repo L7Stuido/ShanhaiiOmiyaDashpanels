@@ -84,7 +84,7 @@ public final class CabNavigation {
                 .filter(m->controller==null||controller.autoReverser.get().isBlank()||m.getName().equals(controller.autoReverser.get())).toList();
         Integer sign=controller==null?null:com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.reverserSign(controller,com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.cabModules(controller));
         if(sign!=null?sign<0:!reverseControls.isEmpty()&&reverseControls.stream().allMatch(m->((com.shanhaii.dashpanels.reverser.content.KeyedReverserModule)m).getPosition()<0))facing=facing.getOpposite();
-        return RailPosition.sample(level,panel.getBlockPos(),facing,controller==null?0:controller.frontOffset.get());
+        return RailPosition.sample(level,panel.getBlockPos(),facing,controller==null?0:controller.effectiveOffset());
     }
     private static String displayNumber(AbstractPanelBlockEntity panel,TrainControlModule controller) {
         if (controller!=null) return number(ControllerTrainIdentity.forDisplay(controller).number());

@@ -44,6 +44,8 @@ public final class ControlClient {
     private static ClientLevel sessionLevel;
     private static ClientPacketListener sessionConnection;
     private static boolean session;
+    private static ControlPackets.Ticket ticket;
+    private static long sequence;
     private static boolean seated, suspended;
     private static boolean registered;
     private static int ticks;
@@ -74,6 +76,9 @@ public final class ControlClient {
             return;
         }
         Minecraft mc = Minecraft.getInstance();
+        if (packet.ticket().equals(ticket)) return;
+        ticket = packet.ticket();
+        sequence = 0;
         session = true;
         selected = packet.anchor(); seated = packet.seated(); suspended = false;
         sessionLevel = mc.level;
@@ -145,7 +150,7 @@ public final class ControlClient {
             IGNORE_UNTIL_RELEASED.addAll(keys);
             if (blocked) {
                 if (!lastKeys.isEmpty() || !lastInputs.isEmpty() || ticks % 10 == 0) {
-                    try { PacketDistributor.sendToServer(new ControlPackets.Frame(new int[0], List.of(), false)); }
+                    try { PacketDistributor.sendToServer(new ControlPackets.Frame(new int[0], List.of(), false, ticket, ++sequence)); }
                     catch (RuntimeException disconnected) { reset(); return; }
                     lastKeys = Set.of(); lastInputs = List.of();
                 }
@@ -169,7 +174,7 @@ public final class ControlClient {
     private static void sendFrame(Set<Integer> keys, List<ControlPackets.TargetInput> inputs) {
         int[] keyArray = keys.stream().limit(MAX_KEYS).mapToInt(Integer::intValue).toArray();
         try {
-            PacketDistributor.sendToServer(new ControlPackets.Frame(keyArray, inputs, false));
+            PacketDistributor.sendToServer(new ControlPackets.Frame(keyArray, inputs, false, ticket, ++sequence));
             lastKeys = Set.copyOf(keys);
             lastInputs = inputs;
         } catch (RuntimeException disconnected) {
@@ -243,7 +248,7 @@ public final class ControlClient {
         try {
             ClientPacketListener current = Minecraft.getInstance().getConnection();
             if (current != null && current == sessionConnection) {
-                PacketDistributor.sendToServer(new ControlPackets.Frame(new int[0], List.of(), true));
+                PacketDistributor.sendToServer(new ControlPackets.Frame(new int[0], List.of(), true, ticket, ++sequence));
             }
         } catch (RuntimeException disconnected) {
             // The server also expires sessions after a missing heartbeat.
@@ -253,6 +258,7 @@ public final class ControlClient {
     }
 
     private static void reset() {
+        ticket = null;
         session = false; seated = false; suspended = false;
         com.shanhaii.omiyadashpanels.cab.client.CabHud.clear();
         com.shanhaii.omiyadashpanels.cab.client.TrainDynamicsClient.clear();

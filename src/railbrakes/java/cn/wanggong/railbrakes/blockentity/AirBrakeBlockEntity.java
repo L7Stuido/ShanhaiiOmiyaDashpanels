@@ -207,6 +207,28 @@ public abstract class AirBrakeBlockEntity extends PneumaticEndpointBlockEntity i
         this.auxiliaryPressure = clamp(auxiliary, 0, BP_NORMAL);
     }
 
+    // Equivalent gauge pressures while FULL steam automatic driving owns the brakes.
+    // A one-tick lease covers both possible server tick orders, never a reload.
+    private long directUntil = Long.MIN_VALUE;
+    private double directBrake;
+
+    public void steamAutomaticBrake(long tick, double demand) {
+        directUntil = tick + 1;
+        directBrake = Math.clamp(demand, 0, 1);
+        refreshSteamBrake(tick);
+    }
+
+    public void releaseSteamBrake() {
+        directUntil = Long.MIN_VALUE;
+    }
+
+    public void refreshSteamBrake(long tick) {
+        if (tick > directUntil) return;
+        double fraction = emergency ? 1 : directBrake;
+        setIndependentPressure(0);
+        applyBaseState(mrPressure, BP_NORMAL - 150 * fraction, BC_MAX * fraction, auxiliaryPressure);
+    }
+
     // Runtime lease only. Rebuilt by a manual FULL consist on each controller tick.
     private long manualTrainUntil = Long.MIN_VALUE;
     public void manualTrain(long tick) { manualTrainUntil = tick + 1; }

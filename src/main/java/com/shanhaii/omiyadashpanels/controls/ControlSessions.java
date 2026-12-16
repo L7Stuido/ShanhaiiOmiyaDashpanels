@@ -1,6 +1,10 @@
 package com.shanhaii.omiyadashpanels.controls;
 
 import com.mojang.logging.LogUtils;
+import com.shanhaii.dashpanels.reverser.content.*;
+import com.shanhaii.dashpanels.reverser.traction.*;
+import com.shanhaii.omiyadashpanels.operations.CabNavigation;
+import java.util.Collections;
 import com.shanhaii.omiyadashpanels.cab.*;
 import com.shanhaii.dashpanels.reverser.compat.SableDashpanelsAccess;
 import dev.ryanhcode.sable.companion.SableCompanion;
@@ -43,6 +47,21 @@ public final class ControlSessions {
 
     private static final class State {
         final ServerPlayer player;
+        final UUID nonce = UUID.randomUUID();
+        int end = 1;
+        int seatIndex;
+        int doorSides;
+        boolean conductor() { return end == 2; }
+        long topology = 1, sequence;
+        Set<UUID> bodies = Set.of();
+        Set<String> wires = Set.of();
+        TrainControlModule desk;
+        ControlPackets.Ticket ticket() {
+            return new ControlPackets.Ticket(body, end, nonce, topology);
+        }
+        ControlPackets.Session packet() {
+            return new ControlPackets.Session(true, anchor, cab != null, ticket());
+        }
         final ServerLevel level;
         final BlockPos anchor;
         final UUID body;
@@ -97,21 +116,70 @@ public final class ControlSessions {
                 stop(other.player, false);
                 continue;
             }
-            if (other.player != player && other.level == player.serverLevel() && other.body.equals(body.getUniqueId())) {
+            if (!other.conductor() && other.player != player && other.level == player.serverLevel() && other.body.equals(body.getUniqueId())) {
                 player.displayClientMessage(Component.translatable("controls.reverser_addon.busy"), true);
                 return;
             }
         }
         stop(player, false);
         State state = new State(player, pos, body.getUniqueId(), facing);
+        state.end=0;
+        if (!claim(state)) return;
         SESSIONS.put(player.getUUID(), state);
-        PacketDistributor.sendToPlayer(player, new ControlPackets.Session(true, pos, false));
+        PacketDistributor.sendToPlayer(player, state.packet());
         player.displayClientMessage(Component.translatable("controls.reverser_addon.active"), true);
+    }
+
+    public static ControlPackets.Session session(ServerPlayer player) {
+        State state = SESSIONS.get(player.getUUID());
+        return state != null && state.player == player && valid(state) ? state.packet() : null;
+    }
+
+    public static boolean canOperate(ServerPlayer player, Module module) {
+        if (module == null || module.parentBlockEntity == null) return false;
+        var level = player.serverLevel();
+        var body = bodyAt(level,module.getParentPos());
+        if (body == null) return true;
+        var current = SESSIONS.get(player.getUUID());
+        if (current != null && current.player == player && current.body.equals(body.getUniqueId())
+                && valid(current) && allowsPanel(current,module.parentBlockEntity)) {
+            return !current.conductor() || doorAllowed(current,module);
+        }
+        // SteamDrive verifies the operator of each auxiliary against the real fireman's seat.
+        if (module instanceof com.shanhaii.omiyadashpanels.instrument.Instruments.Control ctl
+                && !ctl.instrument().definition.channels.isEmpty()
+                && ctl.instrument().definition.channels.getFirst().name.startsWith("STEAM_")) return true;
+        for (var cab : CabBindings.get(level).all()) {
+            if (body.getUniqueId().equals(cab.body) && cab.panels.stream().anyMatch(p -> p.pos().equals(module.getParentPos())))
+                return false;
+        }
+        return true;
+    }
+
+    public static long topology(TrainControlModule controller) {
+        for (var state : SESSIONS.values())
+            if (state.desk == controller && !state.conductor()) return state.topology;
+        return 0;
+    }
+
+    public static int activeEnd(TrainControlModule controller) {
+        for (State state : SESSIONS.values())
+            if (!state.conductor() && state.desk == controller && valid(state)) return state.end;
+        return 0;
+    }
+
+    public static boolean receiveNetwork(ServerPlayer player, ControlPackets.Frame frame) {
+        State state = SESSIONS.get(player.getUUID());
+        if (state == null || state.player != player || frame == null || !valid(state)
+                || !state.ticket().equals(frame.ticket()) || frame.sequence() <= state.sequence) return false;
+        state.sequence = frame.sequence();
+        receive(player, frame);
+        return true;
     }
 
     public static void receive(ServerPlayer player, ControlPackets.Frame frame) {
         State state = SESSIONS.get(player.getUUID());
-        if (state == null || frame == null) return;
+        if (state == null || state.player != player || frame == null) return;
         if (frame.keys() == null || frame.inputs() == null) {
             stop(player, true);
             return;
@@ -145,6 +213,28 @@ public final class ControlSessions {
     }
 
     public static void tick(ServerTickEvent.Post event) {
+        // The topology is sampled on the main thread before consuming any pending input.
+        for (State state : new ArrayList<>(SESSIONS.values())) {
+            if (!valid(state)) { stop(state.player, true); continue; }
+            if (refreshTopology(state)) {
+                apply(state,true,false);
+                state.keys = Set.of();
+                state.hardware = Map.of();
+                state.frames.clear();
+                state.sequence = 0;
+                state.topology++;
+                state.lastFrame = state.level.getGameTime();
+                PacketDistributor.sendToPlayer(state.player,state.packet());
+            }
+        }
+        var owners = new ArrayList<>(SESSIONS.values());
+        for (State a : owners) for (State b : owners) {
+            if (a == b || a.conductor() || b.conductor() || a.level != b.level || Collections.disjoint(a.bodies,b.bodies)) continue;
+            for (var conflict : List.of(a,b)) {
+                if (conflict.cab != null) SUPPRESSED_SEATS.put(conflict.player.getUUID(),conflict.cab.seat);
+                stop(conflict.player,true);
+            }
+        }
         for (ServerPlayer player : event.getServer().getPlayerList().getPlayers()) pollSeat(player);
         for (State state : new ArrayList<>(SESSIONS.values())) {
             if (!valid(state) || state.level.getGameTime() - state.lastFrame > TIMEOUT) {
@@ -176,7 +266,7 @@ public final class ControlSessions {
                     state.repeatTicks = 0;
                 }
                 state.ticks++;
-                if (state.cab != null && (state.hudDirty || state.ticks % 5 == 0)) sendCab(state);
+                if (state.cab != null && (state.hudDirty || state.ticks % 2 == 0)) sendCab(state);
                 if (state.cab != null && state.ticks % 2 == 0)
                     com.shanhaii.dashpanels.reverser.content.TrainControlMonitor.sendCabDynamics(state.player, state.cab, state.level);
             } catch (RuntimeException failure) {
@@ -190,8 +280,9 @@ public final class ControlSessions {
         try {
             return state.player.isAlive() && !state.player.isSpectator()
                     && state.player.serverLevel() == state.level
+                    && (state.cab == null || state.seatIndex == seatIndex(state.player))
                     && (state.cab == null ? SableDashpanelsAccess.isWithinInteractionRange(state.player, state.anchor)
-                        : state.cab.seat.equals(CabBindings.occupiedSeat(state.player))
+                        : state.cab.seat.equals(state.conductor() ? crewAnchor(state.player) : CabBindings.occupiedSeat(state.player))
                         && CabBindings.get(state.level).at(state.cab.seat) == state.cab
                         && sameBody(state, state.cab.seat))
                     && SableDashpanelsAccess.findBlockEntity(state.level, state.anchor) instanceof AbstractPanelBlockEntity panel
@@ -233,9 +324,65 @@ public final class ControlSessions {
                 : state.cab.panels.stream().anyMatch(p -> p.pos().equals(panel.getBlockPos()));
     }
 
+    public static BlockPos crewAnchor(ServerPlayer player) {
+        var seat = player.getVehicle();
+        if (seatIndex(player) <= 0 || seat == null || !seat.getClass().getName().equals(
+                "moe.plushie.armourers_workshop.core.entity.SeatEntity")) return null;
+        try {
+            return (BlockPos)seat.getClass().getMethod("getBlockPos").invoke(seat);
+        } catch (ReflectiveOperationException ignored) { return null; }
+    }
+
+    private static boolean doorAllowed(State state, Module module) {
+        var handle = DoorControls.handle(module);
+        if (handle == null) return false;
+        int bit = switch (handle) {
+            case LEFT_OPEN, LEFT_CLOSE -> 1;
+            case RIGHT_OPEN, RIGHT_CLOSE -> 2;
+        };
+        return (state.doorSides & bit) != 0;
+    }
+
+    private static int seatIndex(ServerPlayer player) {
+        var seat = player.getVehicle();
+        return seat == null ? 0 : seat.getPersistentData().getInt("OmiyaSeatIndex");
+    }
+
+    private static boolean refreshTopology(State state) {
+        var body = bodyAt(state.level,state.anchor);
+        if (body == null) return false;
+        var members = new HashSet<UUID>();
+        members.add(state.body);
+        for (var car : TrainDynamicsSampler.connectedBodies(state.level,body)) members.add(car.getUniqueId());
+        var wires = state.desk == null ? Set.<String>of() : state.desk.trainlineCars;
+        for (String key : wires) if (key.startsWith("body:")) {
+            try { members.add(UUID.fromString(key.substring(5))); }
+            catch (IllegalArgumentException ignored) { /* legacy non-UUID key */ }
+        }
+        boolean changed = !members.equals(state.bodies) || !wires.equals(state.wires);
+        state.bodies = members;
+        state.wires = Set.copyOf(wires);
+        return changed;
+    }
+
+    private static boolean claim(State state) {
+        refreshTopology(state);
+        for (var other : SESSIONS.values()) {
+            if (state.conductor() || other.conductor() || other.player == state.player || other.level != state.level || !valid(other)) continue;
+            if (!Collections.disjoint(state.bodies,other.bodies)) {
+                if (state.level.getGameTime()%20 == 0)
+                    state.player.displayClientMessage(Component.literal("编组驾驶席已占用"),true);
+                return false;
+            }
+        }
+        return true;
+    }
+
     /** Called from the server tick; exposed for integration tests using real seat entities. */
     public static void pollSeat(ServerPlayer player) {
         BlockPos seat = CabBindings.occupiedSeat(player);
+        boolean conductor = seat == null;
+        if (conductor) seat = crewAnchor(player);
         UUID id = player.getUUID();
         State current = SESSIONS.get(id);
         if (current != null && current.cab != null) {
@@ -248,8 +395,7 @@ public final class ControlSessions {
         var cab = CabBindings.get(player.serverLevel()).at(seat);
         if (cab == null || cab.panels.isEmpty()) return;
         ServerSubLevel body = bodyAt(player.serverLevel(), seat); if (body == null) return;
-        for (State other : SESSIONS.values()) if (other.player != player && other.level == player.serverLevel()
-                && other.body.equals(body.getUniqueId()) && valid(other)) return;
+
         AbstractPanelBlockEntity panel = null;
         for (var ref : cab.panels) if (bodyAt(player.serverLevel(), ref.pos()) == body
                 && SableDashpanelsAccess.findBlockEntity(player.level(), ref.pos()) instanceof AbstractPanelBlockEntity p
@@ -257,15 +403,44 @@ public final class ControlSessions {
         if (panel == null) return;
         stop(player, false);
         State state = new State(player, panel.getBlockPos(), body.getUniqueId(), facingOf(panel)); state.cab = cab;
+        state.seatIndex = seatIndex(player);
+        if (state.seatIndex > 0 && state.level.getBlockEntity(seat) != null) {
+            var mounts = state.level.getBlockEntity(seat).saveWithFullMetadata(state.level.registryAccess()).getCompound("OmiyaAssemblyMounts");
+            if (conductor) {
+                if (state.seatIndex != mounts.getInt("ConductorSeat")) return;
+                state.end = 2;
+                state.doorSides = mounts.contains("ConductorSides") ? mounts.getInt("ConductorSides") & 3 : 3;
+            } else state.end = mounts.getInt("RearDriverSeat") == state.seatIndex ? -1 : 1;
+        }
+        if (conductor && !state.conductor()) return;
+        for (var bound : panels(state)) for (var module : bound.getModules().values())
+            if (module instanceof TrainControlModule controller) state.desk = controller;
+        if (!claim(state)) return;
+        if (!state.conductor() && state.desk != null) {
+            var desk = state.desk;
+            if (desk.rearActive != (state.end < 0)) {
+                if (desk.automatic() || body.latestLinearVelocity.length() > .05
+                        || !desk.driverReleased && PhysicalTraction.pressures(body).bc() < 10) {
+                    if (state.level.getGameTime()%20 == 0)
+                        player.displayClientMessage(Component.literal("换端需停稳、关自动并保持制动"),true);
+                    return;
+                }
+                desk.rearActive = state.end < 0;
+                cab.drivingEnd(desk.rearActive);
+                desk.observedSignal = null;
+                CouplingPanels.sync(desk);
+            }
+            desk.driverReleased=false;
+        }
         SESSIONS.put(player.getUUID(), state);
-        PacketDistributor.sendToPlayer(player, new ControlPackets.Session(true, state.anchor, true)); sendCab(state);
+        PacketDistributor.sendToPlayer(player, state.packet()); sendCab(state);
     }
 
     public static boolean isActiveSource(Module module) {
         if(com.shanhaii.omiyadashpanels.operations.AutomaticDriving.owns(module))return true;
         if (!(com.shanhaii.dashpanels.reverser.content.CouplingPanels.root(module) instanceof ServerLevel level)) return true;
         var body = bodyAt(level, module.getParentPos()); if (body == null) return true;
-        for (State state : SESSIONS.values()) if (state.level == level && state.body.equals(body.getUniqueId()) && valid(state))
+        for (State state : SESSIONS.values()) if (!state.conductor() && state.level == level && state.body.equals(body.getUniqueId()) && valid(state))
             return allowsPanel(state, module.parentBlockEntity);
         // A configured vehicle has no active driving end while nobody owns its seat.
         return CabBindings.get(level).all().stream().noneMatch(c -> bodyAt(level, c.seat) == body);
@@ -311,6 +486,7 @@ public final class ControlSessions {
             for (var entry : hudModules(state, ref, panel)) {
                 if (rows.size() >= CabBindings.MAX_WIDGETS - 7) break panels;
                 Module module = entry.module;
+                if (state.conductor() && !doorAllowed(state,module)) continue;
                 String key = entry.key;
                 String legacy = entry.legacy;
                 if(state.cab.layout.containsKey(legacy)) {
@@ -366,19 +542,19 @@ public final class ControlSessions {
     }
     public static void selectService(ServerPlayer player,CabPackets.SelectService packet){
         var state=SESSIONS.get(player.getUUID());
-        if(state==null||state.cab==null||!state.cab.id.equals(packet.cab())||!valid(state))return;
+        if(state==null||state.conductor()||state.cab==null||!state.cab.id.equals(packet.cab())||!valid(state))return;
         com.shanhaii.omiyadashpanels.operations.CabNavigation.selectService(state.level,state.cab,packet.service());
         sendCab(state);
     }
     public static void selectParking(ServerPlayer player,CabPackets.SelectParking packet){
         var state=SESSIONS.get(player.getUUID());
-        if(state==null||state.cab==null||!state.cab.id.equals(packet.cab())||!valid(state))return;
+        if(state==null||state.conductor()||state.cab==null||!state.cab.id.equals(packet.cab())||!valid(state))return;
         cabRows(state); // Revalidate the current path before accepting a client-selected marker.
         if(com.shanhaii.omiyadashpanels.operations.CabNavigation.choose(state.level,state.cab.id,packet.marker()))sendCab(state);
     }
     public static void saveLayout(ServerPlayer player, CabPackets.Layout packet) {
         State state = SESSIONS.get(player.getUUID());
-        if (state == null || state.cab == null || !state.cab.id.equals(packet.cab()) || !valid(state) || !player.mayBuild()) return;
+        if (state == null || state.conductor() || state.cab == null || !state.cab.id.equals(packet.cab()) || !valid(state) || !player.mayBuild()) return;
         Set<String> live=new HashSet<>();cabRows(state).forEach(row->live.add(row.key()));
         Set<String> allowed = new HashSet<>(state.cab.layout.keySet());allowed.addAll(state.cab.personalLayouts.getOrDefault(player.getUUID(),Map.of()).keySet());allowed.addAll(live);
         if(packet.shared() && (!state.cab.canEditShared(player)||packet.expectedRevision()!=state.cab.layoutRevision)) {sendCab(state);return;}
@@ -407,7 +583,8 @@ public final class ControlSessions {
         for (AbstractPanelBlockEntity panel : panels(state)) {
             boolean changed = false;
             for (Module module : panel.getModules().values()) {
-                if (com.shanhaii.dashpanels.reverser.content.TrainControlNetwork.locked(module)) continue;
+                if (state.conductor() && !doorAllowed(state,module)) continue;
+                if (TrainControlNetwork.locked(module)) continue;
                 Target target = new Target(panel.getBlockPos(), module.getName());
                 seen.add(target);
                 state.modules.put(target, module);
@@ -432,6 +609,17 @@ public final class ControlSessions {
                 INVOCATION.set(new Invocation(state.player, panel.getBlockPos()));
                 try {
                     Object before = com.shanhaii.dashpanels.reverser.content.CouplingControls.read(module);
+                    if (state.desk != null && state.desk.automatic() && !values.isEmpty()
+                            && (PhysicalTraction.throttle(module) || module instanceof ReverserControllerModule
+                            || module instanceof KeyedReverserModule)) continue;
+                    if (state.desk != null && state.desk.confirmDirection && !values.isEmpty()) {
+                        if (PhysicalTraction.throttle(module) && !values.containsKey("decrease")) continue;
+                        if ((module instanceof ReverserControllerModule || module instanceof KeyedReverserModule)
+                                && !repeat && previous.isEmpty()
+                                && TrainControlNetwork.view(state.level,state.desk).controllable().stream()
+                                    .filter(PhysicalTraction::throttle).allMatch(m->PhysicalTraction.request(m)==0))
+                            state.desk.confirmDirection = false;
+                    }
                     ControlAdapters.apply(module, state.player, values, previous, repeat);
                     if (!java.util.Objects.equals(before, com.shanhaii.dashpanels.reverser.content.CouplingControls.read(module))) {
                         state.hudDirty = true;
@@ -487,7 +675,7 @@ public final class ControlSessions {
     /** GUI polling remains authorized only while the same validated seat session owns this panel. */
     public static boolean authorizesPanel(ServerPlayer player, Module module) {
         State state=SESSIONS.get(player.getUUID());
-        return state!=null && state.cab!=null && module.parentBlockEntity!=null && valid(state)
+        return state!=null && !state.conductor() && state.player==player && state.cab!=null && module.parentBlockEntity!=null && valid(state)
                 && sameBody(state,module.getParentPos()) && allowsPanel(state,module.parentBlockEntity);
     }
 
@@ -513,8 +701,22 @@ public final class ControlSessions {
     }
 
     private static void stop(ServerPlayer player, boolean notify) {
-        State old = SESSIONS.remove(player.getUUID());
-        if (old == null) return;
+        State old = SESSIONS.get(player.getUUID());
+        if (old == null || old.player != player) return;
+        SESSIONS.remove(player.getUUID());
+        if (!old.conductor() && old.desk != null) {
+            var desk = old.desk;
+            var run = desk.allowUnattended && desk.automatic() ? CabNavigation.matchingRun(old.level,desk) : null;
+            boolean autonomous = run != null && !run.paused && !Set.of("FAULT","COMPLETE","CANCELLED","EMERGENCY").contains(run.state);
+            desk.driverReleased = !autonomous;
+            if (!autonomous) {
+                for (var panel : panels(old)) for (var module : panel.getModules().values()) {
+                    if (PhysicalTraction.throttle(module)) CouplingControls.command(module,0);
+                    if (module instanceof BlackSwitchModule && "自动驾驶".equals(module.getName()))
+                        CouplingControls.command(module,false);
+                }
+            }
+        }
         try {
             apply(old, true, false);
         } catch (RuntimeException failure) {

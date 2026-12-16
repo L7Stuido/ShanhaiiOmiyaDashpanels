@@ -5,7 +5,14 @@ import net.minecraft.network.RegistryFriendlyByteBuf;
 
 /** SI units at the physics boundary; GUI uses kW, kN and km/h. */
 public record TractionSettings(Mode mode, double powerKW, double forceKN, double brakeKN,
-        double maxKmh, double responseSeconds, double adhesion, double maxAcceleration, int sound) {
+        double maxKmh, double responseSeconds, double adhesion, double maxAcceleration, int sound, boolean steam) {
+    public TractionSettings(Mode mode,double powerKW,double forceKN,double brakeKN,double maxKmh,
+                            double responseSeconds,double adhesion,double maxAcceleration,int sound){
+        this(mode,powerKW,forceKN,brakeKN,maxKmh,responseSeconds,adhesion,maxAcceleration,sound,false);
+    }
+    public TractionSettings withSteam(boolean enabled){
+        return new TractionSettings(mode,powerKW,forceKN,brakeKN,maxKmh,responseSeconds,adhesion,maxAcceleration,sound,enabled);
+    }
     public enum Mode {
         FULL("full","全面模拟","总控接管牵引与制动；功率、牵引力和挡位限速生效"),
         HALF("half","半模拟","原生应力驱动；总控只接管 BC 平滑制动；总控功率和限速不生效"),
@@ -26,7 +33,7 @@ public record TractionSettings(Mode mode, double powerKW, double forceKN, double
     }
     public boolean enabled(){return mode!=Mode.NONE;}
     public boolean full(){return mode==Mode.FULL;}
-    public TractionSettings withMode(Mode value){return new TractionSettings(value,powerKW,forceKN,brakeKN,maxKmh,responseSeconds,adhesion,maxAcceleration,sound);}
+    public TractionSettings withMode(Mode value){return new TractionSettings(value,powerKW,forceKN,brakeKN,maxKmh,responseSeconds,adhesion,maxAcceleration,sound,steam);}
     public static final String[] PROFILES = {"ef63", "series189", "keikyu_gto", "hxd1b", "diesel", "silent"};
     public static final TractionSettings DEFAULT = new TractionSettings(false,6400,300,180,160,2.5,.24,3);
     public boolean valid() {
@@ -44,6 +51,6 @@ public record TractionSettings(Mode mode, double powerKW, double forceKN, double
         n.getDouble("force"),n.getDouble("brake"),n.getDouble("speed"),n.getDouble("response"),n.getDouble("adhesion"),
         n.contains("acceleration",6)?n.getDouble("acceleration"):.8,n.getInt("sound"));return s.valid()?s:DEFAULT;}
     public void write(RegistryFriendlyByteBuf b){b.writeEnum(mode);b.writeDouble(powerKW);b.writeDouble(forceKN);b.writeDouble(brakeKN);
-        b.writeDouble(maxKmh);b.writeDouble(responseSeconds);b.writeDouble(adhesion);b.writeDouble(maxAcceleration);b.writeVarInt(sound);}
-    public static TractionSettings read(RegistryFriendlyByteBuf b){return new TractionSettings(b.readEnum(Mode.class),b.readDouble(),b.readDouble(),b.readDouble(),b.readDouble(),b.readDouble(),b.readDouble(),b.readDouble(),b.readVarInt());}
+        b.writeDouble(maxKmh);b.writeDouble(responseSeconds);b.writeDouble(adhesion);b.writeDouble(maxAcceleration);b.writeVarInt(sound);b.writeBoolean(steam);}
+    public static TractionSettings read(RegistryFriendlyByteBuf b){return new TractionSettings(b.readEnum(Mode.class),b.readDouble(),b.readDouble(),b.readDouble(),b.readDouble(),b.readDouble(),b.readDouble(),b.readDouble(),b.readVarInt(),b.readBoolean());}
 }

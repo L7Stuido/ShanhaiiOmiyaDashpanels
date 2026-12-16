@@ -59,7 +59,15 @@ public final class CabTelemetry {
                 case KEY -> controlLabel("keyed_reverser", position, present, ready, state);
                 case TRAIN_VALVE -> controlLabel("multivalve", position, present, ready, state);
                 case ENGINE_VALVE -> controlLabel("singlevalve", position, present, ready, state);
-                case LEVER -> Component.literal(position + " 档");
+                case LEVER -> {
+                    var channel = data.definition.channels.isEmpty() ? "" : data.definition.channels.getFirst().name;
+                    double lever = data.value(module,0);
+                    yield switch (channel) {
+                        case "STEAM_REGULATOR" -> Component.literal(Math.round(100*lever) + "%");
+                        case "STEAM_REVERSER" -> Component.literal(Math.round(200*lever-100) + "%");
+                        default -> Component.literal(position + " 档");
+                    };
+                }
                 case BUTTON -> Component.literal(active ? "按下" : "松开");
                 case SWITCH -> Component.literal(active ? "开" : "关");
                 default -> Component.empty();
@@ -106,7 +114,20 @@ public final class CabTelemetry {
             if (module instanceof KeyedReverserModule) angle = first * 45;
             if (module instanceof BlackSwitchModule) angle = first * 90;
             if (module instanceof ReverserControllerModule) angle = first > 0 ? 55 : -55;
-            if (module instanceof TrainControlModule controller) detail = controller.status();
+            if (module instanceof TrainControlModule controller) {
+                detail = controller.status();
+                if (controller.traction().steam() && controller.traction().full()) {
+                    var steam = controller.steam;
+                    state = Component.literal(steam.mode());
+                    for (String field : List.of("SPEED", "MR", "BP", "BC", "IBC", "BOILER", "WATER", "FIRE")) {
+                        double value = steam.reading("STEAM_" + field);
+                        boolean ratio = field.equals("WATER") || field.equals("FIRE");
+                        String unit = ratio ? "%" : field.equals("SPEED") ? "km/h" : "kPa";
+                        readings.add(new Reading("CAB_" + field, Math.round(ratio ? value*100 : value),
+                                unit, 0, ratio ? 100 : 2500));
+                    }
+                }
+            }
             // Zero also occurs in older snapshots and editor samples. Reserve it for the authored color.
             if (module instanceof RoundLightModule lamp) detail = 1 + lamp.lightColor().getId();
             if (module instanceof RedRotorLightModule lamp) detail = 1 + lamp.lightColor().getId();

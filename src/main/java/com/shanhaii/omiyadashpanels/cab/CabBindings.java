@@ -35,6 +35,13 @@ public final class CabBindings extends SavedData {
         public final BlockPos seat;
         public UUID body;
         public Direction forward;
+        private Direction normal;
+        public void drivingEnd(boolean rear) {
+            if (normal == null) normal = forward;
+            if (normal != null) forward = rear ? normal.getOpposite() : normal;
+            if (!rear) normal = null;
+        }
+        public Direction savedDirection() { return normal == null ? forward : normal; }
         public final List<Panel> panels = new ArrayList<>();
         public final Map<String, Widget> layout = new LinkedHashMap<>();
         public final Map<UUID, Map<String, Widget>> personalLayouts = new LinkedHashMap<>();
@@ -238,7 +245,7 @@ public final class CabBindings extends SavedData {
         for (Cab cab : cabs.values()) {
             CompoundTag n = new CompoundTag(); n.putUUID("id", cab.id); n.putLong("seat", cab.seat.asLong());
             if (cab.body != null) n.putUUID("body", cab.body);
-            if(cab.forward!=null)n.putString("forward",cab.forward.getName());
+            if(cab.forward!=null)n.putString("forward",cab.savedDirection().getName());
             ListTag panels = new ListTag(); for (Panel p : cab.panels) {
                 CompoundTag v = new CompoundTag(); v.putUUID("id", p.id); v.putLong("pos", p.pos.asLong()); panels.add(v);
             }

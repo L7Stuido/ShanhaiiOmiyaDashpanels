@@ -186,6 +186,7 @@ public final class AirBrakeNetwork {
             else updateCylinders(component);
             updateLeadPneumaticAudio(audioIntents, charged);
             for (final AirBrakeBlockEntity node : component) {
+                if (!leaking) node.refreshSteamBrake(gameTime);
                 node.markOutputChangedIfNeeded();
                 if (gameTime % 4 == 0) node.sync();
                 else node.setChanged();

@@ -74,6 +74,11 @@ public final class ControlAdapters {
             return;
         }
         if (module instanceof com.shanhaii.omiyadashpanels.instrument.Instruments.Control custom) {
+            int increment=direction(now);
+            if (!repeat && direction(old)==increment) increment=0;
+            boolean momentary=custom.instrument().definition.template == com.shanhaii.omiyadashpanels.instrument.Instrument.Template.BUTTON;
+            boolean held=momentary ? down(now,"press") : edge(now,old,"press");
+            if(com.shanhaii.dashpanels.reverser.traction.SteamDrive.input(custom,player,increment,held,false))return;
             if (custom.lever()) {
                 int next = position(now, old, repeat, custom.position(), 0, custom.instrument().steps.length - 1, 1);
                 if (next != custom.position()) custom.change(0, next);

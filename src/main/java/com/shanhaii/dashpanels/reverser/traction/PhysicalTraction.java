@@ -136,6 +136,7 @@ public final class PhysicalTraction {
         if(changedNumber)TrainControlNetwork.assignTrainNumber(source,parameters.trainNumber(),parameters.noTrainNumber());
     }
     public static Integer reverserSign(TrainControlModule source, List<Module> modules) {
+        if(source.traction().steam() && source.traction().full())return source.steam.direction();
         var reverser = unique(modules, m -> m instanceof KeyedReverserModule || m instanceof ReverserControllerModule,
                 source.autoReverser.get());
         Object state = CouplingControls.read(reverser);

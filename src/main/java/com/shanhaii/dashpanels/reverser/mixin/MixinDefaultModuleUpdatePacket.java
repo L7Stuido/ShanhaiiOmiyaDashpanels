@@ -36,6 +36,10 @@ public abstract class MixinDefaultModuleUpdatePacket {
             return;
         }
 
+        if (!com.shanhaii.omiyadashpanels.controls.ControlSessions.canOperate(context.player(), panel.getModule(packet.moduleName()))) {
+            ci.cancel();
+            return;
+        }
         if (com.shanhaii.dashpanels.reverser.content.TrainControlNetwork.locked(panel.getModule(packet.moduleName()))
                 && !com.shanhaii.dashpanels.reverser.content.TrainControlNetwork.standbyValvePreparation(panel.getModule(packet.moduleName()), packet.tag())) {
             if (panel.getUpdatePacket() != null) context.player().connection.send(panel.getUpdatePacket());

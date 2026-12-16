@@ -14,7 +14,7 @@ import java.util.*;
 /** A tick-local snapshot. Electrical reach enables motors. Mechanical reach determines inertia. */
 final class ManualConsist {
     record Car(ServerSubLevel body, CarPerformance profile, List<PhysicsBogeyBlockEntity> bogeys,
-               int motors, boolean emergency, double mass) {}
+               int motors, boolean emergency, double mass, List<AirBrakeBlockEntity> brakes) {}
 
     // The 101 pivot bodies move with the frame but are absent from its block mass tracker.
     // Measured on the 3M5T and 6M4T fixtures: 0.93 of the requested level-track acceleration.
@@ -38,6 +38,15 @@ final class ManualConsist {
         return result;
     }
 
+    // Simurail counts front/rear contact points even for a three-wheelset model.
+    // OSP's driver group represents the complete coupled set of driving wheels.
+    static boolean motor(PhysicsBogeyBlockEntity bogey, TractionSettings settings) {
+        if (bogey.isUnpowered()) return false;
+        if (!settings.steam() || !settings.full()) return true;
+        var type = bogey.getOptions().type;
+        return type != null && type.extra() != null && "driver".equals(type.extra().getString("bbmodel_steam"));
+    }
+
     static ManualConsist sample(ServerLevel level, TrainControlModule desk, ServerSubLevel seed,
                                  Map<ServerSubLevel, CarPerformance> profiles) {
         if (!profiles.containsKey(seed) || !desk.traction().full()) return null;
@@ -54,11 +63,16 @@ final class ManualConsist {
                 continue;
             }
             var bogeys = new ArrayList<PhysicsBogeyBlockEntity>();
+            var brakes = new ArrayList<AirBrakeBlockEntity>();
             boolean urgent = false;
             for (var holder : body.getPlot().getLoadedChunks()) for (var be : holder.getChunk().getBlockEntities().values()) {
                 if (be.isRemoved()) continue;
                 if (be instanceof PhysicsBogeyBlockEntity b && b.getOptions().enabled) bogeys.add(b);
                 if (be instanceof AirBrakeBlockEntity air) {
+                    if (desk.traction().steam()) {
+                        brakes.add(air);
+                        if (!desk.automatic()) air.releaseSteamBrake();
+                    }
                     if (!desk.automatic() && desk.trainlineCars.contains("body:" + body.getUniqueId()))
                         air.manualTrain(level.getGameTime());
                     if (air.isEmergency()) urgent = true;
@@ -66,9 +80,9 @@ final class ManualConsist {
             }
             int motors = 0;
             if (profile.powerKW() > 0 && desk.trainlineCars.contains("body:" + body.getUniqueId())) {
-                for (var bogey : bogeys) if (!bogey.isUnpowered()) motors++;
+                for (var bogey : bogeys) if (motor(bogey,desk.traction())) motors++;
             }
-            consist.cars.add(new Car(body, profile, bogeys, motors, urgent, mass));
+            consist.cars.add(new Car(body, profile, bogeys, motors, urgent, mass, brakes));
             consist.tonnes += profile.tonnes();
             consist.mass += mass;
             consist.motors += motors;
