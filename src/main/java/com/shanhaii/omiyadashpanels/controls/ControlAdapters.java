@@ -40,6 +40,7 @@ public final class ControlAdapters {
         ControlAdapter adapter = custom(module);
         if (adapter != null) return List.copyOf(adapter.actions(module));
         if (module instanceof TrainControlModule) return List.of("open_gui");
+        if (module instanceof BlackSwitchModule) return List.of("press", "close");
         if (module instanceof ReverserControllerModule) return List.of("up", "down", "press");
         if (module instanceof JoystickModule) return List.of("left", "right", "up", "down", "press");
         // Schema must exist before saved button-count config is loaded.
@@ -163,6 +164,9 @@ public final class ControlAdapters {
             }
         } else if (module instanceof EOTControllerModule && edge(now, old, "press")) {
             module.onUse(new ModuleHitResult(new Vec3(2.5 / 16, 0, 1.0 / 16)), player.level(), player);
+        } else if (module instanceof BlackSwitchModule toggle && down(now, "close")) {
+            // One key can close both sides, including a side that was already closed.
+            if (edge(now, old, "close") && toggle.getAnalog() != 0) toggle.onUse(player.level(), player);
         } else if (module instanceof BlackSwitchModule && edge(now, old, "press")) {
             module.onUse(player.level(), player);
         } else if (module instanceof IInput && edge(now, old, "press")) {
@@ -198,6 +202,13 @@ public final class ControlAdapters {
     }
     private static void update(IExternalUpdatable module, ServerPlayer player, CompoundTag tag) {
         module.update(player, tag, player.level().registryAccess());
+        if (module instanceof com.shanhaii.omiyadashpanels.instrument.Fitted && module instanceof Module fitted) {
+            var panel = fitted.parentBlockEntity;
+            if (panel != null) {
+                var network = panel.getOrCreate();
+                if (network != null) panel.networkUpdate(network);
+            }
+        }
     }
     private static int direction(Map<String, Float> values) {
         return Integer.compare(down(values, "increase") ? 1 : 0, down(values, "decrease") ? 1 : 0);

@@ -30,7 +30,13 @@ public class CabHudEditor extends Screen {
 
     public CabHudEditor() {
         super(Component.literal("驾驶席 HUD 布局"));
-        if(personal.isEmpty()){int i=0;for(var row:CabHud.data.rows())personal.put(row.key(),CabHud.defaultWidget(i++,row.key()));}
+        if (personal.isEmpty()) defaults();
+    }
+    private void defaults() {
+        layout.clear();
+        if (DrivingHud.applies(CabHud.data.rows())) return;
+        int index = 0;
+        for (var row : CabHud.data.rows()) layout.put(row.key(), CabHud.defaultWidget(index++,row.key()));
     }
     private static Component t(String text) { return Component.literal(text); }
     private Button button(String label, int x, int y, int w, Runnable action) {
@@ -53,7 +59,7 @@ public class CabHudEditor extends Screen {
             shared = !shared; layout = shared ? common : personal; propertyScroll=0; rebuildWidgets();
         }).active = CabHud.data.canEditShared();
         button(snap ? "吸附 4px" : "自由拖动",toolbarX+86,toolbarY,76,()->{snap=!snap;rebuildWidgets();});
-        button("默认排布",toolbarX+166,toolbarY,70,()->{layout.clear();int i=0;for(var row:CabHud.data.rows())layout.put(row.key(),CabHud.defaultWidget(i++,row.key()));rebuildWidgets();});
+        button("默认排布",toolbarX+166,toolbarY,70,()->{defaults();selected=null;rebuildWidgets();});
         button("清理失效占位",6,contentTop+18,left-12,()->{layout.keySet().removeIf(this::stale);selected=null;dragging=false;propertyScroll=0;rebuildWidgets();})
                 .active=layout.keySet().stream().anyMatch(this::stale);
         rowTop+=24;

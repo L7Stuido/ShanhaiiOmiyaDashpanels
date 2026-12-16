@@ -28,12 +28,19 @@ public final class FloatCableNetwork {
     private record Published(FloatSources.Sample sample, long tick) {}
     private static final class State {
         final Map<Long, Map<String, Published>> sourceValues = new HashMap<>();
+        Set<Sink> connected = Set.of();
         final Set<Sink> active = new HashSet<>();
         final Set<Sink> pendingClear = new HashSet<>();
         boolean applying;
     }
 
     private FloatCableNetwork() {}
+
+    /** A wired gauge keeps its cable source even when the source is currently zero. */
+    public static boolean connected(ServerLevel level, BlockPos pos, String channel) {
+        State state = STATES.get(CableNetworkManager.get(level));
+        return state != null && state.connected.contains(new Sink(pos.asLong(),channel));
+    }
 
     /** Installed on CableNetworkManager for RailBrakes' reflective publisher. */
     public static void trySetAnalogAt(Level level, BlockPos source, String channel,
@@ -118,6 +125,7 @@ public final class FloatCableNetwork {
                         sample.value(), sample.unit(), sample.maximum(), reading.sourceChannel)) nextActive.add(sink);
             }
         }
+        state.connected = connected;
         state.pendingClear.addAll(state.active);
         state.pendingClear.addAll(connected);
         state.pendingClear.removeAll(nextActive);
@@ -155,6 +163,7 @@ public final class FloatCableNetwork {
         State state = STATES.get(manager);
         if (state != null) {
             state.sourceValues.clear();
+            state.connected = Set.of();
             state.pendingClear.addAll(state.active);
             state.active.clear();
         }

@@ -29,6 +29,7 @@ public final class WorkshopNetwork {
     public static final int CHUNK = 24 * 1024;
     private static final Map<String, InstrumentPack> library = new HashMap<>();
     private static final Map<UUID, Transfer> uploads = new HashMap<>();
+    private static final Map<UUID, Outgoing> downloads = new HashMap<>();
     private static final Set<UUID> pending = new HashSet<>();
     private static final Map<UUID, Long> fetchAfter = new HashMap<>();
 
@@ -65,10 +66,42 @@ public final class WorkshopNetwork {
         public boolean expired() { return System.nanoTime() - touched > 120_000_000_000L; }
     }
 
+    /** Bound each player's bandwidth per tick while keeping the instruments_1 wire format. */
+    public static final class Outgoing {
+        private static final int CHUNKS_PER_TICK = 8;
+        private final Action action;
+        private final BlockPos pos;
+        private final String key;
+        private final byte[] archive;
+        private int offset;
+
+        public Outgoing(Action action, BlockPos pos, String key, byte[] archive) {
+            this.action = action;
+            this.pos = pos;
+            this.key = key;
+            this.archive = archive;
+        }
+
+        public boolean sendBatch(Consumer<Packet> target) {
+            for (int i = 0; i < CHUNKS_PER_TICK && offset < archive.length; i++) {
+                int end = Math.min(archive.length, offset + CHUNK);
+                target.accept(new Packet(action, pos, key, offset, archive.length,
+                        Arrays.copyOfRange(archive, offset, end)));
+                offset = end;
+            }
+            return offset == archive.length;
+        }
+
+        public int percent() {
+            return (int) (100L * offset / archive.length);
+        }
+    }
+
     public static void send(Action action, BlockPos pos, String key, byte[] bytes, Consumer<Packet> target) {
-        for (int offset = 0; offset < bytes.length; offset += CHUNK)
-            target.accept(new Packet(action, pos, key, offset, bytes.length,
-                    Arrays.copyOfRange(bytes, offset, Math.min(bytes.length, offset + CHUNK))));
+        var outgoing = new Outgoing(action, pos, key, bytes);
+        while (!outgoing.sendBatch(target)) {
+            // Synchronous API for callers outside the tick-driven upload and download queues.
+        }
     }
 
     public static void register(IEventBus bus) {
@@ -91,12 +124,20 @@ public final class WorkshopNetwork {
         });
         events.addListener((PlayerEvent.PlayerLoggedOutEvent e) -> {
             uploads.remove(e.getEntity().getUUID());
+            downloads.remove(e.getEntity().getUUID());
             fetchAfter.remove(e.getEntity().getUUID());
         });
-        events.addListener((ServerTickEvent.Post e) -> uploads.values().removeIf(Transfer::expired));
+        events.addListener((ServerTickEvent.Post e) -> {
+            uploads.values().removeIf(Transfer::expired);
+            downloads.entrySet().removeIf(entry -> {
+                var player = e.getServer().getPlayerList().getPlayer(entry.getKey());
+                return player == null || entry.getValue().sendBatch(part -> PacketDistributor.sendToPlayer(player, part));
+            });
+        });
         events.addListener((ServerStoppedEvent e) -> {
             library.clear();
             uploads.clear();
+            downloads.clear();
             pending.clear();
             fetchAfter.clear();
         });
@@ -137,10 +178,10 @@ public final class WorkshopNetwork {
         try {
             if (p.action == Action.FETCH) {
                 var pack = library.get(p.key);
-                if (pack == null || server.getTickCount() < fetchAfter.getOrDefault(user, 0L)) return;
+                if (pack == null || downloads.containsKey(user) || server.getTickCount() < fetchAfter.getOrDefault(user, 0L)) return;
                 fetchAfter.put(user, server.getTickCount() + 3L);
-                send(Action.DOWNLOAD, BlockPos.ZERO, p.key, InstrumentPack.encode("sync", List.of(pack)),
-                        part -> PacketDistributor.sendToPlayer(player, part));
+                downloads.put(user, new Outgoing(Action.DOWNLOAD, BlockPos.ZERO, p.key,
+                        InstrumentPack.encode("sync", List.of(pack))));
                 return;
             }
             if (!atTable(player, p.pos)) return;

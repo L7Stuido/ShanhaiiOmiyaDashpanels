@@ -32,6 +32,11 @@ public final class PhysicalTraction {
     private PhysicalTraction(){}
     public static Status status(TrainControlModule c){return STATUS.getOrDefault(c,Status.EMPTY);}
     static void status(TrainControlModule c,Status s){STATUS.put(c,s);}
+
+    /** Train Lighting reads this once per gauge refresh, independently of render passes. */
+    public static double instrumentSpeedKmh(TrainControlModule master) {
+        return master.meters.speed();
+    }
     public static void tick(ServerLevel level){
         var live=CouplingPanels.loaded(level).stream().flatMap(p->p.getModules().values().stream()).filter(m->m instanceof TrainControlModule).toList();
         STATUS.keySet().removeIf(c->CouplingPanels.root(c)==level&&!live.contains(c));

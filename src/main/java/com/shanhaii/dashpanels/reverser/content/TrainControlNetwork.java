@@ -373,6 +373,7 @@ public final class TrainControlNetwork {
             var travelForward = armed ? PhysicalTraction.worldForward(sourceController) : null;
             if (travelForward != null && travelSign != 0) travelForward.mul(travelSign);
             var trailerAxes=new IdentityHashMap<Module,Vector3d>();
+            var trailerPanels = new IdentityHashMap<Vehicle, Collection<List<Module>>>();
             Map<String,Vector3d> headings=Map.of();
             if(travelSign!=0 && sources.keySet().stream().anyMatch(k->k.startsWith("door:"))){
                 for(var car:allCars)for(var desk:car.controllers){
@@ -382,14 +383,23 @@ public final class TrainControlNetwork {
                     if(axis==null && doorCommand!=null)axis=doorForward(desk);
                     doorAxes.put(desk,axis);
                 }
-                if(doorCommand!=null)for(var car:allCars)if(car.controllers.isEmpty()){
-                    var panels=car.modules.stream().filter(m->!modeSelectors.contains(m) && DoorControls.handle(m)!=null)
-                            .collect(java.util.stream.Collectors.groupingBy(m->m.parentBlockEntity));
-                    for(var doors:panels.values()){
-                        var axis=DoorControls.wiredForward(level,doors.getFirst(),doors,cables,modeSelectors);
-                        if(axis==null)axis=doorForward(doors.getFirst());
-                        for(var door:doors)trailerAxes.put(door,axis);
+                // A trailer can carry only door panels and jumpers. Resolve both banks
+                // across the whole body when the two handles are on different panels.
+                for (var car : allCars) {
+                    if (!car.controllers.isEmpty()) continue;
+                    var doors = car.modules.stream()
+                            .filter(m -> !modeSelectors.contains(m) && DoorControls.handle(m) != null).toList();
+                    if (doors.isEmpty()) continue;
+                    var panels = doors.stream().collect(java.util.stream.Collectors.groupingBy(m -> m.parentBlockEntity));
+                    var bodyAxis = DoorControls.wiredForward(level, doors.getFirst(), doors, cables, modeSelectors);
+                    for (var panel : panels.values()) {
+                        var axis = panels.size() == 1 ? bodyAxis
+                                : DoorControls.wiredForward(level, panel.getFirst(), panel, cables, modeSelectors);
+                        if (axis == null) axis = bodyAxis;
+                        if (axis == null) axis = doorForward(panel.getFirst());
+                        for (var door : panel) trailerAxes.put(door, axis);
                     }
+                    trailerPanels.put(car, panels.values());
                 }
                 var forward=doorAxes.get(sourceController);
                 if(forward!=null)headings=doorHeadings(graph,vehicles,CouplingPanels.vehicle(sourceController),
@@ -411,16 +421,31 @@ public final class TrainControlNetwork {
                     }
                 }
             }
+            var roomLight = CouplingControls.agreedSource(sources.getOrDefault("name:客室灯",List.of()));
             for (String id : component) {
                 Vehicle vehicle = vehicles.get(id);
                 if (vehicle == null) continue;
-                if(vehicle.controllers.isEmpty() && doorCommand!=null){
-                    var panels=vehicle.modules.stream().filter(m->!modeSelectors.contains(m) && DoorControls.handle(m)!=null)
-                            .collect(java.util.stream.Collectors.groupingBy(m->m.parentBlockEntity));
-                    for(var doors:panels.values()){
-                        int alignment=DoorControls.alignment(headings.get(id),trailerAxes.get(doors.getFirst()));
-                        var roles=doors.stream().map(DoorControls::handle).collect(java.util.stream.Collectors.toSet());
-                        for(var module:doors)applyAutomaticDoor(doorCommand,module,alignment,roles,permissions,nextDriven);
+                if (vehicle.controllers.isEmpty()) {
+                    if (roomSwitch(roomLight)) {
+                        for (var target : vehicle.modules) {
+                            if (!"客室灯".equals(target.getName()) || modeSelectors.contains(target)
+                                    || !roomSwitch(target)) continue;
+                            if (CouplingControls.copyForNetwork(roomLight,target)) {
+                                permissions.put(target,CabOutputAuthority.Access.REMOTE);
+                                nextDriven.add(target);
+                            }
+                        }
+                    }
+                    for (var doors : trailerPanels.getOrDefault(vehicle, List.of())) {
+                        int alignment = DoorControls.alignment(headings.get(id), trailerAxes.get(doors.getFirst()));
+                        if (doorCommand != null) {
+                            var roles = doors.stream().map(DoorControls::handle).collect(java.util.stream.Collectors.toSet());
+                            for (var door : doors)
+                                applyAutomaticDoor(doorCommand, door, alignment, roles, permissions, nextDriven);
+                        } else {
+                            for (var door : doors)
+                                applyManualDoor(sources, door, alignment, permissions, nextDriven);
+                        }
                     }
                     continue;
                 }
@@ -598,6 +623,20 @@ public final class TrainControlNetwork {
             desk.parentBlockEntity.setChanged();
         for(var c:desks)if(c!=desk&&c.protection.copyFrom(protection))c.parentBlockEntity.setChanged();
     }
+    // Always read the active desk, including on the far side of an unpowered trailer.
+    private static void applyManualDoor(Map<String, List<Module>> sources, Module target, int alignment,
+                                        Map<Module, CabOutputAuthority.Access> permissions, Set<Module> driven) {
+        String key = DoorControls.sourceKey(DoorControls.key(target), alignment);
+        var leader = CouplingControls.agreedSource(sources.getOrDefault(key, List.of()));
+        if (leader != null && CouplingControls.copyForNetwork(leader, target)) {
+            permissions.put(target, CabOutputAuthority.Access.REMOTE);
+            driven.add(target);
+        } else {
+            permissions.put(target, CabOutputAuthority.Access.STANDBY);
+            DoorControls.release(target);
+        }
+    }
+
     private static boolean applyAutomaticDoor(DoorControls.AutomaticCommand command,Module module,int alignment,
                                               Set<DoorControls.DoorHandle> roles,Map<Module,CabOutputAuthority.Access> permissions,
                                               Set<Module> driven) {
@@ -609,6 +648,12 @@ public final class TrainControlNetwork {
         }
         permissions.put(module,CabOutputAuthority.Access.STANDBY);DoorControls.release(module);return false;
     }
+    private static boolean roomSwitch(Module module) {
+        return module instanceof BlackSwitchModule || module instanceof SwitchModule
+                || module instanceof Instruments.Control custom
+                && custom.instrument().definition.template == com.shanhaii.omiyadashpanels.instrument.Instrument.Template.SWITCH;
+    }
+
     private static void releaseReceiver(Module target) {
         if (DoorControls.key(target) != null) DoorControls.release(target);
         else CouplingControls.release(target);

@@ -5,7 +5,10 @@ import com.shanhaii.omiyadashpanels.instrument.*;
 import net.minecraft.nbt.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 import java.nio.file.*;
 import java.util.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -56,7 +59,50 @@ class WorkshopPackTest {
     }
 
     @Test void localAndRemoteExportsDeduplicateAndInstallTheReferencedVersion() throws Exception {
-        var pack = samples().getFirst();
+        verifyVehicleExport(samples().getFirst());
+    }
+
+    @Test void fiftyMiBModelSurvivesWorkshopAndVehicleRoundTrips() throws Exception {
+        var source = dir.resolve("limit.bbmodel");
+        var prefix = "{\"elements\":[{}],\"metadata\":\"".getBytes(UTF_8);
+        var suffix = "\"}".getBytes(UTF_8);
+        int size = 52_428_800;
+        try (var out = Files.newOutputStream(source)) {
+            out.write(prefix);
+            byte[] chunk = new byte[64 * 1024];
+            Arrays.fill(chunk, (byte) 'x');
+            for (int left = size - prefix.length - suffix.length; left > 0; left -= chunk.length)
+                out.write(chunk, 0, Math.min(left, chunk.length));
+            out.write(suffix);
+        }
+        var pack = InstrumentPack.create(new Instrument(), InstrumentPack.importModel(source));
+        assertEquals(size, pack.model().length);
+        var archive = InstrumentPack.encode("limit", List.of(pack));
+        var decoded = InstrumentPack.decode(archive).getFirst();
+        assertEquals(pack.hash(), decoded.hash());
+        assertArrayEquals(pack.model(), decoded.model());
+        verifyVehicleExport(decoded);
+    }
+
+    @Test void oneByteOverFiftyMiBRejectedBeforeNormalizationAndDuringUnzip() throws Exception {
+        var data = new byte[52_428_801];
+        var model = "{\"elements\":[{}]}".getBytes(UTF_8);
+        System.arraycopy(model, 0, data, 0, model.length);
+        Arrays.fill(data, model.length, data.length, (byte) ' ');
+        Path source = Files.write(dir.resolve("large.bbmodel"), data);
+        assertThrows(IOException.class, () -> InstrumentPack.importModel(source));
+        assertThrows(IOException.class, () -> InstrumentPack.create(new Instrument(), data));
+        assertThrows(IOException.class, () -> VehiclePack.zip(Map.of("model.bbmodel", data)));
+        var raw = new ByteArrayOutputStream();
+        try (var zip = new ZipOutputStream(raw)) {
+            zip.putNextEntry(new ZipEntry("assets/0/model.BBMODEL"));
+            zip.write(data);
+            zip.closeEntry();
+        }
+        assertThrows(IOException.class, () -> VehiclePack.unzip(raw.toByteArray()));
+    }
+
+    private void verifyVehicleExport(InstrumentPack pack) throws Exception {
         var block = new CompoundTag();
         block.putString(InstrumentPack.KEY,pack.hash());
         block.putString(InstrumentPack.ID,pack.definition().id);
@@ -84,6 +130,7 @@ class WorkshopPackTest {
         assertArrayEquals(local.blueprint(),decoded.blueprint());
         var target = dir.resolve("dest");
         VehiclePackInstaller.installFiles(decoded,target,null);
+        VehiclePackInstaller.installFiles(decoded,target,null); // A repeated import checks the existing model too.
         assertArrayEquals(pack.model(),InstrumentPack.load(target,pack.hash()).model());
     }
 }

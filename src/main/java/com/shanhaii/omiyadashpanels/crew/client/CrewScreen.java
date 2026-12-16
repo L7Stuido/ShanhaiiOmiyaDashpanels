@@ -9,7 +9,8 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.BlockPos;
-import net.minecraft.world.level.block.entity.BlockEntity;
+import com.shanhaii.omiyadashpanels.crew.CabinAnchor;
+import dev.ryanhcode.sable.companion.SableCompanion;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.phys.BlockHitResult;
@@ -44,10 +45,10 @@ public final class CrewScreen extends Screen {
     private static final String[] TABS = {"乘务校准", "车厢路线", "站台客流"};
     private static final String[][] ACTIONS = {{"就坐", "指差", "推柄"}, {"就坐", "按门钮", "探窗"}, {"就坐", "转头", "起身"}};
     private static final int HEADER = 27, FOOTER = 19;
-    private final Path file;
-    private final BlockPos anchor;
-    private final CrewMap map;
-    private final CrewWorld world;
+    private Path file;
+    private BlockPos anchor;
+    private CrewMap map;
+    private CrewWorld world;
     private boolean inWorld;
     private final List<Hit> hits = new ArrayList<>();
     private final Deque<CrewDraft> undo = new ArrayDeque<>(), redo = new ArrayDeque<>();
@@ -94,26 +95,25 @@ public final class CrewScreen extends Screen {
         }
     }
 
-    private static BlockPos modelOrigin(BlockPos pos) {
-        // AW models span many child blocks. Retain one local coordinate system for the whole model.
-        var block = Minecraft.getInstance().level.getBlockEntity(pos);
-        if (block == null || !block.getClass().getName().startsWith("moe.plushie.armourers_workshop.")) return pos;
-        try {
-            if (block.getClass().getMethod("getParent").invoke(block) instanceof BlockEntity parent)
-                return parent.getBlockPos();
-        } catch (ReflectiveOperationException ignored) {
-            // Other Workshop blocks have no parent model.
-        }
-        return pos;
-    }
-
     public CrewScreen(BlockPos pos) throws IOException {
         super(Component.literal("乘务与客流"));
-        anchor = modelOrigin(pos).immutable();
+        selectOrigin(CabinAnchor.resolve(Minecraft.getInstance().level,pos));
+    }
+
+    private void selectOrigin(BlockPos pos) throws IOException {
+        var path = CrewDraft.location(Minecraft.getInstance(),pos);
+        var local = CrewDraft.load(path);
+        if (world != null) {
+            stopDrag();
+            world.stop();
+            undo.clear();
+            redo.clear();
+        }
+        anchor = pos.immutable();
+        file = path;
         map = new CrewMap(anchor);
         world = new CrewWorld(anchor);
-        file = CrewDraft.location(Minecraft.getInstance(), anchor);
-        saved = draft = CrewDraft.load(file);
+        saved = draft = local;
     }
 
     @Override protected void init() {
@@ -121,7 +121,9 @@ public final class CrewScreen extends Screen {
         right = width-Math.clamp(width/4, 96, 174);
         end = height-FOOTER;
         stopDrag();
-        if (!askedCabin && minecraft.player.hasPermissions(2) && CabinPlan.isWorkshop(minecraft.level.getBlockEntity(anchor))) {
+        if (!askedCabin && minecraft.player.hasPermissions(2) &&
+                (CabinPlan.isWorkshop(minecraft.level.getBlockEntity(anchor))
+                        || SableCompanion.INSTANCE.getContaining(minecraft.level,anchor)!=null)) {
             askedCabin = true;
             if (java.nio.file.Files.notExists(file)) requestCabin(false);
         }
@@ -152,8 +154,18 @@ public final class CrewScreen extends Screen {
     }
 
     void receiveCabin(CabinPlan.Snapshot packet) {
-        if (packet.request()!=cabinRequest || !packet.anchor().equals(anchor)) return;
+        if (cabinRequest == 0 || packet.request()!=cabinRequest) return;
         cabinRequest = 0;
+        if (!packet.anchor().equals(anchor)) {
+            if (!CabinAnchor.sameBody(minecraft.level,anchor,packet.anchor())) return;
+            try {
+                selectOrigin(packet.anchor());
+                if (!detecting && !manualRead && java.nio.file.Files.exists(file)) return;
+            } catch (IOException ex) {
+                message("乘务草稿读取失败 · " + ex.getMessage(),true);
+                return;
+            }
+        }
         if (detecting) {
             detecting=false;
             if (!packet.json().startsWith("{")) {

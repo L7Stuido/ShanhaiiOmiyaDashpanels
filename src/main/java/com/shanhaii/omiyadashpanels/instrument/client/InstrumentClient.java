@@ -29,10 +29,15 @@ public final class InstrumentClient {
     private static final Map<String, BbModelDefinition> loaded = new HashMap<>();
     private static final Set<String> failed = new HashSet<>();
     private static final Set<String> loading = new HashSet<>();
-    private static final Map<InstrumentState, InstrumentView> views = new WeakHashMap<>();
+    // DashPanels may reconstruct module instances on each block-entity update.
+    // Keep the visual timeline across these updates, scoped to this installed module.
+    private record Mount(BlockPos pos, UUID module, String hash) {}
+    private static final LinkedHashMap<Mount, InstrumentView> views = new LinkedHashMap<>(128, .75f, true);
+    private static net.minecraft.client.multiplayer.ClientLevel world;
     private static final Map<String, InstrumentView> instruments = new HashMap<>();
     private static int revision;
     private static Transfer transfer;
+    private static Outgoing upload;
     private static long tick, next;
     private static String requested = "";
 
@@ -46,12 +51,20 @@ public final class InstrumentClient {
             missing.clear();
             library.clear();
             transfer = null;
+            upload = null;
             requested = "";
             next = 0;
         });
         NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post e) -> {
             tick++;
-            if (Minecraft.getInstance().player == null || tick < next || missing.isEmpty()) return;
+            if (Minecraft.getInstance().player == null) return;
+            if (upload != null) {
+                boolean complete = upload.sendBatch(PacketDistributor::sendToServer);
+                if (Minecraft.getInstance().screen instanceof WorkshopScreen editor)
+                    editor.status = complete ? "服务器正在安装仪表包…" : "上传仪表包 " + upload.percent() + "%";
+                if (complete) upload = null;
+            }
+            if (tick < next || missing.isEmpty()) return;
             if (transfer != null && !transfer.expired()) return;
             requested = missing.iterator().next();
             PacketDistributor.sendToServer(new Packet(Action.FETCH, BlockPos.ZERO, requested));
@@ -65,6 +78,7 @@ public final class InstrumentClient {
         loading.clear();
         failed.clear();
         views.clear();
+        world = null;
         instruments.clear();
     }
     public static void refresh() {
@@ -116,12 +130,13 @@ public final class InstrumentClient {
         }
     }
     static void publish(BlockPos pos, Collection<InstrumentPack> packs, boolean issue) throws IOException {
+        if (upload != null) throw new IOException("仪表包正在上传");
         var bytes = InstrumentPack.encode("workshop", packs);
         InstrumentPack.install(GAME, List.copyOf(packs));
         packs.forEach(p -> library.put(p.hash(), p));
         String key = issue ? packs.iterator().next().hash() : "";
         if (issue && server.contains(key)) PacketDistributor.sendToServer(new Packet(Action.ISSUE, pos, key));
-        else WorkshopNetwork.send(Action.INSTALL, pos, key, bytes, PacketDistributor::sendToServer);
+        else upload = new Outgoing(Action.INSTALL, pos, key, bytes);
     }
     private static BbModelDefinition model(String hash) {
         var pack = library.get(hash);
@@ -146,9 +161,16 @@ public final class InstrumentClient {
         return loaded.get(hash);
     }
     static InstrumentView sample(Module module, InstrumentState state, float partial) {
-        var view = views.computeIfAbsent(state, k -> new InstrumentView());
         var mc = Minecraft.getInstance();
-        double time = mc.level == null ? tick : mc.level.getGameTime() + partial;
+        if (world != mc.level) {
+            views.clear();
+            world = mc.level;
+        }
+        var identity = (com.shanhaii.dashpanels.reverser.content.ModuleIdentity) module;
+        var mount = new Mount(module.getParentPos(), identity.moduleId(), state.hash);
+        var view = views.computeIfAbsent(mount, k -> new InstrumentView());
+        if (views.size() > 2048) views.pollFirstEntry();
+        double time = mc.level == null ? tick : (double) mc.level.getGameTime() + partial;
         view.sample(state.definition, model(state.hash), time, i -> state.value(module, i));
         return view;
     }
@@ -159,7 +181,7 @@ public final class InstrumentClient {
         var d = pack.definition();
         if (instruments.size() >= 256) instruments.clear();
         var view = instruments.computeIfAbsent(row.key() + pack.hash(), k -> new InstrumentView());
-        view.sample(d, model(pack.hash()), tick, i -> {
+        view.sample(d, model(pack.hash()), tick + (double) Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(false), i -> {
             if (i == 0) return row.appearance().first();
             if (i == 1) return row.appearance().second();
             if (i >= row.readings().size()) return 0;
@@ -171,7 +193,8 @@ public final class InstrumentClient {
         pose.translate(52, 49, 110);
         float factor = Math.min(80f/d.width, 54f/d.height) * 16;
         pose.scale(factor, -factor, factor);
-        pose.mulPose(com.mojang.math.Axis.XP.rotationDegrees(90));
+        // Positive-pitch wall packs face the driver from the opposite panel normal.
+        pose.mulPose(com.mojang.math.Axis.XP.rotationDegrees(d.pitch > 0 ? -90 : 90));
         pose.translate(-d.width / 32f, 0, -d.height / 32f);
         view.draw(pose, graphics.bufferSource(), net.minecraft.client.renderer.LightTexture.FULL_BRIGHT,
                 net.minecraft.client.renderer.texture.OverlayTexture.NO_OVERLAY);

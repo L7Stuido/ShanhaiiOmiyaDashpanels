@@ -159,6 +159,10 @@ record CrewDraft(int format, List<Pose> poses, List<Mark> marks, Flow flow, int 
         return new CrewDraft(format,poses,result,flow,keepAisle ? floorOffset : scan.floor(),uniforms,cab);
     }
 
+    private static CabinPlan.Point horizontal(CabinDuty.Mark mark) {
+        return new CabinPlan.Point(mark.x(),mark.z());
+    }
+
     static CrewDraft fromCabin(CabinPlan plan) {
         var editor = plan.editor();
         var points = new java.util.EnumMap<CabinPlan.Kind,List<CabinPlan.Point>>(CabinPlan.Kind.class);
@@ -169,6 +173,11 @@ record CrewDraft(int format, List<Pose> poses, List<Mark> marks, Flow flow, int 
         if (editor!=null) {
             points.put(CabinPlan.Kind.DUTY,editor.duty());
             points.put(CabinPlan.Kind.WINDOW,editor.windows());
+        } else if (plan.cab()!=null) {
+            // Assembly presets have 3D cab marks but no 2D editor history.
+            var cab = plan.cab();
+            points.put(CabinPlan.Kind.DUTY,List.of(horizontal(cab.duty())));
+            points.put(CabinPlan.Kind.WINDOW,List.of(horizontal(cab.leftWindow()),horizontal(cab.rightWindow())));
         }
         var order = new ArrayList<CabinPlan.Kind>();
         if (editor==null) points.forEach((kind,list) -> order.addAll(java.util.Collections.nCopies(list.size(),kind)));

@@ -46,10 +46,24 @@ public final class CabTelemetry {
         boolean ready = CouplingControls.ready(module);
         boolean active = Boolean.TRUE.equals(control) || Boolean.TRUE.equals(CouplingControls.invoke(module, "isActive"));
         int detail = 0;
-        Component state = CouplingModuleStatus.describe(module);
+        String name = displayName(module);
+        Component state = module instanceof com.shanhaii.omiyadashpanels.instrument.Fitted
+                ? Component.empty() : CouplingModuleStatus.describe(module);
         if (module instanceof com.shanhaii.omiyadashpanels.instrument.Fitted fitted) {
-            state = Component.literal(fitted.instrument().definition.name);
             var data = fitted.instrument();
+            int position = control instanceof Number n ? n.intValue() : 0;
+            state = switch (data.definition.template) {
+                case POWER -> Component.literal("P" + position);
+                case BRAKE -> controlLabel("m_brake_controller", position, present, ready, state);
+                case REVERSER -> label(active ? "forward" : "reverse");
+                case KEY -> controlLabel("keyed_reverser", position, present, ready, state);
+                case TRAIN_VALVE -> controlLabel("multivalve", position, present, ready, state);
+                case ENGINE_VALVE -> controlLabel("singlevalve", position, present, ready, state);
+                case LEVER -> Component.literal(position + " 档");
+                case BUTTON -> Component.literal(active ? "按下" : "松开");
+                case SWITCH -> Component.literal(active ? "开" : "关");
+                default -> Component.empty();
+            };
             first = (float) data.value(module, 0);
             second = (float) data.value(module, 1);
             int index = 0;
@@ -108,13 +122,35 @@ public final class CabTelemetry {
         }
         RoundLightModule lamp = module instanceof RoundLightModule light ? light : null;
         boolean rectangle = lamp != null && lamp.rectangular();
-        return new Row(key, module.getName(), state, List.copyOf(readings), new Appearance(type,
+        return new Row(key, name, state, List.copyOf(readings), new Appearance(type,
                 module instanceof ShellColoredModule shell && shell.blackShell(), angle, first, second,
                 present,ready,active,detail,lamp == null ? 1 : (float)lamp.diameter(),
                 rectangle ? (float)lamp.lengthMeters() : 0, rectangle ? (float)lamp.widthMeters() : 0,
                 lamp == null ? 0 : (float)lamp.flashHz()),module instanceof ElectronicDisplayModule display ? display.hudImageUrl()
                         : module instanceof com.shanhaii.omiyadashpanels.instrument.Fitted fitted ? fitted.instrument().hash : "",
-                module instanceof com.shanhaii.omiyadashpanels.controls.ModuleBindings bindings?bindings.controls$bindings().entrySet().stream().filter(e->e.getValue().get()>=0).limit(16).collect(java.util.stream.Collectors.toMap(Map.Entry::getKey,e->e.getValue().get())):Map.of(),module instanceof TrainControlModule desk ? desk.display : null);
+                keyHints(module), module instanceof TrainControlModule desk ? desk.display : null);
+    }
+
+    private static Map<String, Integer> keyHints(Module module) {
+        if (!(module instanceof com.shanhaii.omiyadashpanels.controls.ModuleBindings bindings)) return Map.of();
+        Map<String, Integer> hints = null;
+        for (var entry : bindings.controls$bindings().entrySet()) {
+            int key = entry.getValue().get();
+            if (key < 0) continue;
+            if (hints == null) hints = new HashMap<>();
+            hints.put(entry.getKey(), key);
+            if (hints.size() == 16) break;
+        }
+        return hints == null ? Map.of() : hints;
+    }
+    public static String displayName(Module module) {
+        String name = module.getName();
+        if (module instanceof com.shanhaii.omiyadashpanels.instrument.Fitted fitted
+                && (name.isBlank() || name.startsWith("instrument_") || name.startsWith("reverser_addon:instrument_"))) {
+            return fitted.instrument().definition.name;
+        }
+        if (module instanceof TrainControlModule && (name.isBlank() || name.startsWith("train_control"))) return "列车总控";
+        return name;
     }
     private static String alias(Module module, String primary, String alternate) {
         return module instanceof FloatReadingStore store && !store.readings$values().containsKey(primary)

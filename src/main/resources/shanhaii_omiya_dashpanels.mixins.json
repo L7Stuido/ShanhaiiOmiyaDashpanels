@@ -36,6 +36,7 @@
     "MixinPanelInteractionReach"
   ],
   "client": [
+    "MixinCabKeyboard",
     "MixinInstrumentPlacement",
     "MixinWorkshopLights",
     "MixinInstrumentEditorMouse",

@@ -17,6 +17,9 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.server.level.ServerLevel;
+import com.shanhaii.omiyadashpanels.telemetry.drive.FloatCableNetwork;
+import edn.lakeopossmc.drivebysable.compat.dashpanels.DashPanelCableBridge;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
@@ -41,6 +44,8 @@ public final class Instruments {
 
     public static final class Receiver extends Body implements IMultiOutput, NormalizedInstrument,
             com.shanhaii.omiyadashpanels.api.InstrumentReceiver {
+        private long[] directUntil;
+
         Receiver(Template t, int x, int y) { super(t, x, y); }
 
         @Override public boolean receiveInstrumentReading(
@@ -52,14 +57,39 @@ public final class Instruments {
             return true;
         }
         @Override public void setValues(BiConsumer<String, AnalogRunnable> output) {
-            for (var channel : data.definition.channels)
-                output.accept(channel.name, signal -> setNormalizedValue(channel.name, signal / 15d));
+            var channels = data.definition.channels;
+            for (int i = 0; i < channels.size(); i++) {
+                int slot = i;
+                output.accept(channels.get(i).name, signal -> setWired(slot,signal));
+            }
+        }
+
+        private void setWired(int slot, int signal) {
+            var channel = data.definition.channels.get(slot);
+            // Drive refreshes every input on a panel with a zero default, including
+            // unconnected needles on gauges whose PANEL lighting alone is wired.
+            if (signal == 0 && directUntil != null && directUntil[slot] != 0
+                    && parentBlockEntity != null && parentBlockEntity.getLevel() instanceof ServerLevel level
+                    && level.getGameTime() <= directUntil[slot]) {
+                var input = DashPanelCableBridge.channelName(getName(),channel.name);
+                if (!FloatCableNetwork.connected(level,getParentPos(),input))
+                    return;
+            }
+            data.values[slot] = NormalizedInstrument.clamp(signal / 15d * channel.gain + channel.bias,0,1);
         }
         @Override public void setNormalizedValue(String name, double normalized) {
             var channels = data.definition.channels;
             for (int i = 0; i < channels.size(); i++) {
                 var channel = channels.get(i);
                 if (channel.name.equals(name)) {
+                    if (parentBlockEntity != null && parentBlockEntity.getLevel() instanceof ServerLevel level
+                            && switch (channel.source) {
+                                case "VOLTAGE", "CURRENT", "SPEED", "HOUR", "MINUTE" -> true;
+                                default -> false;
+                            }) {
+                        if (directUntil == null) directUntil = new long[data.values.length];
+                        directUntil[i] = level.getGameTime() + 5;
+                    }
                     data.values[i] = NormalizedInstrument.clamp(normalized * channel.gain + channel.bias, 0, 1);
                     return;
                 }

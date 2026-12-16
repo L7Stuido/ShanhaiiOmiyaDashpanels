@@ -111,16 +111,59 @@ public final class CabPackets {
         public static final StreamCodec<RegistryFriendlyByteBuf,Delta> CODEC=StreamCodec.of((b,p)->{
             Data.CODEC.encode(b,p.changed);b.writeBoolean(p.layoutChanged);b.writeVarInt(p.removed.size());for(String key:p.removed)b.writeUtf(key,180);
         },b->{var data=Data.CODEC.decode(b);boolean layout=b.readBoolean();int n=count(b,CabBindings.MAX_WIDGETS);var removed=new ArrayList<String>();for(int i=0;i<n;i++)removed.add(b.readUtf(180));return new Delta(data,List.copyOf(removed),layout);});
-        public static Delta between(Data before,Data after){
-            var previous=new HashMap<String,CabTelemetry.Row>();before.rows.forEach(r->previous.put(r.key(),r));
-            var changed=new ArrayList<CabTelemetry.Row>();for(var row:after.rows){var old=previous.remove(row.key());if(!row.equals(old))changed.add(row);}
-            boolean layouts=!before.layout.equals(after.layout)||!before.sharedLayout.equals(after.sharedLayout)||before.layoutRevision!=after.layoutRevision||before.canEditShared!=after.canEditShared;
-            return new Delta(new Data(after.cab,List.copyOf(changed),layouts?after.layout:Map.of(),layouts?after.sharedLayout:Map.of(),after.layoutRevision,after.canEditShared),List.copyOf(previous.keySet()),layouts);
+        public static Delta between(Data before, Data after) {
+            boolean layouts = before.layoutRevision != after.layoutRevision || before.canEditShared != after.canEditShared
+                    || !before.layout.equals(after.layout) || !before.sharedLayout.equals(after.sharedLayout);
+            var changed = new ArrayList<CabTelemetry.Row>();
+            List<String> removed = List.of();
+            int index = 0;
+            // Most samples have identical panel order. Only index the tail after a structural change.
+            while (index < before.rows.size() && index < after.rows.size()) {
+                var old = before.rows.get(index);
+                var row = after.rows.get(index);
+                if (!old.key().equals(row.key())) break;
+                if (!old.equals(row)) changed.add(row);
+                index++;
+            }
+            if (index < before.rows.size() || index < after.rows.size()) {
+                var previous = new HashMap<String, CabTelemetry.Row>();
+                for (int i = index; i < before.rows.size(); i++) {
+                    var row = before.rows.get(i);
+                    previous.put(row.key(), row);
+                }
+                for (int i = index; i < after.rows.size(); i++) {
+                    var row = after.rows.get(i);
+                    if (!row.equals(previous.remove(row.key()))) changed.add(row);
+                }
+                removed = List.copyOf(previous.keySet());
+            }
+            var data = new Data(after.cab, List.copyOf(changed), layouts ? after.layout : Map.of(),
+                    layouts ? after.sharedLayout : Map.of(), after.layoutRevision, after.canEditShared);
+            return new Delta(data, removed, layouts);
         }
-        public Data apply(Data previous){
-            if(previous==null||!previous.cab.equals(changed.cab))return null;
-            var rows=new LinkedHashMap<String,CabTelemetry.Row>();previous.rows.forEach(r->rows.put(r.key(),r));removed.forEach(rows::remove);changed.rows.forEach(r->rows.put(r.key(),r));
-            return new Data(changed.cab,List.copyOf(rows.values()),layoutChanged?changed.layout:previous.layout,layoutChanged?changed.sharedLayout:previous.sharedLayout,changed.layoutRevision,changed.canEditShared);
+
+        public Data apply(Data previous) {
+            if (previous == null || !previous.cab.equals(changed.cab)) return null;
+            List<CabTelemetry.Row> rows = previous.rows;
+            if (removed.isEmpty() && changed.rows.size() == 1) {
+                var replacement = changed.rows.getFirst();
+                var copy = new ArrayList<>(rows);
+                int i = 0;
+                while (i < rows.size() && !rows.get(i).key().equals(replacement.key())) i++;
+                if (i == rows.size()) copy.add(replacement);
+                else copy.set(i, replacement);
+                rows = List.copyOf(copy);
+            } else if (!changed.rows.isEmpty() || !removed.isEmpty()) {
+                var merged = new LinkedHashMap<String, CabTelemetry.Row>();
+                previous.rows.forEach(r -> merged.put(r.key(), r));
+                removed.forEach(merged::remove);
+                changed.rows.forEach(r -> merged.put(r.key(), r));
+                rows = List.copyOf(merged.values());
+            } else if (!layoutChanged) {
+                return previous;
+            }
+            return new Data(changed.cab, rows, layoutChanged ? changed.layout : previous.layout,
+                    layoutChanged ? changed.sharedLayout : previous.sharedLayout, changed.layoutRevision, changed.canEditShared);
         }
         @Override public Type<Delta> type(){return TYPE;}
     }

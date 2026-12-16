@@ -10,7 +10,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 /** Published versions are immutable. The hash covers the exact definition and embedded model. */
 public record InstrumentPack(String hash, Instrument definition, Map<String,byte[]> files) {
     public static final String KEY="instrument_hash", ID="instrument_id", SPEC="definition.json", MODEL="model.bbmodel";
-    public static final int LIMIT=16*1024*1024;
+    public static final int LIMIT = VehiclePack.MAX_BBMODEL;
     public record Manifest(String format,int version,String name,List<String> versions) {}
     public byte[] model() { return files.get(MODEL); }
     public String spec() { return new String(files.get(SPEC),UTF_8); }
@@ -19,8 +19,9 @@ public record InstrumentPack(String hash, Instrument definition, Map<String,byte
         return read(null,Map.of(SPEC,Instrument.JSON.toJson(d).getBytes(UTF_8),MODEL,bytes));
     }
     public static InstrumentPack read(String expected,Map<String,byte[]> files) throws IOException {
-        if(!files.keySet().equals(Set.of(SPEC,MODEL)) || files.get(MODEL).length>LIMIT || files.get(SPEC).length>48000)
+        if(!files.keySet().equals(Set.of(SPEC,MODEL)) || files.get(SPEC).length>48000)
             throw new IOException("仪表资源布局或大小不正确");
+        if (files.get(MODEL).length > LIMIT) throw new IOException("BB 模型超过 50 MiB");
         String hash=VehiclePack.hash((VehiclePack.hash(files.get(SPEC))+VehiclePack.hash(files.get(MODEL))).getBytes(UTF_8));
         if(expected!=null && !hash.equals(expected)) throw new IOException("元件内容校验失败");
         try {
@@ -63,20 +64,23 @@ public record InstrumentPack(String hash, Instrument definition, Map<String,byte
     }
     public static byte[] importModel(Path path) throws IOException {
         var root=JsonParser.parseString(new String(VehiclePack.readFile(path,LIMIT),UTF_8)).getAsJsonObject();
+        long embeddedBytes = 0;
         if(root.has("textures"))for(var el:root.getAsJsonArray("textures")){
             var tex=el.getAsJsonObject();
             if(!tex.has("source")||!tex.get("source").getAsString().startsWith("data:")){
                 String name=tex.get("name").getAsString();
                 if(!name.toLowerCase(Locale.ROOT).endsWith(".png"))throw new IOException("需要 PNG 贴图");
-                byte[] png=VehiclePack.readFile(VehiclePack.inside(path.toAbsolutePath().getParent(),name),LIMIT);
+                Path texture = VehiclePack.inside(path.toAbsolutePath().getParent(), name);
+                byte[] png = VehiclePack.readFile(texture, (int) ((LIMIT - embeddedBytes) / 4 * 3));
+                embeddedBytes += (png.length + 2L) / 3 * 4;
                 tex.addProperty("source","data:image/png;base64,"+Base64.getEncoder().encodeToString(png));
             }
             tex.remove("path");
             tex.remove("relative_path");
         }
-        checkModel(root);
         byte[] data=root.toString().getBytes(UTF_8);
-        if(data.length>LIMIT)throw new IOException("嵌入贴图后超过 16 MiB");
+        if(data.length>LIMIT)throw new IOException("嵌入贴图后超过 50 MiB");
+        checkModel(root);
         return data;
     }
 
@@ -91,7 +95,6 @@ public record InstrumentPack(String hash, Instrument definition, Map<String,byte
         if(hashes.isEmpty()||hashes.size()>256)throw new IOException("请选择 1–256 个元件");
         var manifest=new Manifest("omiya-instrument-pack",1,name,List.copyOf(hashes));
         entries.put("manifest.json",Instrument.JSON.toJson(manifest).getBytes(UTF_8));
-        if(entries.values().stream().mapToLong(a->a.length).sum()>VehiclePack.MAX_TOTAL)throw new IOException("仪表包解压后超过 128 MiB");
         return VehiclePack.zip(entries);
     }
     public static List<InstrumentPack> decode(byte[] zip) throws IOException {

@@ -130,7 +130,8 @@ public final class CabHudRenderer {
             }
         }
         if (!row.keyHints().isEmpty()) {
-            String keys = row.keyHints().entrySet().stream().sorted(Map.Entry.comparingByKey()).limit(4)
+            String keys = a.type().getPath().startsWith("instrument_") ? DrivingHud.hints(row)
+                    : row.keyHints().entrySet().stream().sorted(Map.Entry.comparingByKey()).limit(4)
                     .map(e -> InputConstants.Type.KEYSYM.getOrCreate(e.getValue()).getDisplayName().getString())
                     .collect(java.util.stream.Collectors.joining(" / "));
             centered(g, keys, 103, 0xffb1bdad);

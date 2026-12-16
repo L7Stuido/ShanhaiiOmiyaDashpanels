@@ -116,6 +116,8 @@ public final class DoorControls {
         return new NamedSide(name, index);
     }
 
+    // VehicleDoorCable.INPUT is a Drive module channel on the workshop door port.
+    private static final String WORKSHOP_DOOR_INPUT = "omiya.door.open/";
     private static final ResourceLocation DOOR_BLOCK=ResourceLocation.fromNamespaceAndPath("omiyadoors","configurable_door");
 
     /** Recover local left/right from the two physical door banks on a side-mounted desk. */
@@ -133,10 +135,11 @@ public final class DoorControls {
                 String name=channel.getKey();
                 if(!name.equals(module.getName()) && !name.startsWith(module.getName()+" - "))continue;
                 for(var sink:channel.getValue()){
-                    if(sink.isModule())continue;
+                    if (sink.isModule() && !sink.sinkChannel().startsWith(WORKSHOP_DOOR_INPUT)) continue;
                     var pos=BlockPos.of(sink.position());
                     if(Sable.HELPER.getContaining(level,pos)!=body || !level.hasChunkAt(pos))continue;
-                    if(DOOR_BLOCK.equals(BuiltInRegistries.BLOCK.getKey(level.getBlockState(pos).getBlock())))side.add(pos);
+                    if (sink.isModule() || DOOR_BLOCK.equals(BuiltInRegistries.BLOCK.getKey(level.getBlockState(pos).getBlock())))
+                        side.add(pos);
                 }
             }
         }

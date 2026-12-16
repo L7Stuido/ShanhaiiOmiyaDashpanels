@@ -130,6 +130,10 @@ public final class BbAnimation {
     }
 
     public static List<BbAnimation> read(JsonObject root) {
+        return read(root, Set.of());
+    }
+
+    public static List<BbAnimation> read(JsonObject root, Set<String> nodeIds) {
         if (!(root.get("animations") instanceof JsonArray animations)) return List.of();
         List<BbAnimation> result = new ArrayList<>();
         for (JsonElement raw : animations) {
@@ -198,7 +202,10 @@ public final class BbAnimation {
                                 .forEach(list -> list.sort(Comparator.comparingDouble(Key::time)));
                         Bone track = new Bone(tracks);
                         bones.put(item.getKey(), track);
-                        bones.putIfAbsent(text(bone, "name", item.getKey()), track);
+                        // A UUID-bound group and its child cubes often share the same label.
+                        // Fall back to the label only for exports with no matching animator ID.
+                        if (!nodeIds.contains(item.getKey()))
+                            bones.putIfAbsent(text(bone, "name", item.getKey()), track);
                     }
                 if (bones.values().stream().noneMatch(b -> !b.tracks.isEmpty()))
                     error = "no bone transform channels";

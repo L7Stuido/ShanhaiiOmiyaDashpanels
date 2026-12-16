@@ -13,8 +13,9 @@ import java.util.zip.*;
 
 /** Portable, bounded data archive. Never interprets archive paths as installation destinations. */
 public final class VehiclePack {
-    public static final int MAX_ZIP = 64 * 1024 * 1024, MAX_FILE = 32 * 1024 * 1024;
-    public static final int MAX_TOTAL = 128 * 1024 * 1024, MAX_BLUEPRINT = 16 * 1024 * 1024;
+    public static final int MAX_BBMODEL = 50 * 1024 * 1024;
+    public static final int MAX_FILE = 32 * 1024 * 1024, MAX_BLUEPRINT = 16 * 1024 * 1024;
+    public static final int MAX_TOTAL = 128 * 1024 * 1024, MAX_ZIP = MAX_TOTAL;
     public static final int MAX_ASSETS = 256, MAX_FILES = 2048;
     public enum Kind { BOGEY, DOOR, SKIN, WHEEL, INSTRUMENT }
     public record Asset(Kind kind, String id, Map<String, byte[]> files) { }
@@ -122,7 +123,7 @@ public final class VehiclePack {
         for(String id:refs.wheels){
             Path file=game.resolve("no_horizon_custom_wheels/models").resolve(id+".bbmodel");
             if(!Files.isRegularFile(file)&&preferredWorld!=null)file=preferredWorld.resolve("no_horizon_custom_wheels/models").resolve(id+".bbmodel");
-            assets.add(new Asset(Kind.WHEEL,id,Map.of("model.bbmodel",readFile(file,MAX_FILE))));
+            assets.add(new Asset(Kind.WHEEL,id,Map.of("model.bbmodel",readFile(file,MAX_BBMODEL))));
         }
         String name=blueprint.getFileName().toString().replaceFirst("\\.nbt$","");checkName(name);
         var result=new Contents(name,bytes,List.copyOf(assets));validate(result,serverExport);return result;
@@ -186,12 +187,15 @@ public final class VehiclePack {
             for(Path p:stream.filter(Files::isRegularFile).toList()){
                 String name=directory.relativize(p).toString().replace('\\','/');
                 if(!modelFile(name))continue;
-                byte[] bytes=readFile(p,MAX_FILE);total+=bytes.length;
+                byte[] bytes=readFile(p,fileLimit(name));total+=bytes.length;
                 if(total>MAX_TOTAL||files.size()>=MAX_FILES)throw new IOException("模型包过大");
                 files.put(name,bytes);
             }
         }
         validateModelFiles(files);return files;
+    }
+    static int fileLimit(String name) {
+        return name.toLowerCase(Locale.ROOT).endsWith(".bbmodel") ? MAX_BBMODEL : MAX_FILE;
     }
     private static boolean modelFile(String name){String n=name.toLowerCase(Locale.ROOT);return n.endsWith(".bbmodel")||n.endsWith(".png")||n.endsWith(".jpg")||n.endsWith(".jpeg");}
     private static void validateModelFiles(Map<String,byte[]> files)throws IOException {
@@ -266,14 +270,14 @@ public final class VehiclePack {
         for(Asset a:pack.assets){
             if(a.id.length()>512||!seen.add(a.kind+":"+a.id))throw new IOException("重复或无效资源 ID");
             if(a.kind!=Kind.SKIN)checkId(a.id);
-            if(a.kind==Kind.BOGEY)validateModelFiles(a.files);
-            if(a.kind==Kind.INSTRUMENT)InstrumentPack.read(a.id,a.files);
             String single=switch(a.kind){case DOOR->"data.bin";case SKIN->"skin.armour";case WHEEL->"model.bbmodel";default->null;};
             if(single!=null&&(a.files.size()!=1||!a.files.containsKey(single)))throw new IOException("资源文件布局无效");
             for(var f:a.files.entrySet()){
                 checkPath(f.getKey());total+=f.getValue().length;count++;
-                if(f.getValue().length==0||f.getValue().length>MAX_FILE||total>MAX_TOTAL||count>MAX_FILES-2)throw new IOException("资源大小/数量超过限制");
+                if(f.getValue().length==0||f.getValue().length>fileLimit(f.getKey())||total>MAX_TOTAL||count>MAX_FILES-2)throw new IOException("资源大小/数量超过限制");
             }
+            if(a.kind==Kind.BOGEY)validateModelFiles(a.files);
+            if(a.kind==Kind.INSTRUMENT)InstrumentPack.read(a.id,a.files);
             if(a.kind==Kind.DOOR&&!hash(a.files.get("data.bin")).equals(a.id))throw new IOException("车门哈希与文件不符");
             if(a.kind==Kind.WHEEL){byte[] digest=digest(a.files.get("model.bbmodel"));digest[6]=(byte)((digest[6]&15)|128);digest[8]=(byte)((digest[8]&63)|128);
                 var b=java.nio.ByteBuffer.wrap(digest);if(!new UUID(b.getLong(),b.getLong()).toString().equals(a.id))throw new IOException("轮组 UUID 与内容不符");}
@@ -283,22 +287,47 @@ public final class VehiclePack {
         refs.doors.keySet().forEach(id->needed.add(Kind.DOOR+":"+id));refs.wheels.forEach(id->needed.add(Kind.WHEEL+":"+id));
         if(!seen.equals(needed))throw new IOException("车包资源与蓝图引用不匹配，存在缺失或多余资源");
     }
-    public static byte[] zip(Map<String,byte[]> entries)throws IOException {
-        var out=new ByteArrayOutputStream();try(var zip=new ZipOutputStream(out)){
-            for(var e:entries.entrySet()){checkPath(e.getKey());zip.putNextEntry(new ZipEntry(e.getKey()));zip.write(e.getValue());zip.closeEntry();
-                if(out.size()>MAX_ZIP)throw new IOException("ZIP 超过 64 MiB");}
-        }if(out.size()>MAX_ZIP)throw new IOException("ZIP 超过 64 MiB");return out.toByteArray();
-    }
-    public static Map<String,byte[]> unzip(byte[] bytes)throws IOException {
-        if(bytes.length==0||bytes.length>MAX_ZIP)throw new IOException("ZIP 大小超过限制");
-        Map<String,byte[]> result=new LinkedHashMap<>();long total=0;
-        try(var zip=new ZipInputStream(new ByteArrayInputStream(bytes))){ZipEntry e;
-            while((e=zip.getNextEntry())!=null){checkPath(e.getName());if(e.isDirectory())continue;
-                byte[] data=zip.readNBytes(MAX_FILE+1);total+=data.length;
-                if(data.length>MAX_FILE||total>MAX_TOTAL||result.size()>=MAX_FILES)throw new IOException("ZIP 解压大小或文件数量超限");
-                if(result.put(e.getName(),data)!=null)throw new IOException("ZIP 含重复路径");
+    public static byte[] zip(Map<String,byte[]> entries) throws IOException {
+        if (entries.size() > MAX_FILES) throw new IOException("ZIP 文件数量超限");
+        long total = 0;
+        for (var entry : entries.entrySet()) {
+            checkPath(entry.getKey());
+            int size = entry.getValue().length;
+            total += size;
+            if (size > fileLimit(entry.getKey()) || total > MAX_TOTAL)
+                throw new IOException("ZIP 文件或解压总大小超限：" + entry.getKey());
+        }
+        var out = new ByteArrayOutputStream();
+        try (var zip = new ZipOutputStream(out)) {
+            for (var entry : entries.entrySet()) {
+                zip.putNextEntry(new ZipEntry(entry.getKey()));
+                zip.write(entry.getValue());
+                zip.closeEntry();
+                if (out.size() > MAX_ZIP) throw new IOException("ZIP 超过 128 MiB");
             }
-        }return result;
+        }
+        if (out.size() > MAX_ZIP) throw new IOException("ZIP 超过 128 MiB");
+        return out.toByteArray();
+    }
+    public static Map<String,byte[]> unzip(byte[] bytes) throws IOException {
+        if (bytes.length == 0 || bytes.length > MAX_ZIP) throw new IOException("ZIP 大小超过限制");
+        Map<String,byte[]> result = new LinkedHashMap<>();
+        int remaining = MAX_TOTAL;
+        try (var zip = new ZipInputStream(new ByteArrayInputStream(bytes))) {
+            ZipEntry entry;
+            while ((entry = zip.getNextEntry()) != null) {
+                String name = entry.getName();
+                checkPath(name);
+                if (entry.isDirectory()) continue;
+                if (result.size() >= MAX_FILES) throw new IOException("ZIP 文件数量超限");
+                int limit = Math.min(fileLimit(name), remaining);
+                byte[] data = zip.readNBytes(limit + 1);
+                if (data.length > limit) throw new IOException("ZIP 文件或解压总大小超限：" + name);
+                remaining -= data.length;
+                if (result.put(name, data) != null) throw new IOException("ZIP 含重复路径");
+            }
+        }
+        return result;
     }
     public static byte[] readFile(Path file,int limit)throws IOException {
         if(Files.isSymbolicLink(file))throw new IOException("资源不能是符号链接："+file);

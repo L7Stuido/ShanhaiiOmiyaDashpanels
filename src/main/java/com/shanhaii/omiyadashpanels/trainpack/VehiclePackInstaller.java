@@ -39,8 +39,13 @@ public final class VehiclePackInstaller {
             }
             case SKIN->{ /* Installed by AW's database API, never by copying an old cache. */ }
         }
-        for(var e:plan.entrySet())if(Files.exists(e.getKey())&&(!Files.isRegularFile(e.getKey())||!Arrays.equals(VehiclePack.readFile(e.getKey(),VehiclePack.MAX_FILE),e.getValue())))
-            throw new IOException("同 ID 资源内容冲突，未覆盖："+e.getKey());
+        for (var entry : plan.entrySet()) {
+            Path path = entry.getKey();
+            if (!Files.exists(path)) continue;
+            int limit = VehiclePack.fileLimit(path.getFileName().toString());
+            if (!Files.isRegularFile(path) || !Arrays.equals(VehiclePack.readFile(path, limit), entry.getValue()))
+                throw new IOException("同 ID 资源内容冲突，未覆盖：" + path);
+        }
         List<Path> created=new ArrayList<>();
         try{
             for(var e:plan.entrySet())if(!Files.exists(e.getKey())){writeNew(e.getKey(),e.getValue());created.add(e.getKey());}

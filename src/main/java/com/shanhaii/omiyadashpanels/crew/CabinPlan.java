@@ -290,8 +290,9 @@ public record CabinPlan(int floor, List<Point> aisle, List<Point> doors, List<Po
         event.registrar("cabin_scan_1").optional().playToServer(Scan.TYPE,Scan.CODEC,(p,ctx) ->
                 ctx.enqueueWork(()->{
                     var player=(ServerPlayer)ctx.player();
-                    if (player.connection.hasChannel(Snapshot.TYPE))
-                        ctx.reply(new Snapshot(p.anchor,p.request,p.scan(player)));
+                    if (!player.connection.hasChannel(Snapshot.TYPE)) return;
+                    var root = nearby(player,p.anchor) ? CabinAnchor.resolve(player.serverLevel(),p.anchor) : p.anchor;
+                    ctx.reply(new Snapshot(root,p.request,new Scan(root,p.request).scan(player)));
                 }));
         var reader = event.registrar("cabin_read_1").optional();
         reader.playToClient(Snapshot.TYPE,Snapshot.CODEC,
@@ -303,8 +304,10 @@ public record CabinPlan(int floor, List<Point> aisle, List<Point> doors, List<Po
                 player.sendSystemMessage(Component.literal("请由车厢附近的管理员读取路线"));
                 return;
             }
-            String json = capture(player.serverLevel().getBlockEntity(p.anchor));
-            if (json.length()<=LIMIT) ctx.reply(new Snapshot(p.anchor,p.request,json));
+            var root = CabinAnchor.resolve(player.serverLevel(),p.anchor);
+            if (!nearby(player,root)) return;
+            String json = capture(player.serverLevel().getBlockEntity(root));
+            if (json.length()<=LIMIT) ctx.reply(new Snapshot(root,p.request,json));
         }));
         event.registrar("cabin_1").optional().playToServer(Apply.TYPE,Apply.CODEC,
                 (p,ctx) -> ctx.enqueueWork(() -> p.apply((ServerPlayer)ctx.player())));

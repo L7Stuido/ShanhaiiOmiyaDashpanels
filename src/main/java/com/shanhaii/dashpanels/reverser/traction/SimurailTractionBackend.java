@@ -62,12 +62,31 @@ public final class SimurailTractionBackend {
                 .filter(m->m instanceof TrainControlModule).map(m->(TrainControlModule)m).toList();
         for(var c:controllers){
             c.directionInterlocked=false;
-            if(!(CouplingPanels.body(c) instanceof ServerSubLevel body)){PhysicalTraction.status(c,new PhysicalTraction.Status(0,0,0,0,0,0,0,0,0,0,"请先将车辆组装为 Sable 物理体",""));continue;}
+            if(!(CouplingPanels.body(c) instanceof ServerSubLevel body)){
+                PhysicalTraction.status(c,new PhysicalTraction.Status(0,0,0,0,0,0,0,0,0,0,"请先将车辆组装为 Sable 物理体",""));
+                c.meters.sample(level.getGameTime(),0);
+                c.meters.publish(level,c,PhysicalTraction.Status.EMPTY,false,false,0);
+                continue;
+            }
             var bogeys=new ArrayList<PhysicsBogeyBlockEntity>();
-            for(var holder:body.getPlot().getLoadedChunks())for(var be:holder.getChunk().getBlockEntities().values())
-                if(be instanceof PhysicsBogeyBlockEntity b&&!b.isRemoved()&&b.getOptions().enabled)bogeys.add(b);
+            boolean compressor = false;
+            for(var holder:body.getPlot().getLoadedChunks())for(var be:holder.getChunk().getBlockEntities().values()) {
+                if (be.isRemoved()) continue;
+                if (be instanceof PhysicsBogeyBlockEntity b && b.getOptions().enabled) bogeys.add(b);
+                if (be instanceof cn.wanggong.railbrakes.blockentity.AirBrakeBlockEntity air && air.isCompressorRunning())
+                    compressor = true;
+            }
             int powered=(int)bogeys.stream().filter(b->!b.isUnpowered()).count();
             var pressure=PhysicalTraction.pressures(body);var brakeUnits=PhysicalTraction.brakeUnits(body);var cab=PhysicalTraction.cab(c);
+            // Translational velocity avoids the cab's lever arm amplifying angular shake on curves.
+            var velocity = body.latestLinearVelocity;
+            double measured = velocity.length();
+            if (cab != null && cab.forward != null) {
+                var axis = new Vector3d(cab.forward.getStepX(),0,cab.forward.getStepZ());
+                measured = velocity.dot(body.logicalPose().transformNormal(axis));
+            }
+            c.meters.sample(level.getGameTime(),measured * 3.6);
+            if (!c.traction().full()) c.meters.publish(level,c,PhysicalTraction.Status.EMPTY,false,false,0);
             var bodyControllers=controllers.stream().filter(other->CouplingPanels.body(other)==body&&other.traction().enabled())
                     .sorted(PhysicalTraction.CONTROLLER_ORDER).toList();
             if(!c.traction().enabled()){
@@ -171,6 +190,7 @@ public final class SimurailTractionBackend {
             var status=new PhysicalTraction.Status(body.getMassTracker().getMass()/1000,signedSpeed*3.6,grade,pressure.bc(),pressure.ibc(),pressure.bp(),traction/1000,brake/1000,bogeys.size(),powered,error,
                     inputCab==null?"未校准":inputCab.forward==null?"联控方向":inputCab.forward.getName());
             PhysicalTraction.status(c,status);
+            c.meters.publish(level,c,status,authority==c&&!conflict,compressor,request);
             if(owner&&level.getGameTime()%4==0)TractionPackets.broadcast(level,c,status,TractionAudioModel.effort(c.traction(),status,
                     dev.ryanhcode.sable.physics.config.dimension_physics.DimensionPhysicsData.getGravity(level).length(),weather,request),request);
         }

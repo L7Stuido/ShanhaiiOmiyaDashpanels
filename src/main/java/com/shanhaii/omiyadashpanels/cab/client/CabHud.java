@@ -20,6 +20,8 @@ public final class CabHud {
     private static final KeyMapping DETAILS = new KeyMapping("key.reverser_addon.desk_details", GLFW.GLFW_KEY_F7, "key.categories.reverser_addon");
     private static int detailPage;
     static CabPackets.Data data;
+    private static final Set<Integer> boundKeys = new HashSet<>();
+    public static boolean bound(int key) { return boundKeys.contains(key); }
     static CabPackets.ParkingOptions parking;
     private static net.minecraft.client.multiplayer.ClientLevel dataLevel;
     private static long received;
@@ -33,16 +35,33 @@ public final class CabHud {
             }
         }));
         com.shanhaii.dashpanels.reverser.content.TrainDynamicsPackets.clientHandler = TrainDynamicsClient::accept;
-        CabPackets.clientHandler = p -> { if (data == null || !data.cab().equals(p.cab())) { if (data != null) TrainDynamicsClient.clear(data.cab()); CabHudRenderer.clear(); detailPage=0; } CabHudRenderer.retain(p.rows()); data = p; dataLevel = Minecraft.getInstance().level; received = System.nanoTime(); };
+        CabPackets.clientHandler = p -> {
+            if (data == null || !data.cab().equals(p.cab())) {
+                if (data != null) TrainDynamicsClient.clear(data.cab());
+                CabHudRenderer.clear();
+                detailPage = 0;
+            }
+            boundKeys.clear();
+            for (var row : p.rows()) boundKeys.addAll(row.keyHints().values());
+            CabHudRenderer.retain(p.rows());
+            data = p;
+            dataLevel = Minecraft.getInstance().level;
+            received = System.nanoTime();
+        };
         CabPackets.displayHandler = DeskDisplayRenderer::receive;
         CabPackets.parkingHandler=p->{if(data!=null&&data.cab().equals(p.cab()))parking=p;};
-        CabPackets.deltaHandler=p->{var updated=p.apply(data);if(updated!=null)CabPackets.clientHandler.accept(updated);};
+        CabPackets.deltaHandler = packet -> {
+            var updated = packet.apply(data);
+            if (updated == null) return;
+            if (updated == data) received = System.nanoTime();
+            else CabPackets.clientHandler.accept(updated);
+        };
         NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post e) -> {
             DeskDisplayRenderer.tick(Minecraft.getInstance().level);
             while (DETAILS.consumeClick()) if (current() && Minecraft.getInstance().screen == null) {
                 var latest = TrainDynamicsClient.latest(data.cab());
                 int pages = latest == null ? 1 : Math.max(1,(latest.cars().size()+5)/6);
-                detailPage = (detailPage+1) % (2+pages);
+                detailPage = (detailPage+1) % (2 + pages + (DrivingHud.applies(data.rows()) ? 1 : 0));
             }
             while (EDIT.consumeClick()) if (current() && Minecraft.getInstance().screen == null) Minecraft.getInstance().setScreen(new CabHudEditor());
             // The cab snapshot can arrive before the vanilla passenger packet.
@@ -51,9 +70,15 @@ public final class CabHud {
         });
     }
     private static void drawDetails(GuiGraphics g) {
+        boolean workshop = DrivingHud.applies(data.rows());
+        if (workshop && detailPage == 1) {
+            DeskDisplayRenderer.details(g, DrivingHud.shortcuts(data.rows()));
+            return;
+        }
+        int page = detailPage - (workshop ? 1 : 0);
         var rows = new ArrayList<String>();
         var desk = data.rows().stream().map(CabTelemetry.Row::display).filter(Objects::nonNull).findFirst().orElse(null);
-        if (detailPage == 1) {
+        if (page == 1) {
             rows.add("运行时刻表");
             if (desk != null) rows.add(desk.station()+" · 股道 "+desk.track()+" · "+desk.distance());
             data.rows().stream().filter(r->r.key().equals("system/timetable")).findFirst()
@@ -63,9 +88,9 @@ public final class CabHud {
             if (latest == null || latest.cars().isEmpty()) rows.add("车辆状态 · 等待全列数据");
             else {
                 int pages=(latest.cars().size()+5)/6;
-                detailPage=Math.min(detailPage,pages+1);
-                int from=(detailPage-2)*6;
-                rows.add("车辆状态 "+(detailPage-1)+"/"+pages+" · 共 "+latest.consistSize()+" 节");
+                page = Math.min(page, pages + 1);
+                int from = (page - 2) * 6;
+                rows.add("车辆状态 "+(page-1)+"/"+pages+" · 共 "+latest.consistSize()+" 节");
                 for (var c : latest.cars().subList(from,Math.min(from+6,latest.cars().size())))
                     rows.add((c.order()+1)+"车  BP "+reading(c.bpKpa())+"  BC "+reading(c.bcKpa())+" kPa  牵引 "+reading(c.tractionKN())+"  制动 "+reading(c.brakeKN())+" kN");
             }
@@ -75,7 +100,7 @@ public final class CabHud {
     private static String reading(double value) {
         return Double.isFinite(value) ? String.format(java.util.Locale.ROOT,"%.1f",value) : "—";
     }
-    public static void clear() { detailPage=0; if(data!=null)TrainDynamicsClient.clear(data.cab()); data = null; parking=null; dataLevel = null; CabHudRenderer.clear(); }
+    public static void clear() { boundKeys.clear(); detailPage=0; if(data!=null)TrainDynamicsClient.clear(data.cab()); data = null; parking=null; dataLevel = null; CabHudRenderer.clear(); }
     private static boolean fresh() {
         var mc = Minecraft.getInstance();
         return data != null && mc.level != null && mc.level == dataLevel && mc.player != null
@@ -85,7 +110,7 @@ public final class CabHud {
         return fresh() && Minecraft.getInstance().player.isPassenger();
     }
     static CabBindings.Widget widget(Map<String, CabBindings.Widget> layout, String key, int index) {
-        return layout.getOrDefault(key, layout.isEmpty() ? defaultWidget(index,key) : defaultWidget(index,key).visibility(true));
+        return layout.getOrDefault(key, layout.isEmpty() && !DrivingHud.applies(data.rows()) ? defaultWidget(index,key) : defaultWidget(index,key).visibility(true));
     }
     static CabBindings.Widget defaultWidget(int index,String key) {
         var window = Minecraft.getInstance().getWindow();
@@ -112,6 +137,10 @@ public final class CabHud {
         return rows;
     }
     static void draw(GuiGraphics g, Map<String, CabBindings.Widget> layout, boolean editor, String selected) {
+        if (layout.isEmpty() && DrivingHud.applies(data.rows())) {
+            DrivingHud.draw(g, data.rows(), DETAILS.getTranslatedKeyMessage().getString());
+            return;
+        }
         for (var row : ordered(layout)) {
             var w = widget(layout, row.key(), data.rows().indexOf(row)); if (w.hidden()) continue;
             int x = px(w, g.guiWidth(), row.key()), y = py(w, g.guiHeight(),row.key());

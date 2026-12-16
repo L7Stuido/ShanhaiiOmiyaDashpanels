@@ -32,6 +32,7 @@
   "module_config.value.rotor_rpm": "旋转速度（转/分）",
   "module_config.value.rotor_clockwise": "顺时针旋转（俯视）",
   "itemGroup.shanhaii_omiya_dashpanels": "旺宫铁道仪表设备",
+  "module_config.value.control_key_close": "强制关闭键位",
   "module_config.value.control_key_press": "操作键位",
   "module_config.value.control_key_open_gui": "打开总控 GUI 键位",
   "instrument_mapping.reverser_addon.type": "数据类型",

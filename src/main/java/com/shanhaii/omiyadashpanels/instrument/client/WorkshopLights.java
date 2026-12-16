@@ -41,20 +41,37 @@ public final class WorkshopLights {
         } catch (ReflectiveOperationException e) { disable(e); }
         return LightTexture.FULL_BRIGHT;
     }
+    static boolean hasEmitter(Instrument definition) {
+        for (int i = 0; i < definition.lamps.size(); i++) {
+            var kind = definition.lamps.get(i).kind;
+            if (kind != Instrument.Light.SURFACE && kind != Instrument.Light.OFF) return true;
+        }
+        return false;
+    }
+
     public static void collect(BlockEntity be, Object transform, float partial) {
         if (emit == null || !(be instanceof AbstractPanelBlockEntity panel)) return;
         try {
-            boolean outside = (boolean)external.invoke(null, transform);
-            float scale = (boolean)active.invoke(null) ? (float)power.invoke(null) : 1;
+            PoseStack pose = null;
+            boolean exterior = false;
+            float brightness = 1;
             for (var entry : panel.getModules()) {
                 var module = entry.getValue();
                 if (!(module instanceof Fitted fitted)) continue;
                 var data = fitted.instrument();
-                if (data.definition.lamps.isEmpty()) continue;
+                if (!hasEmitter(data.definition)) continue;
+                if (pose == null) {
+                    pose = new PoseStack();
+                    exterior = (boolean)external.invoke(null, transform);
+                    if ((boolean)active.invoke(null)) brightness = (float)power.invoke(null);
+                }
                 var view = InstrumentClient.sample(module, data, partial);
-                var pose = new PoseStack();
+                pose.pushPose();
                 pose.mulPose(PanelGeometry.model(module));
+                boolean outside = exterior;
+                float scale = brightness;
                 view.visit(pose, new BbModelDefinition.Visitor() {
+                    @Override public boolean needsMeshes() { return false; }
                     @Override public void mesh(Geometry.Mesh mesh, PoseStack stack, String surface) {}
                     @Override public void anchor(String name, String uuid, PoseStack stack, float[] origin) {
                         for (int i = 0; i < data.definition.lamps.size(); i++) {
@@ -80,6 +97,7 @@ public final class WorkshopLights {
                         }
                     }
                 });
+                pose.popPose();
             }
         } catch (ReflectiveOperationException | RuntimeException e) { disable(e); }
     }

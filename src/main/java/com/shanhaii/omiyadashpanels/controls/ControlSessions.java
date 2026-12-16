@@ -50,7 +50,10 @@ public final class ControlSessions {
         final Direction facing;
         CabBindings.Cab cab;
         CabPackets.Data lastHud;
+        CabPackets.ParkingOptions lastOptions;
+        final Map<CabBindings.Panel, List<HudModule>> hudModules = new HashMap<>();
         int hudPackets;
+        boolean hudDirty;
         final Map<Target, Map<String, Float>> previous = new HashMap<>();
         final Map<Target, Module> modules = new HashMap<>();
         final Deque<FrameState> frames = new ArrayDeque<>();
@@ -173,7 +176,7 @@ public final class ControlSessions {
                     state.repeatTicks = 0;
                 }
                 state.ticks++;
-                if (state.cab != null && state.ticks % 5 == 0) sendCab(state);
+                if (state.cab != null && (state.hudDirty || state.ticks % 5 == 0)) sendCab(state);
                 if (state.cab != null && state.ticks % 2 == 0)
                     com.shanhaii.dashpanels.reverser.content.TrainControlMonitor.sendCabDynamics(state.player, state.cab, state.level);
             } catch (RuntimeException failure) {
@@ -268,14 +271,47 @@ public final class ControlSessions {
         return CabBindings.get(level).all().stream().noneMatch(c -> bodyAt(level, c.seat) == body);
     }
 
+    private record HudModule(Module module, String name, UUID id, String key, String legacy) {
+        static UUID identity(Module module) {
+            return ((com.shanhaii.dashpanels.reverser.content.ModuleIdentity) module).moduleId();
+        }
+    }
+
+    private static List<HudModule> hudModules(State state, CabBindings.Panel ref, AbstractPanelBlockEntity panel) {
+        var modules = panel.getModules();
+        var cached = state.hudModules.get(ref);
+        if (cached != null && cached.size() == modules.size()) {
+            boolean valid = true;
+            for (var entry : cached) {
+                // ModuleMap.get performs channel resolution and scans every I/O module.
+                if (modules.normalGet(entry.name) != entry.module || !entry.name.equals(entry.module.getName())
+                        || !entry.id.equals(HudModule.identity(entry.module))) {
+                    valid = false;
+                    break;
+                }
+            }
+            if (valid) return cached;
+        }
+        var sorted = new ArrayList<HudModule>(modules.size());
+        for (var module : modules.values()) {
+            UUID id = HudModule.identity(module);
+            sorted.add(new HudModule(module, module.getName(), id, ref.id() + "/" + id, ref.id() + "/" + module.getName()));
+        }
+        sorted.sort(java.util.Comparator.comparing(HudModule::name));
+        state.hudModules.put(ref, sorted);
+        return sorted;
+    }
+
     private static List<CabTelemetry.Row> cabRows(State state) {
         List<CabTelemetry.Row> rows = new ArrayList<>();
+        state.hudModules.keySet().retainAll(state.cab.panels);
         panels: for (var ref : state.cab.panels) {
             if (!sameBody(state, ref.pos()) || !(SableDashpanelsAccess.findBlockEntity(state.level, ref.pos()) instanceof AbstractPanelBlockEntity panel)) continue;
-            for (Module module : panel.getModules().values().stream().sorted(java.util.Comparator.comparing(Module::getName)).toList()) {
+            for (var entry : hudModules(state, ref, panel)) {
                 if (rows.size() >= CabBindings.MAX_WIDGETS - 7) break panels;
-                String key = ref.id()+"/"+((com.shanhaii.dashpanels.reverser.content.ModuleIdentity)module).moduleId();
-                String legacy = ref.id()+"/"+module.getName();
+                Module module = entry.module;
+                String key = entry.key;
+                String legacy = entry.legacy;
                 if(state.cab.layout.containsKey(legacy)) {
                     state.cab.layout.putIfAbsent(key,state.cab.layout.remove(legacy));CabBindings.get(state.level).setDirty();
                 }
@@ -294,7 +330,7 @@ public final class ControlSessions {
                     rows.add(CabTelemetry.sample(key,module,physicalSpeed));
                 }
                 catch (RuntimeException unavailable) {
-                    rows.add(new CabTelemetry.Row(key, module.getName(), Component.literal("—"), List.of()));
+                    rows.add(new CabTelemetry.Row(key, CabTelemetry.displayName(module), Component.literal("—"), List.of()));
                 }
             }
         }
@@ -307,10 +343,14 @@ public final class ControlSessions {
     }
     private static void sendCab(State state) {
         var packet=new CabPackets.Data(state.cab.id,cabRows(state),state.cab.layoutFor(state.player.getUUID()),Map.copyOf(state.cab.layout),state.cab.layoutRevision,state.cab.canEditShared(state.player));
-        if(state.lastHud==null||++state.hudPackets%8==0)PacketDistributor.sendToPlayer(state.player,packet);
+        boolean full = state.lastHud == null || ++state.hudPackets % 8 == 0;
+        if (full) PacketDistributor.sendToPlayer(state.player, packet);
         else PacketDistributor.sendToPlayer(state.player,CabPackets.Delta.between(state.lastHud,packet));
+        state.hudDirty = false;
         state.lastHud=packet;
-        PacketDistributor.sendToPlayer(state.player,com.shanhaii.omiyadashpanels.operations.CabNavigation.options(state.level,state.cab.id));
+        var options = com.shanhaii.omiyadashpanels.operations.CabNavigation.options(state.level, state.cab.id);
+        if (full || !options.equals(state.lastOptions)) PacketDistributor.sendToPlayer(state.player, options);
+        state.lastOptions = options;
     }
     public static void selectService(ServerPlayer player,CabPackets.SelectService packet){
         var state=SESSIONS.get(player.getUUID());
@@ -360,13 +400,14 @@ public final class ControlSessions {
                 seen.add(target);
                 state.modules.put(target, module);
                 Map<String, Float> previous = state.previous.getOrDefault(target, Map.of());
+                if (previous.isEmpty() && state.keys.isEmpty() && state.hardware.isEmpty()) continue;
                 Map<String, Float> values = new LinkedHashMap<>();
-                if (!release && module instanceof ModuleBindings bindings) {
+                if (module instanceof ModuleBindings bindings) {
                     for (var binding : bindings.controls$bindings().entrySet()) {
                         if (state.keys.contains(binding.getValue().get())) values.put(binding.getKey(), 1F);
                     }
                     Map<String, Float> hardware = state.hardware.getOrDefault(target, Map.of());
-                    List<String> actions = ControlAdapters.actions(module);
+                    List<String> actions = hardware.isEmpty() ? List.of() : ControlAdapters.actions(module);
                     for (var input : hardware.entrySet()) {
                         String action = input.getKey();
                         if (actions.contains(action) || action.equals("axis") || action.equals("axis_x") || action.equals("axis_y")) {
@@ -378,7 +419,11 @@ public final class ControlSessions {
                 if (previous.equals(values) && (values.isEmpty() || !repeat)) continue;
                 INVOCATION.set(new Invocation(state.player, panel.getBlockPos()));
                 try {
+                    Object before = com.shanhaii.dashpanels.reverser.content.CouplingControls.read(module);
                     ControlAdapters.apply(module, state.player, values, previous, repeat);
+                    if (!java.util.Objects.equals(before, com.shanhaii.dashpanels.reverser.content.CouplingControls.read(module))) {
+                        state.hudDirty = true;
+                    }
                     changed = true;
                 } finally {
                     INVOCATION.remove();

@@ -7,6 +7,8 @@ import com.shanhaii.omiyadashpanels.controls.api.ControlInputSource;
 import com.shanhaii.omiyadashpanels.controls.ControlPackets;
 import moth.boxxed.panels.api.panel.AbstractPanelBlockEntity;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.KeyMapping;
+import com.shanhaii.omiyadashpanels.cab.client.CabHud;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.core.BlockPos;
@@ -83,6 +85,28 @@ public final class ControlClient {
         IGNORE_UNTIL_RELEASED.addAll(pollKeys(mc));
     }
 
+    // KeyboardHandler runs before vanilla mappings and NeoForge key events. Keep
+    // both edges even if the physical press lasts less than a client tick.
+    public static boolean handleCabKey(long window, int key, int action) {
+        if (!session || !seated || !CabHud.bound(key)) return false;
+        var mc = Minecraft.getInstance();
+        if (window != mc.getWindow().getWindow() || !canDrive(mc)) return false;
+        KeyMapping.set(InputConstants.Type.KEYSYM.getOrCreate(key), false);
+        if (action == GLFW.GLFW_RELEASE) IGNORE_UNTIL_RELEASED.remove(key);
+        if (suspended || action == GLFW.GLFW_REPEAT || IGNORE_UNTIL_RELEASED.contains(key)) return true;
+        var keys = new TreeSet<>(lastKeys);
+        if (action == GLFW.GLFW_PRESS) keys.add(key);
+        else keys.remove(key);
+        if (!keys.equals(lastKeys)) sendFrame(keys, lastInputs);
+        return true;
+    }
+
+    private static boolean canDrive(Minecraft mc) {
+        return mc.level == sessionLevel && mc.getConnection() == sessionConnection
+                && mc.player != null && mc.player.isAlive() && !mc.player.isSpectator()
+                && mc.screen == null && mc.getOverlay() == null && windowFocused(mc) && CabHud.current();
+    }
+
     private static void onRightClick(PlayerInteractEvent.RightClickBlock event) {
         if (!com.shanhaii.omiyadashpanels.cab.CabConfig.LEGACY_SHIFT_CONTROL.get()) return;
         if (event.getHand() != InteractionHand.MAIN_HAND || !event.getLevel().isClientSide()) return;
@@ -112,7 +136,11 @@ public final class ControlClient {
         }
         ticks++;
         Set<Integer> keys = pollKeys(mc);
-        boolean blocked = mc.screen != null || !windowFocused(mc);
+        boolean blocked = seated ? !canDrive(mc) : mc.screen != null || !windowFocused(mc);
+        if (seated && !blocked) {
+            keys.removeIf(key -> !CabHud.bound(key));
+            for (int key : keys) KeyMapping.set(InputConstants.Type.KEYSYM.getOrCreate(key), false);
+        }
         if (blocked || suspended) {
             IGNORE_UNTIL_RELEASED.addAll(keys);
             if (blocked) {
@@ -135,7 +163,10 @@ public final class ControlClient {
         keys.removeAll(IGNORE_UNTIL_RELEASED);
         List<ControlPackets.TargetInput> inputs = sampleSources();
         boolean changed = !keys.equals(lastKeys) || !inputs.equals(lastInputs) || ticks % 10 == 0;
-        if (!changed) return;
+        if (changed) sendFrame(keys, inputs);
+    }
+
+    private static void sendFrame(Set<Integer> keys, List<ControlPackets.TargetInput> inputs) {
         int[] keyArray = keys.stream().limit(MAX_KEYS).mapToInt(Integer::intValue).toArray();
         try {
             PacketDistributor.sendToServer(new ControlPackets.Frame(keyArray, inputs, false));

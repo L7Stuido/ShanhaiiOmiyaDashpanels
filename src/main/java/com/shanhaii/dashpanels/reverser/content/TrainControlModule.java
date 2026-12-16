@@ -31,6 +31,8 @@ public final class TrainControlModule extends TransformableModule implements IMu
     private int tractionRevision;
     private List<ControllerInputMapping> inputMappings=ControllerInputMapping.defaults();
     public com.shanhaii.dashpanels.reverser.traction.TractionSettings traction(){return traction;}
+    public final com.shanhaii.dashpanels.reverser.traction.CabMeters meters =
+            new com.shanhaii.dashpanels.reverser.traction.CabMeters();
     public int tractionRevision(){return tractionRevision;}
     public void traction(com.shanhaii.dashpanels.reverser.traction.TractionSettings value){
         if(!value.valid())throw new IllegalArgumentException("Invalid vehicle parameters");

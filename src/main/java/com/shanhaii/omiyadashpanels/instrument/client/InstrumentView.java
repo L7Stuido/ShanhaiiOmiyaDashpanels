@@ -21,12 +21,15 @@ final class InstrumentView {
     private final Map<String, Integer> surfaces = new HashMap<>();
     private final Set<String> hidden = new HashSet<>();
     private double last = Double.NaN, nextSound;
+    private final SpeedNeedle[] needles = new SpeedNeedle[16];
     private Instrument spec;
     private BbModelDefinition model;
 
     void sample(Instrument d, BbModelDefinition model, double tick, IntToDoubleFunction input) {
         this.spec = d;
         this.model = model;
+        // Lighting and mesh passes may sample the same tick at different partials.
+        if (!Double.isNaN(last) && tick > last - 1) tick = Math.max(last, tick);
         double dt = Double.isNaN(last) || tick < last ? 1000 : tick - last;
         last = tick;
         times.clear();
@@ -39,7 +42,13 @@ final class InstrumentView {
             if (on && !active[i]) trigger[i] = tick;
             if (!on && !active[i] && trigger[i] == 0) trigger[i] = Double.POSITIVE_INFINITY;
             active[i] = on;
-            values[i] = ease(values[i], raw, c.mode == Instrument.Mode.NOTCH ? 1 : c.smooth, dt);
+            if (c.mode == Instrument.Mode.VALUE && "SPEED".equals(c.source)
+                    && c.type == com.shanhaii.omiyadashpanels.telemetry.InstrumentChannelConfig.DataType.SPEED) {
+                if (needles[i] == null) needles[i] = new SpeedNeedle();
+                values[i] = needles[i].sample(tick,raw,c.smooth,dt);
+            } else {
+                values[i] = ease(values[i], raw, c.mode == Instrument.Mode.NOTCH ? 1 : c.smooth, dt);
+            }
             if (!c.visible.isBlank() && !on) hidden.add(c.visible);
         }
         for (int i = 0; i < d.channels.size(); i++) {
@@ -58,6 +67,31 @@ final class InstrumentView {
             if (!lamp.surface.isBlank()) surfaces.put(lamp.surface, i);
         }
     }
+    /** Bridge discrete panel (4 ticks) and HUD (5 ticks) updates at frame time. */
+    private static final class SpeedNeedle {
+        private double start, target, changed, duration, shown;
+
+        double sample(double tick, double input, float smooth, double dt) {
+            if (dt > 10 || duration == 0) {
+                start = target = shown = input;
+                changed = tick;
+                duration = 4;
+                return shown;
+            }
+            double fraction = Math.clamp((tick - changed) / duration,0,1);
+            double current = start + (target - start) * fraction;
+            if (input != target) {
+                start = current;
+                target = input;
+                duration = input == 0 ? 2 : Math.clamp(tick - changed,1,5);
+                changed = tick;
+            }
+            if (target == 0 && tick >= changed + duration) shown = 0;
+            else shown = ease(shown,current,smooth,dt);
+            return shown;
+        }
+    }
+
     private static double ease(double previous, double target, float smoothing, double ticks) {
         return target + (previous - target) * Math.pow(1 - smoothing, ticks);
     }
@@ -70,6 +104,11 @@ final class InstrumentView {
     }
     void draw(PoseStack stack, MultiBufferSource buffers, int light, int overlay) {
         visit(stack, new BbModelDefinition.Visitor() {
+            private final org.joml.Vector3f position = new org.joml.Vector3f();
+            private final org.joml.Vector3f normal = new org.joml.Vector3f();
+            private Geometry.Material material;
+            private boolean emissive;
+            private com.mojang.blaze3d.vertex.VertexConsumer buffer;
             public void anchor(String name, String id, PoseStack pose, float[] origin) {}
             public void mesh(Geometry.Mesh mesh, PoseStack pose, String surface) {
                 int tint = -1, packed = light;
@@ -86,9 +125,13 @@ final class InstrumentView {
                     packed = LightTexture.pack(block, Math.max(LightTexture.sky(light), Math.round(LightTexture.sky(target) * amount)));
                 }
                 for (var face : mesh.faces()) {
-                    var type = glow ? RenderType.entityTranslucentEmissive(face.material().color())
-                            : TextureSlot.buffer(face.material());
-                    BbModelDefinition.drawFace(buffers.getBuffer(type), pose.last(), face, packed, overlay, tint);
+                    if (material != face.material() || emissive != glow) {
+                        material = face.material();
+                        emissive = glow;
+                        var type = glow ? RenderType.entityTranslucentEmissive(material.color()) : TextureSlot.buffer(material);
+                        buffer = buffers.getBuffer(type);
+                    }
+                    BbModelDefinition.drawFace(buffer, pose.last(), face, packed, overlay, tint, position, normal);
                 }
             }
         });
@@ -120,10 +163,10 @@ final class InstrumentView {
         stack.pushPose();
         try {
             stack.translate((spec.width * .5f + spec.x) / 16, spec.y / 16, (spec.height * .5f + spec.z) / 16);
-            stack.mulPose(Axis.YP.rotationDegrees(spec.yaw));
-            stack.mulPose(Axis.XP.rotationDegrees(spec.pitch));
-            stack.mulPose(Axis.ZP.rotationDegrees(spec.roll));
-            stack.scale(spec.scale, spec.scale, spec.scale);
+            if (spec.yaw != 0) stack.mulPose(Axis.YP.rotationDegrees(spec.yaw));
+            if (spec.pitch != 0) stack.mulPose(Axis.XP.rotationDegrees(spec.pitch));
+            if (spec.roll != 0) stack.mulPose(Axis.ZP.rotationDegrees(spec.roll));
+            if (spec.scale != 1) stack.scale(spec.scale, spec.scale, spec.scale);
             stack.pushPose();
             stack.scale(1/16f, 1/16f, 1/16f);
             visitor.anchor("", "", stack, new float[3]);

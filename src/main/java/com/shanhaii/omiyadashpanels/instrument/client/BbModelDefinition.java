@@ -9,7 +9,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import java.io.IOException;
 import com.shanhaii.omiyadashpanels.instrument.*;
 import com.shanhaii.omiyadashpanels.instrument.client.Geometry.*;
-import java.util.function.BiConsumer;
+import org.joml.Quaternionf;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -18,7 +18,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.util.Mth;
 import org.joml.Vector3f;
 
@@ -46,14 +45,20 @@ public final class BbModelDefinition implements AutoCloseable {
     private final List<TextureSlot> textures;
 
     private final List<BbAnimation> clips;
+    private final Map<String, BbAnimation> clipIndex = new HashMap<>();
     public List<BbAnimation> animations() { return clips; }
     public BbAnimation animation(String id) {
-        return clips.stream().filter(c -> (c.id().equals(id) || c.name().equals(id)) && c.unsupported().isEmpty()).findFirst().orElse(null);
+        return clipIndex.get(id);
     }
 
     private BbModelDefinition(List<Element> elements, List<Node> roots,
                               Map<String, Node> aliases, List<TextureSlot> textures, List<BbAnimation> clips) {
         this.clips = clips;
+        for (var clip : clips) {
+            if (!clip.unsupported().isEmpty()) continue;
+            clipIndex.putIfAbsent(clip.id(), clip);
+            clipIndex.putIfAbsent(clip.name(), clip);
+        }
         this.elements = List.copyOf(elements);
         this.roots = List.copyOf(roots);
         this.aliases = Map.copyOf(aliases);
@@ -130,7 +135,7 @@ public final class BbModelDefinition implements AutoCloseable {
         // Rebuild aliases with the actual group nodes.  Group aliases cannot be
         // known until the recursive outliner has been read.
         for (Node node : roots) collectAliases(node, aliases);
-        var clips = BbAnimation.read(root);
+        var clips = BbAnimation.read(root, aliases.keySet());
         return new BbModelDefinition(elements, roots, aliases, TextureSlot.parse(root), clips);
     }
 
@@ -164,6 +169,7 @@ public final class BbModelDefinition implements AutoCloseable {
     @Override public void close() { textures.forEach(TextureSlot::close); }
 
     public interface Visitor {
+        default boolean needsMeshes() { return true; }
         void anchor(String name, String uuid, PoseStack stack, float[] origin);
         void mesh(Mesh mesh, PoseStack stack, String surface);
     }
@@ -176,43 +182,64 @@ public final class BbModelDefinition implements AutoCloseable {
         stack.popPose();
     }
 
-    private void walk(Node node,PoseStack stack, Map<BbAnimation, Double> times, Visitor visitor,
-                      java.util.Set<String> surfaces,java.util.Set<String> hidden,String surface) {
-        Element el=node instanceof ElementNode e?e.element:null;
-        GroupNode group=node instanceof GroupNode g?g:null;
-        if (group!=null?!group.enabled:!el.visible) return;
-        String name=group!=null?group.name:el.name;
-        String uuid=group!=null?group.uuid:el.uuid;
-        if (hidden.contains(name)||hidden.contains(uuid)) return;
-        if (surfaces.contains(name)) surface=name;
-        if (surfaces.contains(uuid)) surface=uuid;
-        float[] origin=group!=null?group.origin:el.origin;
-        float[] rotation=group!=null?group.rotation:el.rotation;
-        stack.pushPose();
-        var move=new Vector3f();
-        var turn=new Vector3f(rotation);
-        var scale=new Vector3f(1);
-        for (var entry:times.entrySet()) {
-            var pose=entry.getKey().sample(uuid,entry.getValue());
-            if (pose==null) pose=entry.getKey().sample(name,entry.getValue());
-            if (pose==null) continue;
-            move.add(pose.position());
-            turn.add(pose.rotation());
-            scale.mul(pose.scale());
+    private static Quaternionf rotationOf(float[] angles) {
+        if (angles[0] == 0 && angles[1] == 0 && angles[2] == 0) return null;
+        return new Quaternionf().rotationZYX((float) Math.toRadians(angles[2]),
+                (float) Math.toRadians(angles[1]), (float) Math.toRadians(angles[0]));
+    }
+
+    private void walk(Node node, PoseStack stack, Map<BbAnimation, Double> times, Visitor visitor,
+                      java.util.Set<String> surfaces, java.util.Set<String> hidden, String surface) {
+        Element el = node instanceof ElementNode e ? e.element : null;
+        GroupNode group = node instanceof GroupNode g ? g : null;
+        if (group != null ? !group.enabled : !el.visible) return;
+        String name = group != null ? group.name : el.name;
+        String uuid = group != null ? group.uuid : el.uuid;
+        if (hidden.contains(name) || hidden.contains(uuid)) return;
+        if (surfaces.contains(name)) surface = name;
+        if (surfaces.contains(uuid)) surface = uuid;
+        float[] origin = group != null ? group.origin : el.origin;
+        Quaternionf rotation = group != null ? group.baseRotation : el.baseRotation;
+        // Samples own their vectors. Only animated nodes need mutable transforms.
+        BbAnimation.Sample combined = null;
+        for (var entry : times.entrySet()) {
+            var pose = entry.getKey().sample(uuid, entry.getValue());
+            if (pose == null) pose = entry.getKey().sample(name, entry.getValue());
+            if (pose == null) continue;
+            if (combined == null) {
+                combined = pose;
+                float[] base = group != null ? group.rotation : el.rotation;
+                combined.rotation().set(base[0] + pose.rotation().x, base[1] + pose.rotation().y, base[2] + pose.rotation().z);
+            } else {
+                combined.position().add(pose.position());
+                combined.rotation().add(pose.rotation());
+                combined.scale().mul(pose.scale());
+            }
         }
-        stack.translate(move.x+origin[0],move.y+origin[1],move.z+origin[2]);
-        stack.mulPose(new org.joml.Quaternionf().rotationZYX((float)Math.toRadians(turn.z),
-                (float)Math.toRadians(turn.y),(float)Math.toRadians(turn.x)));
-        stack.scale(scale.x,scale.y,scale.z);
-        stack.translate(-origin[0],-origin[1],-origin[2]);
-        visitor.anchor(name,uuid,stack,origin);
-        if (group!=null) {
-            for (Node child:group.children) walk(child,stack,times,visitor,surfaces,hidden,surface);
-        } else if (!el.locator) {
-            String selected=surface;
-            el.visit(this,stack,(mesh,pose)->visitor.mesh(mesh,pose,selected));
+        boolean transformed = combined != null || rotation != null;
+        if (transformed) {
+            stack.pushPose();
+            if (combined != null) {
+                var move = combined.position();
+                var turn = combined.rotation();
+                var scale = combined.scale();
+                stack.translate(move.x + origin[0], move.y + origin[1], move.z + origin[2]);
+                stack.mulPose(new Quaternionf().rotationZYX((float) Math.toRadians(turn.z),
+                        (float) Math.toRadians(turn.y), (float) Math.toRadians(turn.x)));
+                stack.scale(scale.x, scale.y, scale.z);
+            } else {
+                stack.translate(origin[0], origin[1], origin[2]);
+                stack.mulPose(rotation);
+            }
+            stack.translate(-origin[0], -origin[1], -origin[2]);
         }
-        stack.popPose();
+        visitor.anchor(name, uuid, stack, origin);
+        if (group != null) {
+            for (Node child : group.children) walk(child, stack, times, visitor, surfaces, hidden, surface);
+        } else if (!el.locator && visitor.needsMeshes()) {
+            el.visit(this, stack, visitor, surface);
+        }
+        if (transformed) stack.popPose();
     }
 
     private Node resolve(String alias) {
@@ -431,6 +458,7 @@ public final class BbModelDefinition implements AutoCloseable {
         private final String id;
         private final float[] origin;
         private final float[] rotation;
+        private final Quaternionf baseRotation;
         private final boolean enabled;
         private final List<Node> children;
 
@@ -446,6 +474,7 @@ public final class BbModelDefinition implements AutoCloseable {
             this.id = id == null ? "" : id;
             this.origin = origin == null ? new float[] {0, 0, 0} : origin;
             this.rotation = rotation == null ? new float[] {0, 0, 0} : rotation;
+            this.baseRotation = rotationOf(this.rotation);
             this.enabled = enabled;
             this.children = children == null ? new ArrayList<>() : children;
         }
@@ -460,6 +489,7 @@ public final class BbModelDefinition implements AutoCloseable {
         private final float[] to;
         private final float[] origin;
         private final float[] rotation;
+        private final Quaternionf baseRotation;
         private final float inflate;
         private final Map<String, Face> faces;
         private final Map<String, float[]> vertices;
@@ -477,6 +507,7 @@ public final class BbModelDefinition implements AutoCloseable {
             this.to = to;
             this.origin = origin;
             this.rotation = rotation;
+            this.baseRotation = rotationOf(rotation);
             this.inflate = inflate;
             this.faces = faces;
             this.vertices = vertices;
@@ -505,19 +536,26 @@ public final class BbModelDefinition implements AutoCloseable {
 
         private boolean locator;
         private Mesh baked;
-        private void visit(BbModelDefinition model,PoseStack stack,BiConsumer<Mesh,PoseStack> visitor) {
+        private void visit(BbModelDefinition model, PoseStack stack, Visitor visitor, String surface) {
             if (baked == null) {
                 List<Geometry.Face> faces = new ArrayList<>();
                 if (mesh) renderMesh(model,faces);
                 else renderCube(model,faces);
                 baked = new Mesh(faces);
             }
-            stack.pushPose();
-            // Mesh vertices are relative to their element origin. Cube bounds are already in model space.
-            if (mesh) stack.translate(origin[0], origin[1], origin[2]);
-            stack.scale(16,16,16);
-            visitor.accept(baked,stack);
-            stack.popPose();
+            // Cubes are in model space. A uniform power-of-two scale can be undone
+            // exactly without copying the pose and normal matrices for every cube.
+            if (mesh) {
+                stack.pushPose();
+                stack.translate(origin[0], origin[1], origin[2]);
+            }
+            stack.scale(16, 16, 16);
+            try {
+                visitor.mesh(baked, stack, surface);
+            } finally {
+                if (mesh) stack.popPose();
+                else stack.scale(PIXEL, PIXEL, PIXEL);
+            }
         }
         private void renderCube(BbModelDefinition model, List<Geometry.Face> output) {
             float minX = from[0] - inflate;
@@ -624,9 +662,9 @@ public final class BbModelDefinition implements AutoCloseable {
     private static Vertex vertex(float[] p,float[] uv,TextureSlot texture) {
         return new Vertex(p[0]*PIXEL,p[1]*PIXEL,p[2]*PIXEL,uv[0]/texture.width,uv[1]/texture.height);
     }
-    static void drawFace(VertexConsumer consumer, PoseStack.Pose pose, Geometry.Face face, int light, int overlay, int tint) {
-        var normal = pose.transformNormal(face.nx(), face.ny(), face.nz(), new Vector3f());
-        var position = new Vector3f();
+    static void drawFace(VertexConsumer consumer, PoseStack.Pose pose, Geometry.Face face, int light, int overlay, int tint,
+                         Vector3f position, Vector3f normal) {
+        pose.transformNormal(face.nx(), face.ny(), face.nz(), normal);
         emit(consumer, pose, face.a(), position, normal, light, overlay, tint);
         emit(consumer, pose, face.b(), position, normal, light, overlay, tint);
         emit(consumer, pose, face.c(), position, normal, light, overlay, tint);
