@@ -4,6 +4,9 @@ import com.mojang.logging.LogUtils;
 import com.shanhaii.dashpanels.reverser.content.*;
 import com.shanhaii.dashpanels.reverser.traction.*;
 import com.shanhaii.omiyadashpanels.operations.CabNavigation;
+import com.shanhaii.omiyadashpanels.instrument.Fitted;
+import com.shanhaii.omiyadashpanels.instrument.Instrument;
+import com.shanhaii.omiyadashpanels.instrument.WorkshopNetwork;
 import java.util.Collections;
 import com.shanhaii.omiyadashpanels.cab.*;
 import com.shanhaii.dashpanels.reverser.compat.SableDashpanelsAccess;
@@ -378,44 +381,111 @@ public final class ControlSessions {
         return true;
     }
 
+    // Waiting for models never grants authority or reserves the consist. Re-check both
+    // the physical seat and the currently installed versions before granting a session.
+    private record PendingCab(ServerPlayer player, UUID mount, UUID cab, int seatIndex, int end,
+                              ControlPackets.CabResources offer, long sentAt) {
+        boolean matches(ServerPlayer rider, CabBindings.Cab binding, UUID body) {
+            var vehicle = rider.getVehicle();
+            return player == rider && vehicle != null && mount.equals(vehicle.getUUID())
+                    && seatIndex == ControlSessions.seatIndex(rider) && cab.equals(binding.id)
+                    && offer.body().equals(body) && offer.seat().equals(binding.seat);
+        }
+    }
+    private static final Map<UUID, PendingCab> WAITING = new HashMap<>();
+
+    static boolean resourcesReady(ServerPlayer player, ControlPackets.CabReady packet) {
+        var pending = WAITING.get(player.getUUID());
+        if (pending == null || pending.player != player || !pending.offer.body().equals(packet.body())
+                || !pending.offer.request().equals(packet.request())) return false;
+        return pollCab(player, pending);
+    }
+
+    private static boolean readyForCab(State state, List<AbstractPanelBlockEntity> bound, PendingCab receipt) {
+        var required = new java.util.TreeSet<String>();
+        boolean missing = false;
+        for (var panel : bound) {
+            for (var module : panel.getModules().values()) {
+                if (!(module instanceof Fitted fitted)) continue;
+                var data = fitted.instrument();
+                if (data.hash.isEmpty() || data.definition.template == Instrument.Template.DECORATION) continue;
+                if (WorkshopNetwork.find(data.hash) != null) required.add(data.hash);
+                else missing = true;
+            }
+        }
+        var player = state.player;
+        var id = player.getUUID();
+        var versions = List.copyOf(required);
+        var pending = WAITING.get(id);
+        if (!versions.isEmpty()) {
+            boolean same = pending != null && pending.matches(player, state.cab, state.body)
+                    && pending.end == state.end && pending.offer.hashes().equals(versions);
+            if (!same || pending != receipt) {
+                long tick = state.level.getGameTime();
+                if (!same || tick - pending.sentAt >= 60) {
+                    var offer = same ? pending.offer : new ControlPackets.CabResources(
+                            state.body, state.cab.seat, UUID.randomUUID(), versions);
+                    WAITING.put(id, new PendingCab(player, player.getVehicle().getUUID(), state.cab.id,
+                            state.seatIndex, state.end, offer, tick));
+                    PacketDistributor.sendToPlayer(player, offer);
+                }
+                return false;
+            }
+        }
+        WAITING.remove(id);
+        if (missing) player.displayClientMessage(Component.literal("部分仪表未入库，已保留驾驶 HUD"), true);
+        return true;
+    }
+
     /** Called from the server tick; exposed for integration tests using real seat entities. */
     public static void pollSeat(ServerPlayer player) {
+        pollCab(player, null);
+    }
+
+    private static boolean pollCab(ServerPlayer player, PendingCab receipt) {
         BlockPos seat = CabBindings.occupiedSeat(player);
         boolean conductor = seat == null;
         if (conductor) seat = crewAnchor(player);
         UUID id = player.getUUID();
+        if (conductor || seat == null || !player.isAlive() || player.isSpectator()) WAITING.remove(id);
         State current = SESSIONS.get(id);
         if (current != null && current.cab != null) {
-            if (current.cab.seat.equals(seat) && valid(current)) return;
+            if (current.cab.seat.equals(seat) && valid(current)) return false;
             stop(player, true);
         }
-        if (seat == null) { SUPPRESSED_SEATS.remove(id); return; }
-        if (seat.equals(SUPPRESSED_SEATS.get(id)) || !player.isAlive() || player.isSpectator()) return;
+        if (seat == null) { SUPPRESSED_SEATS.remove(id); return false; }
+        if (seat.equals(SUPPRESSED_SEATS.get(id)) || !player.isAlive() || player.isSpectator()) return false;
         SUPPRESSED_SEATS.remove(id);
         var cab = CabBindings.get(player.serverLevel()).at(seat);
-        if (cab == null || cab.panels.isEmpty()) return;
-        ServerSubLevel body = bodyAt(player.serverLevel(), seat); if (body == null) return;
+        if (cab == null || cab.panels.isEmpty()) return false;
+        ServerSubLevel body = bodyAt(player.serverLevel(), seat); if (body == null) return false;
 
+        var pending = WAITING.get(id);
+        if (receipt != null && (pending != receipt || !receipt.matches(player, cab, body.getUniqueId()))) return false;
+        if (pending != null && receipt == null && pending.matches(player, cab, body.getUniqueId())
+                && player.serverLevel().getGameTime() - pending.sentAt < 60) return false;
         AbstractPanelBlockEntity panel = null;
         for (var ref : cab.panels) if (bodyAt(player.serverLevel(), ref.pos()) == body
                 && SableDashpanelsAccess.findBlockEntity(player.level(), ref.pos()) instanceof AbstractPanelBlockEntity p
                 && !p.isRemoved()) { panel = p; break; }
-        if (panel == null) return;
+        if (panel == null) return false;
         stop(player, false);
         State state = new State(player, panel.getBlockPos(), body.getUniqueId(), facingOf(panel)); state.cab = cab;
         state.seatIndex = seatIndex(player);
         if (state.seatIndex > 0 && state.level.getBlockEntity(seat) != null) {
             var mounts = state.level.getBlockEntity(seat).saveWithFullMetadata(state.level.registryAccess()).getCompound("OmiyaAssemblyMounts");
             if (conductor) {
-                if (state.seatIndex != mounts.getInt("ConductorSeat")) return;
+                if (state.seatIndex != mounts.getInt("ConductorSeat")) return false;
                 state.end = 2;
                 state.doorSides = mounts.contains("ConductorSides") ? mounts.getInt("ConductorSides") & 3 : 3;
             } else state.end = mounts.getInt("RearDriverSeat") == state.seatIndex ? -1 : 1;
         }
-        if (conductor && !state.conductor()) return;
-        for (var bound : panels(state)) for (var module : bound.getModules().values())
+        if (conductor && !state.conductor()) return false;
+        var boundPanels = panels(state);
+        for (var bound : boundPanels) for (var module : bound.getModules().values())
             if (module instanceof TrainControlModule controller) state.desk = controller;
-        if (!claim(state)) return;
+        if (!claim(state)) return false;
+        if (!state.conductor() && !readyForCab(state, boundPanels, receipt)) return false;
         if (!state.conductor() && state.desk != null) {
             var desk = state.desk;
             if (desk.rearActive != (state.end < 0)) {
@@ -423,7 +493,7 @@ public final class ControlSessions {
                         || !desk.driverReleased && PhysicalTraction.pressures(body).bc() < 10) {
                     if (state.level.getGameTime()%20 == 0)
                         player.displayClientMessage(Component.literal("换端需停稳、关自动并保持制动"),true);
-                    return;
+                    return false;
                 }
                 desk.rearActive = state.end < 0;
                 cab.drivingEnd(desk.rearActive);
@@ -434,6 +504,7 @@ public final class ControlSessions {
         }
         SESSIONS.put(player.getUUID(), state);
         PacketDistributor.sendToPlayer(player, state.packet()); sendCab(state);
+        return true;
     }
 
     public static boolean isActiveSource(Module module) {
@@ -729,10 +800,11 @@ public final class ControlSessions {
     }
 
     public static void logout(PlayerEvent.PlayerLoggedOutEvent event) {
+        WAITING.remove(event.getEntity().getUUID());
         SeatBindingCableItem.forget(event.getEntity().getUUID());
         if (event.getEntity() instanceof ServerPlayer player) { stop(player, false); SUPPRESSED_SEATS.remove(player.getUUID()); }
     }
 
-    public static void serverStopped(ServerStoppedEvent event) { SESSIONS.clear(); SUPPRESSED_SEATS.clear(); SeatBindingCableItem.clear(); }
+    public static void serverStopped(ServerStoppedEvent event) { SESSIONS.clear(); WAITING.clear(); SUPPRESSED_SEATS.clear(); SeatBindingCableItem.clear(); }
 }
 

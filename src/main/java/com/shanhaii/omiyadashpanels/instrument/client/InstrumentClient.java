@@ -2,6 +2,8 @@ package com.shanhaii.omiyadashpanels.instrument.client;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.shanhaii.omiyadashpanels.instrument.*;
+import com.shanhaii.omiyadashpanels.controls.ControlPackets;
+import dev.ryanhcode.sable.Sable;
 import com.shanhaii.omiyadashpanels.instrument.WorkshopNetwork.*;
 import moth.boxxed.panels.api.module.Module;
 import net.minecraft.client.Minecraft;
@@ -40,13 +42,53 @@ public final class InstrumentClient {
     private static Outgoing upload;
     private static long tick, next;
     private static String requested = "";
+    private static ControlPackets.CabResources cab;
+    private static long cabReceived;
+
+    private static void prepareCab(ControlPackets.CabResources offer) {
+        cab = offer;
+        cabReceived = tick;
+        for (String hash : offer.hashes()) {
+            if (!hash.matches("[a-f0-9]{64}")) {
+                cab = null;
+                return;
+            }
+            server.add(hash);
+            if (!library.containsKey(hash) && !missing.contains(hash) && !load(hash)) missing.add(hash);
+            failed.remove(hash);
+        }
+    }
+
+    private static void checkCab() {
+        var mc = Minecraft.getInstance();
+        if (cab == null || mc.level == null) return;
+        if (tick - cabReceived > 120) {
+            cab = null;
+            return;
+        }
+        var body = Sable.HELPER.getContaining(mc.level, cab.seat());
+        if (body == null || !body.getUniqueId().equals(cab.body()) || !mc.player.isPassenger()) return;
+        int ready = 0;
+        for (String hash : cab.hashes()) {
+            if (loaded.containsKey(hash)) ready++;
+            else if (loading.size() < 2) model(hash);
+        }
+        if (ready == cab.hashes().size()) {
+            PacketDistributor.sendToServer(new ControlPackets.CabReady(cab.body(), cab.request()));
+            cab = null;
+        } else if ((tick - cabReceived) % 20 == 0) {
+            status("正在准备驾驶仪表 " + ready + "/" + cab.hashes().size());
+        }
+    }
 
     public static void register(IEventBus bus) {
+        ControlPackets.clientResourcesHandler = InstrumentClient::prepareCab;
         bus.addListener(InstrumentMaterials::register);
         bus.addListener((RegisterClientReloadListenersEvent e) -> e.registerReloadListener(
                 (net.minecraft.server.packs.resources.ResourceManagerReloadListener) manager -> Minecraft.getInstance().execute(InstrumentClient::clearModels)));
         NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut e) -> {
             clearModels();
+            cab = null;
             server.clear();
             missing.clear();
             library.clear();
@@ -58,6 +100,7 @@ public final class InstrumentClient {
         NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post e) -> {
             tick++;
             if (Minecraft.getInstance().player == null) return;
+            checkCab();
             if (upload != null) {
                 boolean complete = upload.sendBatch(PacketDistributor::sendToServer);
                 if (Minecraft.getInstance().screen instanceof WorkshopScreen editor)
@@ -66,7 +109,8 @@ public final class InstrumentClient {
             }
             if (tick < next || missing.isEmpty()) return;
             if (transfer != null && !transfer.expired()) return;
-            requested = missing.iterator().next();
+            requested = cab == null ? missing.iterator().next()
+                    : cab.hashes().stream().filter(missing::contains).findFirst().orElseGet(() -> missing.iterator().next());
             PacketDistributor.sendToServer(new Packet(Action.FETCH, BlockPos.ZERO, requested));
             next = tick + 160;
         });
@@ -114,7 +158,12 @@ public final class InstrumentClient {
                     transfer = null;
                     var packs = InstrumentPack.decode(bytes);
                     if (packs.size() != 1 || !packs.getFirst().hash().equals(requested)) throw new IOException("仪表下载校验失败");
-                    InstrumentPack.install(GAME, packs);
+                    // A corrupt or read-only cache must not strand a valid, verified download.
+                    try {
+                        InstrumentPack.install(GAME, packs);
+                    } catch (IOException error) {
+                        com.mojang.logging.LogUtils.getLogger().warn("仪表缓存写入失败，本次使用内存副本 {}", requested, error);
+                    }
                     library.put(requested, packs.getFirst());
                     missing.remove(requested);
                     failed.remove(requested);
@@ -126,6 +175,7 @@ public final class InstrumentClient {
         } catch (IOException e) {
             transfer = null;
             missing.remove(requested);
+            next = tick + 5;
             status(e.getMessage());
         }
     }

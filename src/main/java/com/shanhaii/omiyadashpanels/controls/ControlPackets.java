@@ -17,10 +17,16 @@ public final class ControlPackets {
     public static final int MAX_INPUTS = 64;
     public static Consumer<Session> clientSessionHandler = active -> {};
 
+    public static Consumer<CabResources> clientResourcesHandler = resources -> {};
+
     private ControlPackets() {}
 
     public static void register(RegisterPayloadHandlersEvent event) {
-        var registrar = event.registrar("controls_3");
+        var registrar = event.registrar("controls_4");
+        registrar.playToClient(CabResources.TYPE, CabResources.CODEC, (packet, context) ->
+                context.enqueueWork(() -> clientResourcesHandler.accept(packet)));
+        registrar.playToServer(CabReady.TYPE, CabReady.CODEC, (packet, context) ->
+                context.enqueueWork(() -> ControlSessions.resourcesReady((ServerPlayer) context.player(), packet)));
         registrar.playToServer(Select.TYPE, Select.CODEC, (packet, context) ->
                 context.enqueueWork(() -> ControlSessions.select((ServerPlayer) context.player(), packet.pos())));
         registrar.playToServer(Frame.TYPE, Frame.CODEC, (packet, context) ->
@@ -34,6 +40,38 @@ public final class ControlPackets {
         public static final StreamCodec<RegistryFriendlyByteBuf, Select> CODEC = StreamCodec.of(
                 (buf, value) -> buf.writeBlockPos(value.pos), buf -> new Select(buf.readBlockPos()));
         @Override public Type<Select> type() { return TYPE; }
+    }
+
+    /** The request UUID identifies one immutable set of versions for one mounted seat. */
+    public record CabResources(UUID body, BlockPos seat, UUID request, List<String> hashes) implements CustomPacketPayload {
+        public static final Type<CabResources> TYPE = new Type<>(ReverserAddon.path("cab_resources"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, CabResources> CODEC = StreamCodec.of(
+                (buf, value) -> {
+                    buf.writeUUID(value.body);
+                    buf.writeBlockPos(value.seat);
+                    buf.writeUUID(value.request);
+                    buf.writeCollection(value.hashes, (out, hash) -> out.writeUtf(hash, 64));
+                }, buf -> {
+                    UUID body = buf.readUUID();
+                    BlockPos seat = buf.readBlockPos();
+                    UUID request = buf.readUUID();
+                    int count = buf.readVarInt();
+                    if (count <= 0 || count > 8192) throw new IllegalArgumentException("Invalid cab instrument count");
+                    var hashes = new ArrayList<String>(count);
+                    for (int i = 0; i < count; i++) hashes.add(buf.readUtf(64));
+                    return new CabResources(body, seat, request, List.copyOf(hashes));
+                });
+        @Override public Type<CabResources> type() { return TYPE; }
+    }
+
+    public record CabReady(UUID body, UUID request) implements CustomPacketPayload {
+        public static final Type<CabReady> TYPE = new Type<>(ReverserAddon.path("cab_ready"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, CabReady> CODEC = StreamCodec.of(
+                (buf, value) -> {
+                    buf.writeUUID(value.body);
+                    buf.writeUUID(value.request);
+                }, buf -> new CabReady(buf.readUUID(), buf.readUUID()));
+        @Override public Type<CabReady> type() { return TYPE; }
     }
 
     public record TargetInput(BlockPos pos, String module, String action, float value) {}
