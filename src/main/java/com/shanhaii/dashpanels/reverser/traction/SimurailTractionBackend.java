@@ -35,6 +35,49 @@ public final class SimurailTractionBackend {
     private static final Map<Object,Reading> READINGS=new ConcurrentHashMap<>();
     private static final Map<UUID,Integer> DIRECTIONS=new HashMap<>();
     private static final Map<UUID,String> AXES=new HashMap<>();
+    private static final Map<ServerSubLevel,ReceiverBrake> RECEIVERS = new WeakHashMap<>();
+
+    /** Observe the previous lead before any desk publishes this tick's commands. */
+    private static void checkReceivers(ServerLevel level, List<TrainControlModule> controllers) {
+        var leads = new IdentityHashMap<ServerSubLevel, UUID>();
+        for (var desk : controllers) {
+            if (!desk.traction().full() || !(CouplingPanels.body(desk) instanceof ServerSubLevel body)) continue;
+            var view = TrainControlNetwork.view(level,desk);
+            if (view != null && view.transmitter() != null
+                    && CouplingPanels.body(view.transmitter()) instanceof ServerSubLevel source && source != body
+                    && desk.status() == TrainControlModule.RECEIVING) {
+                leads.put(body,source.getUniqueId());
+            }
+        }
+        // A cable edge can change between two cached mechanical samples. Refresh
+        // both ends together so the old head cannot overwrite a detached car.
+        boolean changed = false;
+        for (var entry : RECEIVERS.entrySet()) {
+            var body = entry.getKey();
+            if (body.getLevel() == level && !Objects.equals(entry.getValue().wire(), leads.get(body))) changed = true;
+        }
+        if (changed) TrainDynamicsSampler.forget(level);
+        for (var body : leads.keySet()) RECEIVERS.computeIfAbsent(body, key -> new ReceiverBrake());
+        RECEIVERS.entrySet().removeIf(entry -> {
+            var body = entry.getKey();
+            if (body.getLevel() != level) return false;
+            if (body.isRemoved() || body.getPlot() == null) return true;
+            var guard = entry.getValue();
+            var wire = leads.get(body);
+            if (wire != null && wire.equals(guard.wire()) && !guard.holding()) return false;
+            UUID expected = wire != null ? wire : guard.lead();
+            boolean attached = TrainDynamicsSampler.connectedBodies(level,body).stream()
+                    .anyMatch(car -> car.getUniqueId().equals(expected));
+            boolean local = guard.holding() && controllers.stream().anyMatch(desk ->
+                    CouplingPanels.body(desk) == body && com.shanhaii.omiyadashpanels.controls.ControlSessions.activeEnd(desk) != 0);
+            return !guard.update(wire,attached,body.latestLinearVelocity.length(),local);
+        });
+    }
+
+    private static boolean receiverBrake(ServerSubLevel body) {
+        var guard = RECEIVERS.get(body);
+        return guard != null && guard.holding();
+    }
     public static Command command(PhysicsBogeyBlockEntity b,ServerSubLevel body){var c=COMMANDS.get(b);return c!=null&&c.body==body?c:null;}
     public static void report(Object axle,Reading r){READINGS.put(axle,r);}
     public static DynamicsReadout dynamics(ServerSubLevel body){
@@ -51,8 +94,8 @@ public final class SimurailTractionBackend {
         return new DynamicsReadout(traction,resistance,brake,expected>0&&read==expected,
                 expected>0&&resistanceRead==expected,estimated);
     }
-    public static void clear(){COMMANDS.clear();READINGS.clear();DIRECTIONS.clear();AXES.clear();}
-    public static void forget(ServerLevel level){COMMANDS.entrySet().removeIf(e->e.getValue().body.getLevel()==level);prune();}
+    public static void clear(){RECEIVERS.clear();COMMANDS.clear();READINGS.clear();DIRECTIONS.clear();AXES.clear();}
+    public static void forget(ServerLevel level){RECEIVERS.keySet().removeIf(body -> body.getLevel()==level);COMMANDS.entrySet().removeIf(e->e.getValue().body.getLevel()==level);prune();}
     private static void prune(){var live=new HashSet<Object>();var ids=new HashSet<UUID>();for(var e:COMMANDS.entrySet()){
         live.add(e.getKey().getAxle(true));live.add(e.getKey().getAxle(false));ids.add(e.getValue().body.getUniqueId());}
         READINGS.keySet().retainAll(live);DIRECTIONS.keySet().retainAll(ids);AXES.keySet().retainAll(ids);}
@@ -60,6 +103,7 @@ public final class SimurailTractionBackend {
         var live=new HashSet<PhysicsBogeyBlockEntity>();
         var controllers=CouplingPanels.loaded(level).stream().flatMap(p->p.getModules().values().stream())
                 .filter(m->m instanceof TrainControlModule).map(m->(TrainControlModule)m).toList();
+        checkReceivers(level,controllers);
         var profiles = ManualConsist.profiles(level);
         for(var c:controllers){
             c.directionInterlocked=false;
@@ -199,7 +243,9 @@ public final class SimurailTractionBackend {
             }
             if(!error.equals("运行就绪")||direction==0||forward==null)request=0;
             double brakeDemand=directMode?direct.brakeDemand():0;
-            if (holdConflict || c.driverReleased || !directMode && c.confirmDirection || steam && c.steam.unattended()) {
+            boolean separated = receiverBrake(body);
+            if (separated) error = "重联失联 · 制动保持";
+            if (separated || holdConflict || c.driverReleased || !directMode && c.confirmDirection || steam && c.steam.unattended()) {
                 request = 0;
                 direction = 0;
                 brakeDemand = 1;
@@ -289,17 +335,18 @@ public final class SimurailTractionBackend {
             // only to the enabled motor bogeys. A disconnected trailer still follows its own BC.
             double force = car.motors() == 0 || train.force <= 0 ? 0
                     : acceleration * train.mass * car.profile().forceKN() / train.force;
-            boolean controlled = emergency || direct && desk.trainlineCars.contains("body:" + body.getUniqueId());
+            boolean separated = receiverBrake(body);
+            boolean controlled = separated || emergency || direct && desk.trainlineCars.contains("body:" + body.getUniqueId());
             if (settings.steam() && desk.automatic() && controlled) {
                 for (var node : car.brakes()) node.steamAutomaticBrake(body.getLevel().getGameTime(), brakeDemand);
             }
             bogeyCount += car.bogeys().size();
             for (var bogey : car.bogeys()) {
                 var local = PhysicalTraction.brakeAt(units,bogey.getBlockPos(),0,false);
-                boolean motor = car.motors() > 0 && ManualConsist.motor(bogey, settings);
+                boolean motor = !separated && car.motors() > 0 && ManualConsist.motor(bogey, settings);
                 var cmd = new Command(body,settings,motor ? request : 0,direction,axis.x,axis.y,axis.z,
                         local.bc(),local.valid(),car.bogeys().size()*2,car.motors()*2,weather,plus,limit * ManualConsist.INERTIA,
-                        controlled ? brakeDemand : 0,controlled,stamp,motor ? force * ManualConsist.INERTIA : 0);
+                        separated ? 1 : controlled ? brakeDemand : 0,controlled,stamp,motor ? force * ManualConsist.INERTIA : 0);
                 live.add(bogey);
                 COMMANDS.put(bogey,cmd);
                 for (int axle = 0; axle < 2; axle++) {
