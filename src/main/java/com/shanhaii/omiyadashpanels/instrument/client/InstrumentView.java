@@ -26,6 +26,9 @@ final class InstrumentView {
     private BbModelDefinition model;
 
     void sample(Instrument d, BbModelDefinition model, double tick, IntToDoubleFunction input) {
+        sample(d,model,tick,input,1);
+    }
+    void sample(Instrument d, BbModelDefinition model, double tick, IntToDoubleFunction input, double brightness) {
         this.spec = d;
         this.model = model;
         // Lighting and mesh passes may sample the same tick at different partials.
@@ -63,6 +66,7 @@ final class InstrumentView {
             var lamp = d.lamps.get(i);
             if (lamp.kind == Instrument.Light.OFF) continue;
             double strength = lamp.channel < 0 ? 1 : values[lamp.channel];
+            if (lamp.channel >= 0 && "PANEL".equals(d.channels.get(lamp.channel).name)) strength *= brightness;
             levels[i] = ease(levels[i], strength * lamp.intensity, lamp.fade, dt);
             if (!lamp.surface.isBlank()) surfaces.put(lamp.surface, i);
         }

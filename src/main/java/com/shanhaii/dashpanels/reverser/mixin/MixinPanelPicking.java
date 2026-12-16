@@ -33,6 +33,8 @@ public class MixinPanelPicking {
         boolean placing=PlacementManager.isMovingModule() || moth.boxxed.panels.api.module.ModuleType.isRegisteredModule(player.getMainHandItem().getItem());
         boolean editing = !placing && player.getMainHandItem().is(moth.boxxed.panels.index.PanelTags.Items.WRENCH)
                 && !player.isShiftKeyDown() && !mc.options.keyShift.isDown() && !net.minecraft.client.gui.screens.Screen.hasControlDown();
+        double nearestCab = Double.POSITIVE_INFINITY;
+        BlockHitResult cab = null;
         double nearestEditable = best;
         BlockHitResult editablePanel = null;
         var candidates=new java.util.HashSet<>(PanelModulesHitHandler.getNear());
@@ -47,7 +49,12 @@ public class MixinPanelPicking {
             if(placing)continue;
             for(var module:panel.getModules().values()) {
                 if(PlacementManager.isMovingModule(module))continue;
-                var m=PanelGeometry.clip(module.getVoxelShape(),PanelGeometry.shape(module),ray.eye(),ray.end());
+                var m=PanelGeometry.clip(PanelPicking.target(module),PanelGeometry.shape(module),ray.eye(),ray.end());
+                if (m != null && !editing && m.distanceSquared() < nearestCab && !(result instanceof EntityHitResult)
+                        && PanelPicking.cabClear(module,eye,eye.add(view.scale(Math.sqrt(m.distanceSquared()))))) {
+                    nearestCab = m.distanceSquared();
+                    cab = new BlockHitResult(panel.getBlockPos().getCenter(),Direction.UP,panel.getBlockPos(),false);
+                }
                 // A panel face may cover a recessed instrument. Ordinary blocks and entities still stop the pick.
                 if (editing && m != null && m.distanceSquared() < nearestEditable) {
                     nearestEditable = m.distanceSquared();
@@ -56,6 +63,7 @@ public class MixinPanelPicking {
                 if(m!=null&&m.distanceSquared()<best){best=m.distanceSquared();result=new BlockHitResult(panel.getBlockPos().getCenter(),Direction.UP,panel.getBlockPos(),false);}
             }
         }
+        if (cab != null) result = cab;
         mc.hitResult=editablePanel != null ? editablePanel : result;
     }
 }

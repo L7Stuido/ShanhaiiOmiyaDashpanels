@@ -27,6 +27,10 @@ public final class BpConnectorPickingClient {
         Vec3 eye=SableCompanion.INSTANCE.getEyePositionInterpolated(player,partial);
         Vec3 end=eye.add(player.getViewVector(partial).scale(player.blockInteractionRange()));
         var previous=mc.hitResult;
+        // A seated instrument pick uses the panel anchor as its logical hit point.
+        // Its distance cannot be compared with a hose behind the visible control.
+        if (previous instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK
+                && com.shanhaii.dashpanels.reverser.content.client.PanelPicking.cabPanel(hit.getBlockPos())) return;
         double limit=previous==null||previous.getType()==HitResult.Type.MISS?eye.distanceToSqr(end):
                 SableCompanion.INSTANCE.distanceSquaredWithSubLevels(mc.level,eye,previous.getLocation());
         var target=BpConnectorPicking.nearest(mc.level,eye,end,limit,connector->{

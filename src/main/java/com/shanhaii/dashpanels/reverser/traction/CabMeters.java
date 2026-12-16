@@ -13,6 +13,46 @@ import java.util.IdentityHashMap;
 
 /** Display-only sampling. Neither the physics command nor the protection system reads these values. */
 public final class CabMeters {
+    private int stage;
+    private long transitionEnd;
+    private boolean confirmHigh, resetHigh;
+
+    /** Rising edges from the two desk buttons follow the same acknowledgement path as wired inputs. */
+    public int buttons(java.util.List<moth.boxxed.panels.api.module.Module> handles) {
+        boolean confirm = false, reset = false;
+        for (var module : handles) if (module instanceof Instruments.Control control) {
+            switch (control.instrument().definition.id) {
+                case "omiya:jnr101_ack" -> confirm = control.getAnalog() > 0;
+                case "omiya:jnr101_reset" -> reset = control.getAnalog() > 0;
+            }
+        }
+        int edges = (confirm && !confirmHigh ? 1 : 0) | (reset && !resetHigh ? 2 : 0);
+        confirmHigh = confirm;
+        resetHigh = reset;
+        return edges;
+    }
+
+    private double lamp(TrainControlModule desk, String name, boolean test, boolean active, boolean fault, long tick) {
+        if (test) return 1;
+        boolean on = switch (name) {
+            case "SERIES" -> stage == 1;
+            case "PARALLEL" -> stage == 2;
+            case "WEAK" -> stage == 3;
+            case "SERIES_END" -> stage == 1 && speed >= 48;
+            case "PARALLEL_END" -> stage == 2 && speed >= 64;
+            case "WEAK_END" -> stage == 3 && speed >= desk.traction().maxKmh() * .96;
+            case "TRANSITION" -> stage != 0 && tick < transitionEnd;
+            case "DOORS" -> desk.doors != null && desk.doors.closed();
+            case "PROTECT" -> desk.protection.cutTraction() || desk.emergency();
+            case "FAULT" -> fault || desk.protection.tripped();
+            case "ATS_POWER" -> active && desk.atsEnabled();
+            case "ATS_WARN" -> active && (desk.protection.soundMask() != 0 || desk.protection.tripped());
+            case "ATS_ACK" -> active && (desk.protection.confirmed() || confirmHigh);
+            default -> false;
+        };
+        return on ? 1 : 0;
+    }
+
     private long lastTick = Long.MIN_VALUE;
     private double previous, older, speed;
     private boolean powered;
@@ -75,6 +115,20 @@ public final class CabMeters {
         powered = full;
         var reading = full ? estimate(controller.traction(),status,speed,request,active,compressor)
                 : Electrical.OFF;
+        boolean test = false;
+        for (var module : view.controllable()) if (module instanceof Instruments.Control control
+                && "omiya:jnr101_test".equals(control.instrument().definition.id)) test = control.getAnalog() > 0;
+        int next = 0;
+        if (full && active && request > 0 && status.tractionKN() > .00001) {
+            next = 1;
+            if (request >= .64 && speed >= 51) next = 2;
+            if (request >= .90 && speed >= 67.5) next = 3;
+        }
+        if (next > stage && stage > 0) transitionEnd = level.getGameTime() + 8;
+        if (next == 0) transitionEnd = 0;
+        stage = next;
+        boolean fault = controller.status() == TrainControlModule.CONFLICT
+                || active && !status.message().startsWith("运行就绪");
         IdentityHashMap<AbstractPanelBlockEntity,Instruments.Receiver> dirty = null;
         for (var module : view.controllable()) {
             if (!(module instanceof Instruments.Receiver receiver)) continue;
@@ -87,7 +141,11 @@ public final class CabMeters {
                     case "LINE_V" -> "VOLTAGE".equals(channel.source) ? reading.lineV : Double.NaN;
                     case "CTRL_V" -> "VOLTAGE".equals(channel.source) ? reading.controlV : Double.NaN;
                     case "TRACTION_A" -> "CURRENT".equals(channel.source) ? reading.amps : Double.NaN;
-                    default -> Double.NaN;
+                    default -> switch (state.definition.id) {
+                        case "omiya:jnr101_steps", "omiya:jnr101_status", "omiya:jnr101_ats" ->
+                                lamp(controller,channel.name,test,active,fault,level.getGameTime());
+                        default -> Double.NaN;
+                    };
                 };
                 if (!Double.isFinite(value) || channel.max <= channel.min) continue;
                 var input = DashPanelCableBridge.channelName(receiver.getName(),channel.name);

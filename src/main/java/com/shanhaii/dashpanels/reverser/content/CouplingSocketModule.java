@@ -1,6 +1,7 @@
 package com.shanhaii.dashpanels.reverser.content;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.shanhaii.dashpanels.reverser.traction.CarPerformance;
 import com.mojang.math.Axis;
 import com.shanhaii.dashpanels.reverser.index.ReverserModules;
 import com.shanhaii.dashpanels.reverser.index.ReverserPreloadedModels;
@@ -135,6 +136,7 @@ public class CouplingSocketModule extends TransformableModule implements IModule
 
     @Override
     public boolean saveData(CompoundTag tag, HolderLookup.Provider registries) {
+        if (carProfile != null) tag.put("sorr_car", carProfile.copy());
         for(int i=0;i<portCount();i++)tag.putDouble("cable_slack_"+i,cableSlack[i]);
         tag.putBoolean("jumper_initialized", jumperInitialized);
         if (dual) {
@@ -156,6 +158,13 @@ public class CouplingSocketModule extends TransformableModule implements IModule
 
     @Override
     public boolean loadData(CompoundTag tag, HolderLookup.Provider registries) {
+        carProfile = tag.contains("sorr_car", 10) ? tag.getCompound("sorr_car").copy() : null;
+        performance = null;
+        if (carProfile != null) {
+            var profile = new CarPerformance(carProfile.getDouble("mass_t"), carProfile.getDouble("power_kw"),
+                    carProfile.getDouble("force_kn"), carProfile.getDouble("brake_kn"), carProfile.getDouble("emergency"));
+            if (profile.valid()) performance = profile;
+        }
         for(int i=0;i<portCount();i++)cableSlack[i]=tag.contains("cable_slack_"+i)?CableCurve.sanitize(tag.getDouble("cable_slack_"+i)):CableCurve.AUTOMATIC;
         if (tag.hasUUID("socket_id")) socketId = tag.getUUID("socket_id");
         jumperInitialized = tag.getBoolean("jumper_initialized");
@@ -235,6 +244,10 @@ public class CouplingSocketModule extends TransformableModule implements IModule
     }
 
     public int portCount() { return dual ? 2 : 1; }
+    private CompoundTag carProfile;
+    private CarPerformance performance;
+    public CarPerformance performance() { return performance; }
+
     public CouplingPort port(int index) { return new CouplingPort(this, index); }
     public java.util.List<CouplingPort> ports() { return dual ? java.util.List.of(port(0), port(1)) : java.util.List.of(port(0)); }
     public java.util.UUID socketId(int index) { return index == 0 ? socketId : secondId; }

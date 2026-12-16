@@ -466,7 +466,7 @@ public class OmiyaWebServer {
                 }
                 case "/api/v1/operations/validate", "/api/v1/operations/publish" -> {
                     var id = UUID.fromString(request.get("id").getAsString());
-                    var validation = com.shanhaii.omiyadashpanels.operations.OperationalRouteValidator.validate(operations.route(id),data,operations.clockRate());
+                    var validation = com.shanhaii.omiyadashpanels.operations.OperationalRouteValidator.validate(operations.route(id),data,operations.clockRate(),minecraftServer);
                     if(path.endsWith("/validate")) return GSON.toJsonTree(validation).getAsJsonObject();
                     if(!validation.valid())throw new IllegalArgumentException(String.join("；",validation.errors()));
                     operations.publish(id,request.get("expectedRevision").getAsInt());

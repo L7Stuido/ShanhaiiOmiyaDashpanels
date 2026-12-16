@@ -31,6 +31,9 @@ public final class TrainControlModule extends TransformableModule implements IMu
     private int tractionRevision;
     private List<ControllerInputMapping> inputMappings=ControllerInputMapping.defaults();
     public com.shanhaii.dashpanels.reverser.traction.TractionSettings traction(){return traction;}
+    /** Rebuilt by the trainline tick. A mechanical neighbour need not be electrically reachable. */
+    public DoorFeedback doors;
+    public java.util.Set<String> trainlineCars = java.util.Set.of();
     public final com.shanhaii.dashpanels.reverser.traction.CabMeters meters =
             new com.shanhaii.dashpanels.reverser.traction.CabMeters();
     public int tractionRevision(){return tractionRevision;}

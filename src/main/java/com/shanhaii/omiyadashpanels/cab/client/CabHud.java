@@ -20,6 +20,8 @@ public final class CabHud {
     private static final KeyMapping DETAILS = new KeyMapping("key.reverser_addon.desk_details", GLFW.GLFW_KEY_F7, "key.categories.reverser_addon");
     private static int detailPage;
     static CabPackets.Data data;
+    private static final Set<String> boundModules = new HashSet<>();
+    public static boolean boundModule(java.util.UUID id) { return current() && boundModules.contains(id.toString()); }
     private static final Set<Integer> boundKeys = new HashSet<>();
     public static boolean bound(int key) { return boundKeys.contains(key); }
     static CabPackets.ParkingOptions parking;
@@ -42,7 +44,12 @@ public final class CabHud {
                 detailPage = 0;
             }
             boundKeys.clear();
-            for (var row : p.rows()) boundKeys.addAll(row.keyHints().values());
+            boundModules.clear();
+            for (var row : p.rows()) {
+                boundKeys.addAll(row.keyHints().values());
+                int slash = row.key().indexOf('/');
+                if (slash > 0) boundModules.add(row.key().substring(slash + 1));
+            }
             CabHudRenderer.retain(p.rows());
             data = p;
             dataLevel = Minecraft.getInstance().level;
@@ -100,7 +107,7 @@ public final class CabHud {
     private static String reading(double value) {
         return Double.isFinite(value) ? String.format(java.util.Locale.ROOT,"%.1f",value) : "—";
     }
-    public static void clear() { boundKeys.clear(); detailPage=0; if(data!=null)TrainDynamicsClient.clear(data.cab()); data = null; parking=null; dataLevel = null; CabHudRenderer.clear(); }
+    public static void clear() { boundKeys.clear(); boundModules.clear(); detailPage=0; if(data!=null)TrainDynamicsClient.clear(data.cab()); data = null; parking=null; dataLevel = null; CabHudRenderer.clear(); }
     private static boolean fresh() {
         var mc = Minecraft.getInstance();
         return data != null && mc.level != null && mc.level == dataLevel && mc.player != null

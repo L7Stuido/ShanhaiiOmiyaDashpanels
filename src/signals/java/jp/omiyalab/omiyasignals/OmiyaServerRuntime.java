@@ -65,6 +65,11 @@ public class OmiyaServerRuntime {
                 return snapshots.signalSections().withinOneSection(path, from, to);
             }
             public SignalRuntimeAccess.TrainSignal signalForTrain(PhysicalSignalSample sample) { return snapshots.signalSections().signalForTrain(sample); }
+            public SignalRuntimeAccess.StopAhead firstStopAhead(PhysicalSignalSample train,
+                    java.util.List<com.simibubi.create.content.trains.graph.TrackEdge> path,
+                    double position, double horizon) {
+                return snapshots.signalSections().firstStopAhead(train, path, position, horizon);
+            }
             public boolean toggleEmergency(ServerLevel level, BlockPos pos) {
                 java.util.UUID id = emergencyId(level, pos);
                 DispatchSavedData.EmergencyStop previous = data.getEmergencyStop(id);

@@ -584,10 +584,38 @@ public final class SignalSectionService {
         var matching=matchingSections(sample);
         if (matching.size() != 1) return null;
         SignalSection section = matching.getFirst();
-        return trainSignal(section, sample);
+        return trainSignal(section, sample, 2);
     }
 
-    private SignalRuntimeAccess.TrainSignal trainSignal(SignalSection section, PhysicalSignalSample sample) {
+    /** Stop at the entrance to the first forbidden span on this train's actual itinerary.
+     * Directed spans are measured from node1, including cuts inside a Create edge.
+     * Missing signals keep the existing per-edge authorisation at the current position.
+     */
+    public SignalRuntimeAccess.StopAhead firstStopAhead(PhysicalSignalSample train, List<TrackEdge> path,
+                                                       double position, double horizon) {
+        if (train == null || horizon <= 0) return null;
+        double base = -position;
+        for (var edge : path) {
+            if (base > horizon) break;
+            var key = new DirectionKey(RailIds.edge(edge), RailIds.node(edge.node2));
+            for (var span : spansByDirection.getOrDefault(key, List.of())) {
+                double meters = base + span.start * edge.getLength();
+                if (meters > horizon) break;
+                if (meters < 0) continue;
+                var section = sections.get(span.section);
+                var atEntry = new PhysicalSignalSample(train.trainId(), train.dimension(), key.edge, key.heading,
+                        train.speed(), RailIds.fraction(edge, span.start * edge.getLength()));
+                // Only direct restrictions matter here. Propagating aspects again would
+                // also visit unplanned branches and repeat the full two-block search.
+                if (!trainSignal(section, atEntry, 0).permitsMovement())
+                    return new SignalRuntimeAccess.StopAhead(meters, key.edge, section.id().toString(), section.name());
+            }
+            base += edge.getLength();
+        }
+        return null;
+    }
+
+    private SignalRuntimeAccess.TrainSignal trainSignal(SignalSection section, PhysicalSignalSample sample, int depth) {
         String id = section.id().toString();
         var route=data.activeStationRoutes().values().stream().filter(r -> r.permits(sample.edgeId(),sample.headingNodeId()))
                 .filter(r -> r.terminal()==null || !r.terminal().edge().equals(sample.edgeId())
@@ -596,7 +624,7 @@ public final class SignalSectionService {
                 .findFirst();
         if (route.isPresent()) {
             var active = route.get();
-            int power = routePower(active, sample.edgeId(), sample.trainId());
+            int power = routePower(active, sample.edgeId(), sample.trainId(), depth);
             if (power == 6 && !active.couplingTarget().isEmpty()) {
                 var station = data.getStation(active.stationId());
                 boolean present = station != null && station.tracks().stream()
@@ -626,7 +654,8 @@ public final class SignalSectionService {
                 }
             }
         }
-        return new SignalRuntimeAccess.TrainSignal(id, controlled ? 9 : power(section.id(),sample.trainId()));
+        return new SignalRuntimeAccess.TrainSignal(id, controlled ? 9 :
+                power(section.id(), sample.trainId(), new HashSet<>(), depth));
     }
 
     private int routePower(jp.omiyalab.omiyasignals.model.ActiveStationRoute route,String start,String train) {

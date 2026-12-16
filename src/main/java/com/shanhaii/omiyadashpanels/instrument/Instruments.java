@@ -85,6 +85,9 @@ public final class Instruments {
                     if (parentBlockEntity != null && parentBlockEntity.getLevel() instanceof ServerLevel level
                             && switch (channel.source) {
                                 case "VOLTAGE", "CURRENT", "SPEED", "HOUR", "MINUTE" -> true;
+                                case "SERIES", "PARALLEL", "WEAK", "SERIES_END", "TRANSITION", "PARALLEL_END",
+                                        "WEAK_END", "DOORS", "PROTECT", "FAULT", "ATS_POWER", "ATS_WARN", "ATS_ACK" ->
+                                        data.definition.template == Template.LAMP;
                                 default -> false;
                             }) {
                         if (directUntil == null) directUntil = new long[data.values.length];

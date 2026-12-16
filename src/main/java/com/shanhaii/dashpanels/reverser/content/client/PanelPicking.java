@@ -1,6 +1,14 @@
 package com.shanhaii.dashpanels.reverser.content.client;
 
 import com.shanhaii.dashpanels.reverser.content.PanelGeometry;
+import com.shanhaii.dashpanels.reverser.content.ModuleIdentity;
+import com.shanhaii.omiyadashpanels.cab.client.CabHud;
+import com.shanhaii.omiyadashpanels.instrument.Instruments;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.shapes.VoxelShape;
+import net.minecraft.world.phys.shapes.Shapes;
+import java.lang.reflect.Method;
 import dev.ryanhcode.sable.companion.SableCompanion;
 import moth.boxxed.panels.api.module.Module;
 import moth.boxxed.panels.api.module.PlacementManager;
@@ -11,6 +19,42 @@ import org.joml.Vector3d;
 import oshi.util.tuples.Pair;
 
 public final class PanelPicking {
+    private static final Method CAB_CLEAR = clearanceMethod();
+
+    private static Method clearanceMethod() {
+        try {
+            return Class.forName("jp.omiyalab.trainlighting.vehicle.VehicleDoorTargets", false,
+                    PanelPicking.class.getClassLoader()).getMethod("cabClear",Level.class,BlockPos.class,Vec3.class,Vec3.class);
+        } catch (ReflectiveOperationException | LinkageError absent) { return null; }
+    }
+
+    public static boolean cabPanel(BlockPos pos) {
+        Level level = Minecraft.getInstance().level;
+        if (!CabHud.current() || level == null || !(level.getBlockEntity(pos) instanceof AbstractPanelBlockEntity panel)) return false;
+        for (var module : panel.getModules().values())
+            if (module instanceof ModuleIdentity id && CabHud.boundModule(id.moduleId())) return true;
+        return false;
+    }
+
+    public static boolean cabClear(Module module, Vec3 eye, Vec3 hit) {
+        if (CAB_CLEAR == null || !(module instanceof ModuleIdentity id) || !CabHud.boundModule(id.moduleId())
+                || module instanceof Instruments.Receiver) return false;
+        try {
+            return Boolean.TRUE.equals(CAB_CLEAR.invoke(null,Minecraft.getInstance().level,module.getParentPos(),eye,hit));
+        } catch (ReflectiveOperationException | LinkageError unavailable) { return false; }
+    }
+
+    public static VoxelShape target(Module module) {
+        var shape = module.getVoxelShape();
+        if (module instanceof Instruments.Control && CabHud.current() && !shape.isEmpty()
+                && module instanceof ModuleIdentity id && CabHud.boundModule(id.moduleId())) {
+            var bounds = shape.bounds();
+            if (bounds.getXsize() <= 1.1/16 && bounds.getZsize() <= 1.1/16)
+                return Shapes.create(bounds.inflate(.3/16,.15/16,.3/16));
+        }
+        return shape;
+    }
+
     private static final ThreadLocal<Boolean> OCCLUSION_PASS = ThreadLocal.withInitial(() -> false);
     public static boolean ignoresPanelAnchors() { return OCCLUSION_PASS.get(); }
     /** Sable creates fresh ClipContexts for plot rays, so a context subclass cannot carry this rule. */
@@ -38,7 +82,7 @@ public final class PanelPicking {
     }
     public static Pair<Double, Vec3> module(Module module, Vec3 eye, Vec3 view, float partial) {
         var ray = ray(module.parentBlockEntity, eye, view, partial);
-        var hit = PanelGeometry.clip(module.getVoxelShape(), PanelGeometry.shape(module), ray.eye, ray.end);
+        var hit = PanelGeometry.clip(target(module), PanelGeometry.shape(module), ray.eye, ray.end);
         return hit == null ? null : new Pair<>(hit.distanceSquared(), hit.local().add(module.getPos().x/16.0, 0, module.getPos().y/16.0));
     }
     public static Double panel(AbstractPanelBlockEntity panel, Vec3 eye, Vec3 view, float partial) {
@@ -47,7 +91,7 @@ public final class PanelPicking {
         Double nearest = bodyHit == null ? null : bodyHit.distanceSquared();
         for (var module : panel.getModules().values()) {
             if (PlacementManager.isMovingModule(module)) continue;
-            var hit = PanelGeometry.clip(module.getVoxelShape(),PanelGeometry.shape(module),ray.eye,ray.end);
+            var hit = PanelGeometry.clip(target(module),PanelGeometry.shape(module),ray.eye,ray.end);
             if (hit != null && (nearest == null || hit.distanceSquared() < nearest)) nearest = hit.distanceSquared();
         }
         return nearest;

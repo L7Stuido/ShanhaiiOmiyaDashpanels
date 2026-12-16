@@ -3,6 +3,8 @@ package com.shanhaii.omiyadashpanels.operations;
 import com.shanhaii.dashpanels.reverser.content.*;
 import com.shanhaii.omiyadashpanels.cab.CabTelemetry;
 import com.shanhaii.dashpanels.reverser.traction.PhysicalTraction;
+import com.shanhaii.dashpanels.reverser.traction.TrainDynamicsSampler;
+import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import jp.omiyalab.omiyasignals.SignalRuntimeAccess;
 import jp.omiyalab.omiyasignals.data.DispatchSavedData;
 import jp.omiyalab.omiyasignals.model.StationTrack;
@@ -55,6 +57,10 @@ public final class AutomaticDriving {
         }
     }
     private record BrakingCurve(double deceleration,double latency,double acceleration){
+        double signalHorizon(double speed) {
+            double approachSpeed = speed + Math.min(acceleration, 2) * latency;
+            return Math.max(120, approachSpeed * approachSpeed / (2 * deceleration) + approachSpeed * latency + 45);
+        }
         double ceiling(double meters,double speed,double endSpeed){
             // Fade the residual traction allowance at walking speed so the last metre remains reachable.
             double reserve=STOP_MARGIN_METERS+latency*(speed+.5*Math.min(acceleration*latency,speed));
@@ -80,6 +86,7 @@ public final class AutomaticDriving {
         return action==RailwayOperations.Action.ORIGIN || action==RailwayOperations.Action.STOP || action==RailwayOperations.Action.TERMINATE;
     }
     private static final double STOP_MARGIN_METERS=.35;
+    private static final double SIGNAL_CLEARANCE_METERS = 2;
     public static boolean owns(Module m){return m!=null&&CouplingPanels.root(m) instanceof ServerLevel level&&OWNED.getOrDefault(level,Set.of()).contains(m);}
     public static DirectCommand directCommand(TrainControlModule controller){return DIRECT.get(controller);}
     public static void clear(){OWNED.clear();DIRECT.clear();BRAKES.clear();failedEntries.clear();AutomaticCoupling.clear();com.shanhaii.omiyadashpanels.telemetry.ReadingFreshness.clear();}
@@ -416,6 +423,27 @@ public final class AutomaticDriving {
         }
         return ids;
     }
+    /** Project the assembled train's leading extent onto the current rail tangent.
+     * The timetable position already includes front_offset. Do not add it a second time. */
+    private static double leadingExtent(ServerLevel level, TrainControlModule controller, RailPosition position) {
+        if (!(CouplingPanels.body(controller) instanceof ServerSubLevel seed)) return 0;
+        var edge = position.edge();
+        double fraction = position.position() / edge.getLength();
+        var center = edge.getPosition(position.graph(), fraction);
+        var tangent = edge.getPosition(position.graph(), Math.min(1, fraction + .01))
+                .subtract(edge.getPosition(position.graph(), Math.max(0, fraction - .01))).normalize();
+        double front = 0;
+        for (var body : TrainDynamicsSampler.connectedBodies(level, seed)) {
+            var box = body.boundingBox();
+            double x = tangent.x < 0 ? box.minX() : box.maxX();
+            double y = tangent.y < 0 ? box.minY() : box.maxY();
+            double z = tangent.z < 0 ? box.minZ() : box.maxZ();
+            double distance = tangent.dot(new net.minecraft.world.phys.Vec3(x, y, z).subtract(center));
+            if (Double.isFinite(distance)) front = Math.max(front, distance);
+        }
+        return front;
+    }
+
     private static void execute(ServerLevel level,RailwayOperations ops,RailwayOperations.Run run,TrainControlModule controller,List<Module> modules,
                                 RailPosition position,Module throttle,Module brake,Module reverser) {
         var step=run.route.steps().get(run.step);long now=(long)ops.seconds();var signals=DispatchSavedData.get(level.getServer());
@@ -598,7 +626,7 @@ public final class AutomaticDriving {
         if(step.action()!=RailwayOperations.Action.PASS&&distance<-.75){halt(controller,throttle,brake);state(ops,run,"FAULT","停车目标越标 "+String.format(Locale.ROOT,"%.2f m",-distance));return;}
 
         var signal=controller.atsEnabled()?observedSignal(level,controller,authority):null;
-        if(!signalPermits(level,ops,run,controller,authority)){signalStop(level,ops,run,controller,throttle,brake,authority);return;}
+        if(controller.atsEnabled() && !signalPermits(ops,run,authority,signal)){signalStop(level,ops,run,controller,throttle,brake,authority);return;}
         var pressure=pressures(modules);
         if(!directMode&&pressure==null){halt(controller,throttle,brake);state(ops,run,"BLOCKED","BP / BC 实时反馈不可用");return;}
         if(!directMode&&pressure[0]<300){CouplingControls.command(throttle,0);commandBrake(brake,1,true);state(ops,run,"FAULT","制动管压力异常降低，请检查断管与紧急制动");return;}
@@ -633,6 +661,29 @@ public final class AutomaticDriving {
                 if(!pass) break;
             }
         }
+        // Signal grades cover only two sections, which can be much shorter than
+        // the stopping distance. Plan to the first denied entrance on this leg.
+        double nose = authority == null ? 0 : leadingExtent(level, controller, position);
+        var stop = authority == null || distances.isEmpty() ? null :
+                SignalRuntimeAccess.provider().firstStopAhead(authority, planned, position.position(),
+                        Math.min(distances.getLast(), curve.signalHorizon(speed)) + nose);
+        boolean brakingForSignal = false;
+        if (stop != null) {
+            double available = stop.meters() - nose - SIGNAL_CLEARANCE_METERS;
+            if (available <= .75) {
+                halt(controller, throttle, brake);
+                state(ops, run, "BLOCKED", "等待前方信号开放 · " + stop.name(),
+                        new RailwayOperations.Issue("信号", stop.edge(), "", stop.section(), "", "", false));
+                return;
+            }
+            double ceiling = curve.ceiling(available, speed, 0);
+            if (ceiling < target) {
+                target = ceiling;
+                brakeDistance = available;
+                endSpeed = 0;
+                brakingForSignal = true;
+            }
+        }
         if(!directMode&&reverserSign(reverser)==0 && RailwayOperations.stopped(speed))commandReverser(reverser,1);
         double error=target-speed;
         int directDirection=run.reversalTarget==null?driveDirection:run.reversalTarget;
@@ -653,7 +704,10 @@ public final class AutomaticDriving {
             observed.command(0,speed);
             if(directMode)direct(controller,0,0,directDirection);else {CouplingControls.command(throttle,0);commandBrake(brake,0,false);}
         }
-        state(ops,run,run.step==0 && run.arrived<0?"APPROACH_ORIGIN":"RUNNING","目标 "+String.format(Locale.ROOT,"%.1f m · %.1f km/h",distance,target*3.6));
+        String reason = brakingForSignal
+                ? String.format(Locale.ROOT,"前方禁行 %s · 车头余 %.1f m · 目标 %.1f km/h",stop.name(),stop.meters()-nose,target*3.6)
+                : String.format(Locale.ROOT,"目标 %.1f m · %.1f km/h",distance,target*3.6);
+        state(ops,run,run.step==0 && run.arrived<0?"APPROACH_ORIGIN":"RUNNING",reason);
     }
     private static double stopSpeed(double distance,double speed,double deceleration){
         return Math.sqrt(2*deceleration*availableBrakingDistance(distance,speed));
@@ -796,18 +850,23 @@ public final class AutomaticDriving {
         state(ops,run,"RUNNING",String.format(Locale.ROOT,"低速倒回经停标位，剩余 %.2f m",meters));return true;
     }
 
-    // Older runs could record a PASS up to one metre before entering its edge.
-    // Reinsert just that directed connection, without repeating the recorded action.
+    // A stop may be accepted just before the edge that contains the marker.
+    // Older runs could also retire a PASS early. Keep that directed connection
+    // until the reference point enters it, without repeating the completed action.
     private static TrackEdge earlyPassEdge(RailwayOperations.Run run,RailPosition position){
         var steps=run.route.steps();
-        if(run.step<2 || !matches(position.edge(),steps.get(run.step-2)))return null;
+        if(run.step<1)return null;
         var marker=steps.get(run.step-1);
+        boolean pass=marker.action()==RailwayOperations.Action.PASS;
+        if(pass && (run.step<2 || !matches(position.edge(),steps.get(run.step-2))))return null;
+        if(!pass && marker.action()!=RailwayOperations.Action.ORIGIN && marker.action()!=RailwayOperations.Action.STOP)return null;
         var approach=position.edge();
         double remaining=approach.getLength()-position.position();
-        if(marker.action()!=RailwayOperations.Action.PASS || remaining>1 || matches(approach,marker))return null;
+        double tolerance=pass?1:.75;
+        if(remaining>tolerance || matches(approach,marker))return null;
         for(var branch:position.graph().getConnectionsFrom(approach.node2).values()){
             if(matches(branch,marker) && OperationalPathfinder.canFollow(approach,branch)
-                    && remaining+marker.position()*branch.getLength()<=1.000001)return branch;
+                    && remaining+marker.position()*branch.getLength()<=tolerance+1e-6)return branch;
         }
         return null;
     }
@@ -948,7 +1007,10 @@ public final class AutomaticDriving {
     }
     private static boolean signalPermits(ServerLevel level,RailwayOperations ops,RailwayOperations.Run run,TrainControlModule controller,jp.omiyalab.omiyasignals.compat.PhysicalSignalSample sample){
         if(!controller.atsEnabled())return true;
-        var signal=observedSignal(level,controller,sample);
+        return signalPermits(ops,run,sample,observedSignal(level,controller,sample));
+    }
+    private static boolean signalPermits(RailwayOperations ops, RailwayOperations.Run run,
+            jp.omiyalab.omiyasignals.compat.PhysicalSignalSample sample, SignalRuntimeAccess.TrainSignal signal){
         boolean bypass=ops.permitsMissing(run,sample,signal);
         return signal!=null?signal.permitsMovement():bypass;
     }

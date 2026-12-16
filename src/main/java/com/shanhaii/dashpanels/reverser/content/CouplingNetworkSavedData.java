@@ -24,24 +24,35 @@ public final class CouplingNetworkSavedData extends SavedData {
                 "reverser_addon_coupling_network");
     }
     public static boolean connect(ServerLevel level, CouplingEndpointReference a, CouplingEndpointReference b) {
-        return connectInternal(level, a, b, 0);
+        return connectInternal(level, a, b, 0, false) == Result.COMPLETE;
     }
     /** Blueprint restoration preserves the original cable length and normal break limit. */
     public static boolean restore(ServerLevel level, CouplingEndpointReference a, CouplingEndpointReference b, double length) {
         if (!Double.isFinite(length) || length <= 0 || length > MAX_INSTALL_DISTANCE) return false;
-        return connectInternal(level, a, b, length);
+        return connectInternal(level, a, b, length, false) == Result.COMPLETE;
     }
-    private static boolean connectInternal(ServerLevel level, CouplingEndpointReference a, CouplingEndpointReference b, double length) {
+    enum Result { COMPLETE, FAILED, UNAVAILABLE, SAME_PANEL, CLOSED, DISTANCE, BUSY }
+
+    static Result install(ServerLevel level, CouplingEndpointReference a, CouplingEndpointReference b) {
+        return connectInternal(level, a, b, 0, true);
+    }
+
+    private static Result connectInternal(ServerLevel level, CouplingEndpointReference a,
+            CouplingEndpointReference b, double length, boolean manual) {
         if (a == null || b == null || !level.getServer().isSameThread() || a.sameSocket(b)
-                || !a.dimension().equals(b.dimension()) || !a.dimension().equals(level.dimension().location().toString())) return false;
-        CouplingPort first = resolvePort(level.getServer(), a), second = resolvePort(level.getServer(), b);
-        if (first == null || second == null || !first.isCoverOpen() || !second.isCoverOpen()) return false;
+                || !a.dimension().equals(b.dimension()) || !a.dimension().equals(level.dimension().location().toString()))
+            return Result.FAILED;
+        CouplingPort first = resolvePort(level, a), second = resolvePort(level, b);
+        if (first == null || second == null) return Result.UNAVAILABLE;
+        // Factory parking leads and explicitly stowed plugs may still use the two ports of one socket.
+        if (manual && first.module() == second.module()) return Result.SAME_PANEL;
+        if (!first.isCoverOpen() || !second.isCoverOpen()) return Result.CLOSED;
         double distance = first.worldPoint().distanceTo(second.worldPoint());
-        if (!Double.isFinite(distance) || distance > (length > 0 ? Math.min(128, length * 4) : MAX_INSTALL_DISTANCE)) return false;
+        if (!Double.isFinite(distance) || distance > (length > 0 ? Math.min(128, length * 4) : MAX_INSTALL_DISTANCE))
+            return Result.DISTANCE;
         CouplingNetworkSavedData data = get(level);
-        // Occupied sockets are not silently stolen by another player.
         if (data.links.stream().anyMatch(link -> link.contains(a) || link.contains(b))
-                || CouplingPlugItem.isReserved(level, a) || CouplingPlugItem.isReserved(level, b)) return false;
+                || CouplingPlugItem.isReserved(level, a) || CouplingPlugItem.isReserved(level, b)) return Result.BUSY;
         double slack=first.module().cableSlack(first.index());
         if(slack<0)slack=second.module().cableSlack(second.index());
         data.links.add(new Link(CouplingEndpointReference.of(first), CouplingEndpointReference.of(second), length > 0 ? length : Math.max(1, distance), slack));
@@ -50,7 +61,7 @@ public final class CouplingNetworkSavedData extends SavedData {
         first.setLinkFromNetwork(CouplingEndpointReference.of(second));
         second.setLinkFromNetwork(CouplingEndpointReference.of(first));
         data.setDirty();
-        return true;
+        return Result.COMPLETE;
     }
     public static void disconnect(ServerLevel level, CouplingEndpointReference endpoint) {
         CouplingNetworkSavedData data = get(level);
@@ -130,6 +141,17 @@ public final class CouplingNetworkSavedData extends SavedData {
     }
     public static CouplingPort resolvePort(Level level, CouplingEndpointReference ref) {
         if (ref == null || !level.dimension().location().toString().equals(ref.dimension())) return null;
+        // A just-loaded plot may receive a click before its first panel tick.
+        if (SableDashpanelsAccess.findBlockEntity(level, ref.pos()) instanceof AbstractPanelBlockEntity panel
+                && !panel.isRemoved() && CouplingPanels.root(panel) == level) {
+            for (var module : panel.getModules().values()) {
+                if (!(module instanceof CouplingSocketModule socket)) continue;
+                var body = CouplingPanels.body(socket);
+                if (!Objects.equals(ref.subLevelId(), body == null ? null : body.getUniqueId())) continue;
+                for (var port : socket.ports()) if (port.socketId().equals(ref.socketId())) return port;
+            }
+        }
+        // Assembly can move a panel. Retain the existing unique-ID migration path.
         CouplingPort result = null;
         for (var panel : CouplingPanels.loaded(level)) for (var module : panel.getModules().values()) {
             if (module instanceof CouplingSocketModule socket) for (var port : socket.ports()) {

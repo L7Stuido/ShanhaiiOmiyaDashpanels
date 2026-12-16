@@ -304,6 +304,7 @@ public final class ControlSessions {
 
     private static List<CabTelemetry.Row> cabRows(State state) {
         List<CabTelemetry.Row> rows = new ArrayList<>();
+        com.shanhaii.dashpanels.reverser.content.DoorFeedback doors = null;
         state.hudModules.keySet().retainAll(state.cab.panels);
         panels: for (var ref : state.cab.panels) {
             if (!sameBody(state, ref.pos()) || !(SableDashpanelsAccess.findBlockEntity(state.level, ref.pos()) instanceof AbstractPanelBlockEntity panel)) continue;
@@ -327,11 +328,22 @@ public final class ControlSessions {
                             physicalSpeed=null;
                         }
                     }
+                    if (module instanceof com.shanhaii.dashpanels.reverser.content.TrainControlModule desk)
+                        doors = desk.doors;
                     rows.add(CabTelemetry.sample(key,module,physicalSpeed));
                 }
                 catch (RuntimeException unavailable) {
                     rows.add(new CabTelemetry.Row(key, CabTelemetry.displayName(module), Component.literal("—"), List.of()));
                 }
+            }
+        }
+        if (doors != null) {
+            for (int i = 0; i < rows.size(); i++) {
+                var row = rows.get(i);
+                if (!row.keyHints().containsKey("close")) continue;
+                var label = doors.label(row.name().startsWith("左"));
+                rows.set(i,new CabTelemetry.Row(row.key(),row.name(),Component.literal(label),row.readings(),
+                        row.appearance(),row.imageUrl(),row.keyHints(),row.display()));
             }
         }
         var navigation = com.shanhaii.omiyadashpanels.operations.CabNavigation.rows(state.level,state.cab);

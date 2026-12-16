@@ -421,6 +421,21 @@ public final class TrainControlNetwork {
                     }
                 }
             }
+            if (level.getGameTime() % 2 == 0) {
+                var feedback = new DoorFeedback();
+                if (sourceController != null && travelSign != 0) {
+                    for (String id : component) {
+                        var vehicle = vehicles.get(id);
+                        if (vehicle == null) { feedback.incomplete(); continue; }
+                        var axis = vehicle.controllers.isEmpty() ? vehicle.modules.stream()
+                                .map(trailerAxes::get).filter(Objects::nonNull).findFirst().orElse(null)
+                                : doorAxes.get(vehicle.controllers.getFirst());
+                        int alignment = vehicle == source ? travelSign : DoorControls.alignment(headings.get(id),axis);
+                        feedback.sample(level, vehicle.modules, alignment, cables);
+                    }
+                }
+                for (var car : allCars) for (var desk : car.controllers) desk.doors = feedback;
+            }
             var roomLight = CouplingControls.agreedSource(sources.getOrDefault("name:客室灯",List.of()));
             for (String id : component) {
                 Vehicle vehicle = vehicles.get(id);
@@ -525,6 +540,7 @@ public final class TrainControlNetwork {
                             : !active || !armed ? TrainControlModule.WAITING
                             : receiving ? TrainControlModule.RECEIVING
                             : controllerTransmitter ? TrainControlModule.TRANSMITTING : TrainControlModule.WAITING;
+                    controller.trainlineCars = isolated ? Set.of(id) : component;
                     controller.updateStatus(status, controllable.size(), matched, rejected);
                     if (CouplingPanels.body(controller) != null) {
                         if (controller == sourceController) for (var module : controllable)
@@ -582,7 +598,11 @@ public final class TrainControlNetwork {
         boolean confirm=false,reset=false;
         for(var c:desks){
             boolean press=c.takeConfirm(),restore=c.takeReset();
-            if(c==lead){confirm=press;reset=restore;}
+            if (c == lead) {
+                int edges = c.meters.buttons(handles);
+                confirm = press || (edges & 1) != 0;
+                reset = restore || (edges & 2) != 0;
+            }
         }
         var desk=lead==null?desks.getFirst():lead;
         if (lead != null ? !lead.atsEnabled() || !lead.internalAts() : desks.stream().noneMatch(c->c.atsEnabled() && c.internalAts())) {

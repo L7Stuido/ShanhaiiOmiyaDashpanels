@@ -376,6 +376,7 @@ public class ThreeStationTrial {
         boolean lc=leftClose!=null && Boolean.TRUE.equals(CouplingControls.read(leftClose));
         boolean rc=rightClose!=null && Boolean.TRUE.equals(CouplingControls.read(rightClose));
         if(left||right||lc||rc){
+            if (left || right) h.assertTrue(Math.abs(run.lastSpeed) * 3.6 < .05, "doors only after standstill");
             var step=run.route.steps().get(run.step);
             h.assertTrue((step.action()==RailwayOperations.Action.STOP || step.passengerReversal()) && RailwayOperations.stopped(run.lastSpeed),"commands only while stopped at a scheduled stop");
             boolean wantL=side==RailwayOperations.DoorSide.LEFT||side==RailwayOperations.DoorSide.BOTH;
@@ -394,6 +395,7 @@ public class ThreeStationTrial {
             }else h.assertTrue(lc==wantL && rc==wantR,"close selected sides");
         }
         if(run.doorsClosingAt!=null){
+            h.assertTrue(run.doorsClosingAt - run.doorsOpenedAt >= 40, "allow BP101 door to finish opening");
             boolean pulse=level.getGameTime()-run.doorsClosingAt<6;
             h.assertTrue(!left && !right && (!splitDoors || (lc || rc)==pulse),
                     "open released and close pulse timed independently of platform door travel");

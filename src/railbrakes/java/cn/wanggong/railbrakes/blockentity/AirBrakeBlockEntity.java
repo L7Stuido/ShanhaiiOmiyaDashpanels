@@ -207,6 +207,13 @@ public abstract class AirBrakeBlockEntity extends PneumaticEndpointBlockEntity i
         this.auxiliaryPressure = clamp(auxiliary, 0, BP_NORMAL);
     }
 
+    // Runtime lease only. Rebuilt by a manual FULL consist on each controller tick.
+    private long manualTrainUntil = Long.MIN_VALUE;
+    public void manualTrain(long tick) { manualTrainUntil = tick + 1; }
+    public boolean manualTrain() {
+        return getLevel() != null && getLevel().getGameTime() <= manualTrainUntil;
+    }
+
     public double getMrPressure() { return mrPressure; }
     public double getBpPressure() { return bpPressure; }
     public double getBcPressure() { return bcPressure; }

@@ -176,9 +176,14 @@ public final class AirBrakeNetwork {
             final List<LeadAudioIntent> audioIntents = simulateCommands(component);
             boolean leaking = containsAny(component, valveLeakNodes);
             if (leaking) applyOpenValveLeak(component);
-            equalize(component, groups, links, nodes);
+            boolean train = !leaking && audioIntents.size() == 1 && component.size() > 1
+                    && component.stream().allMatch(AirBrakeBlockEntity::manualTrain)
+                    && !audioIntents.getFirst().node().isSteppedAutomatic();
+            if (train) distributeTrainPipe(component, audioIntents.getFirst().node());
+            else equalize(component, groups, links, nodes);
             boolean charged = !leaking && finishReleaseCharge(component, audioIntents);
-            updateCylinders(component);
+            if (train) updateTrainCylinders(component);
+            else updateCylinders(component);
             updateLeadPneumaticAudio(audioIntents, charged);
             for (final AirBrakeBlockEntity node : component) {
                 node.markOutputChangedIfNeeded();
@@ -496,6 +501,46 @@ public final class AirBrakeNetwork {
             if (charging) multiplier = Math.max(multiplier, node.bpChargeSpeedMultiplier());
         }
         return multiplier;
+    }
+
+    /**
+     * Trainline-assisted valves apply only to a single live, electrically commanded and
+     * pneumatically connected consist. Supply still comes from the lead main reservoir.
+     * Valve lap holds pressure. Closed angle cocks split the component before this step.
+     */
+    private static void distributeTrainPipe(List<AirBrakeBlockEntity> component, AirBrakeBlockEntity lead) {
+        int command = autoCommand(lead);
+        if (command != 2 && command != 5 && command != 13 && command != 15) return;
+        boolean release = command == 2 || command == 5;
+        double target = lead.getBpPressure();
+        double available = Math.max(0, lead.getMrPressure() - 450) / BP_CHARGE_SOURCE_RATIO;
+        double missing = 0;
+        for (var node : component) if (node != lead) missing += Math.max(0, target - node.getBpPressure());
+        double ratio = missing > 0 ? Math.min(1,available / missing) : 0;
+        double spent = 0;
+        for (var node : component) {
+            if (node == lead) continue;
+            double delta = target - node.getBpPressure();
+            double flow = release ? Math.max(0,delta) * ratio : Math.min(0,delta);
+            spent += Math.max(0,flow);
+            node.applyBaseState(node.getMrPressure(), node.getBpPressure() + flow,
+                    node.getBcPressure(), node.getAuxiliaryPressure());
+            if (command == 15) node.setEmergency(true);
+        }
+        if (spent > 0) lead.applyBaseState(lead.getMrPressure() - spent * BP_CHARGE_SOURCE_RATIO,
+                target, lead.getBcPressure(), lead.getAuxiliaryPressure());
+    }
+
+    private static void updateTrainCylinders(List<AirBrakeBlockEntity> component) {
+        for (var node : component) {
+            // The configured prototype reaches full service with a 150 kPa reduction.
+            double reduction = Math.max(0, AirBrakeBlockEntity.BP_NORMAL - node.getBpPressure());
+            double fraction = node.isEmergency() ? 1 : Math.clamp(reduction / 150,0,1);
+            double target = Math.max(node.getIndependentPressure(), fraction * AirBrakeBlockEntity.BC_MAX);
+            double rate = node.isEmergency() ? 20 : 10;
+            double bc = node.getBcPressure() + Math.clamp(target - node.getBcPressure(),-12,rate);
+            node.applyBaseState(node.getMrPressure(),node.getBpPressure(),bc,node.getAuxiliaryPressure());
+        }
     }
 
     private static void updateCylinders(final List<AirBrakeBlockEntity> component) {

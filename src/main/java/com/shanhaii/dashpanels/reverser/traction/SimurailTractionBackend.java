@@ -22,7 +22,7 @@ public final class SimurailTractionBackend {
     public static final long COMMAND_LEASE_NANOS = 2_000_000_000L;
     public record Command(ServerSubLevel body,TractionSettings settings,double request,int direction,
             double forwardX,double forwardY,double forwardZ,double bc,boolean pressureValid,int axles,int poweredAxles,
-            double weather,boolean plus,double maxDeceleration,double brakeDemand,boolean direct,long stamp){}
+            double weather,boolean plus,double maxDeceleration,double brakeDemand,boolean direct,long stamp,double prototypeForce){}
     public record Reading(double traction,double brake,double speed,double grade,
                           double resistance,boolean resistanceEstimated){
         public Reading(double traction,double brake,double speed,double grade){
@@ -60,6 +60,7 @@ public final class SimurailTractionBackend {
         var live=new HashSet<PhysicsBogeyBlockEntity>();
         var controllers=CouplingPanels.loaded(level).stream().flatMap(p->p.getModules().values().stream())
                 .filter(m->m instanceof TrainControlModule).map(m->(TrainControlModule)m).toList();
+        var profiles = ManualConsist.profiles(level);
         for(var c:controllers){
             c.directionInterlocked=false;
             if(!(CouplingPanels.body(c) instanceof ServerSubLevel body)){
@@ -111,7 +112,7 @@ public final class SimurailTractionBackend {
                 for(var b:bogeys){if(owner){
                     var localBrake=PhysicalTraction.brakeAt(brakeUnits,b.getBlockPos(),pressure.bc(),pressure.valid());
                     boolean trip=c.protection.tripped();
-                    var cmd=new Command(body,c.traction(),0,0,0,0,0,localBrake.bc(),trip||localBrake.valid(),bogeys.size()*2,powered*2,weather,plus,maxDeceleration,trip?1:0,trip,System.nanoTime());
+                    var cmd=new Command(body,c.traction(),0,0,0,0,0,localBrake.bc(),trip||localBrake.valid(),bogeys.size()*2,powered*2,weather,plus,maxDeceleration,trip?1:0,trip,System.nanoTime(),-1);
                     live.add(b);COMMANDS.put(b,cmd);
                 }for(boolean front:new boolean[]{true,false}){
                     var r=READINGS.get(b.getAxle(front));if(r!=null){traction+=r.traction();brake+=r.brake();}
@@ -144,6 +145,20 @@ public final class SimurailTractionBackend {
             int direction=directMode?direct.direction():(reverserDirection==null?0:reverserDirection);
             var forward=commandForward(inputCab,inputController,body,receivingCommand);
             double speed=Sable.HELPER.getVelocity(level,body,c.getParentPos().getCenter()).length();
+            boolean useProfiles = !inputController.automatic() || directMode;
+            // With two transmitting cabs no desk is allowed to pull. Keep a single
+            // automatic brake writer until the duplicate transmitter is released.
+            TrainControlModule brakeDesk = conflict && profiles.containsKey(body)
+                    ? controllers.stream().filter(other -> other.status() == TrainControlModule.CONFLICT
+                            && other.automatic() && other.traction().full()
+                            && other.trainlineCars.contains(CouplingPanels.vehicle(c))
+                            && profiles.containsKey(CouplingPanels.body(other)))
+                        .min(PhysicalTraction.CONTROLLER_ORDER).orElse(null) : null;
+            if (brakeDesk != null) owner = brakeDesk == c;
+            boolean holdConflict = brakeDesk == c;
+            var consist = holdConflict || useProfiles && !receivingCommand && owner && authority == c && !conflict
+                    ? ManualConsist.sample(level,c,body,profiles) : null;
+            if (consist != null) powered = consist.motors;
             String error="运行就绪";
             boolean poweredReceiverWithCarBrakes=receivingCommand&&powered>0&&pressure.valid()
                     &&pressure.masters()==0&&pressure.problem().startsWith("仅检测到车厢制动设备");
@@ -155,6 +170,8 @@ public final class SimurailTractionBackend {
             else if(!directMode&&(!CouplingControls.ready(throttle)||!CouplingControls.ready(reverser)))error="操作钥匙未就位";
             else if(!directMode&&!pressure.tractionReady()&&!poweredReceiverWithCarBrakes)error=pressure.problem()+"：切牵引";
             else if(c.emergency())error="紧急输入锁定：切牵引";
+            else if(consist != null && !consist.complete)error="编组车辆参数缺失或不一致";
+            else if(consist != null && consist.emergency)error="紧急制动中";
             else if(powered==0)error="未找到启用的动力转向架";
             String axis=inputCab==null||inputCab.forward==null?"":inputCab.id+":"+inputCab.forward;
             int accepted=DIRECTIONS.getOrDefault(body.getUniqueId(),0);
@@ -167,10 +184,17 @@ public final class SimurailTractionBackend {
             }
             if(!error.equals("运行就绪")||direction==0||forward==null)request=0;
             double brakeDemand=directMode?direct.brakeDemand():0;
+            if (holdConflict) {
+                direction = 0;
+                brakeDemand = 1;
+                directMode = true;
+            }
             if(inputController.protection.cutTraction()||c.protection.cutTraction()){
                 request=0;error=c.protection.description();
             }
-            if(inputController.protection.tripped()||c.protection.tripped()||inputController.emergency()||c.emergency()){
+            boolean emergency = inputController.protection.tripped() || c.protection.tripped()
+                    || inputController.emergency() || c.emergency() || directMode && consist != null && consist.emergency;
+            if(emergency){
                 request=0;brakeDemand=1;directMode=true;
             }
             var f=forward==null?new Vector3d():forward;
@@ -180,9 +204,24 @@ public final class SimurailTractionBackend {
             double weather=PhysicalTraction.weatherAdhesion(level,CouplingPanels.worldPoint(c));
             boolean plus=SimurailPlusAdhesion.enable();
             double maxDeceleration=inputController.vehicleParameters().serviceDeceleration();
+            if (consist != null) {
+                var status = driveConsist(c,consist,request,direction,measured,inputCab,weather,plus,pressure,
+                        brakeDemand,directMode,emergency,grade,error,live);
+                PhysicalTraction.status(c,status);
+                c.meters.publish(level,c,status,!conflict,compressor,request);
+                if (level.getGameTime()%4 == 0) TractionPackets.broadcast(level,c,status,
+                        TractionAudioModel.effort(c.traction(),status,
+                            dev.ryanhcode.sable.physics.config.dimension_physics.DimensionPhysicsData.getGravity(level).length(),
+                            weather,request),request);
+                continue;
+            }
+            // A configured receiver is driven exactly once by the mechanically connected source.
+            if (receivingCommand && useProfiles && profiles.containsKey(body)
+                    && CouplingPanels.body(inputController) instanceof ServerSubLevel sourceBody
+                    && profiles.containsKey(sourceBody)) owner = false;
             for(var b:bogeys){if(owner){
                 var localBrake=PhysicalTraction.brakeAt(brakeUnits,b.getBlockPos(),pressure.bc(),pressure.valid());
-                var cmd=new Command(body,c.traction(),request,direction,f.x,f.y,f.z,localBrake.bc(),localBrake.valid(),bogeys.size()*2,powered*2,weather,plus,maxDeceleration,brakeDemand,directMode,System.nanoTime());
+                var cmd=new Command(body,c.traction(),request,direction,f.x,f.y,f.z,localBrake.bc(),localBrake.valid(),bogeys.size()*2,powered*2,weather,plus,maxDeceleration,brakeDemand,directMode,System.nanoTime(),-1);
                 live.add(b);COMMANDS.put(b,cmd);
             }for(boolean front:new boolean[]{true,false}){
                 var r=READINGS.get(b.getAxle(front));if(r!=null){traction+=r.traction();brake+=r.brake();}}}
@@ -195,6 +234,62 @@ public final class SimurailTractionBackend {
                     dev.ryanhcode.sable.physics.config.dimension_physics.DimensionPhysicsData.getGravity(level).length(),weather,request),request);
         }
         COMMANDS.entrySet().removeIf(e->e.getValue().body.getLevel()==level&&!live.contains(e.getKey()));prune();
+    }
+
+    private static PhysicalTraction.Status driveConsist(TrainControlModule desk, ManualConsist train,
+            double request, int direction, double speed, com.shanhaii.omiyadashpanels.cab.CabBindings.Cab cab,
+            double weather, boolean plus, PhysicalTraction.Pressure pressure, double brakeDemand, boolean direct,
+            boolean emergency,
+            double grade, String error, Set<PhysicsBogeyBlockEntity> live) {
+        var settings = desk.traction();
+        double acceleration = direct
+                ? automaticAcceleration(train, settings, request, speed * direction)
+                : CarPerformance.acceleration(train.tonnes, train.power, train.force,
+                        settings.maxAcceleration(), settings.maxKmh(), request, speed * direction);
+        double delivered = 0, brake = 0;
+        int bogeyCount = 0;
+        long stamp = System.nanoTime();
+        double service = desk.vehicleParameters().serviceDeceleration();
+        for (var car : train.cars) {
+            var body = car.body();
+            var axis = commandForward(cab,desk,body,true);
+            if (axis == null) axis = new Vector3d();
+            var units = PhysicalTraction.brakeUnits(body);
+            double limit = car.profile().deceleration(service, car.emergency() || emergency);
+            // Convert prototype acceleration to an impulse on the actual Sable masses, distributed
+            // only to the enabled motor bogeys. A disconnected trailer still follows its own BC.
+            double force = car.motors() == 0 || train.force <= 0 ? 0
+                    : acceleration * train.mass * car.profile().forceKN() / train.force;
+            boolean controlled = emergency || direct && desk.trainlineCars.contains("body:" + body.getUniqueId());
+            bogeyCount += car.bogeys().size();
+            for (var bogey : car.bogeys()) {
+                var local = PhysicalTraction.brakeAt(units,bogey.getBlockPos(),0,false);
+                var cmd = new Command(body,settings,car.motors() == 0 ? 0 : request,direction,axis.x,axis.y,axis.z,
+                        local.bc(),local.valid(),car.bogeys().size()*2,car.motors()*2,weather,plus,limit * ManualConsist.INERTIA,
+                        controlled ? brakeDemand : 0,controlled,stamp,force * ManualConsist.INERTIA);
+                live.add(bogey);
+                COMMANDS.put(bogey,cmd);
+                for (int axle = 0; axle < 2; axle++) {
+                    var reading = READINGS.get(bogey.getAxle(axle == 0));
+                    if (reading == null) continue;
+                    delivered += reading.traction();
+                    brake += reading.brake() * car.profile().tonnes() / (car.mass() * ManualConsist.INERTIA);
+                }
+            }
+        }
+        double traction = train.mass > 0 ? delivered * train.tonnes / (train.mass * ManualConsist.INERTIA) : 0;
+        return new PhysicalTraction.Status(train.tonnes,speed*3.6,grade,pressure.bc(),pressure.ibc(),pressure.bp(),
+                traction,brake,bogeyCount,train.motors,error,cab == null || cab.forward == null ? "未校准" : cab.forward.getName());
+    }
+
+    // AutomaticDriving sends a continuous target speed fraction, independent of the manual notches.
+    private static double automaticAcceleration(ManualConsist train, TractionSettings settings,
+                                                 double request, double speed) {
+        if (request <= 0 || train.tonnes <= 0) return 0;
+        double target = request * settings.maxKmh() / 3.6;
+        double available = Math.min(train.force, train.power / Math.max(1, Math.abs(speed)));
+        return Math.min(available / train.tonnes,
+                settings.maxAcceleration() * Math.clamp(target - speed, 0, 1));
     }
 
     private static Vector3d commandForward(com.shanhaii.omiyadashpanels.cab.CabBindings.Cab cab,

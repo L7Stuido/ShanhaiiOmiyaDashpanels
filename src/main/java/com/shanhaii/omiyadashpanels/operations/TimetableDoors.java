@@ -16,7 +16,8 @@ import moth.boxxed.panels.api.module.Module;
 final class TimetableDoors {
     private static final int PULSE_TICKS=6;
     private static final int CLOSE_LEAD_SECONDS=5;
-    private static final int MINIMUM_OPEN_TICKS=20;
+    // BP101-P needs 30 ticks to reach the open limit, plus a short fully-open interval.
+    private static final int MINIMUM_OPEN_TICKS=40;
 
     static final boolean PLATFORM_DOORS=platformDoorsAvailable();
     private static boolean platformDoorsAvailable(){
@@ -33,6 +34,10 @@ final class TimetableDoors {
                           long tick,boolean interrupt,boolean reverse){
         DoorSide side=run.route.steps().get(run.step).doorSide();
         if(side==DoorSide.NONE)return true;
+        if (!interrupt && run.doorsOpenedAt == null && !run.readyToOpenDoors(tick)) {
+            AutomaticDriving.state(ops, run, "BRAKING", "等待列车连续停稳后开门");
+            return false;
+        }
         var handles=new EnumMap<DoorHandle,List<Module>>(DoorHandle.class);
         for(var module:cab){
             var handle=DoorControls.handle(module);
@@ -122,6 +127,7 @@ final class TimetableDoors {
             }
         }
         if(finished){
+            run.stationaryDoorTicks=0;
             run.platformDoorControls=null;run.platformObstruction=false;
             run.doorsOpenedAt=null;run.doorsClosingAt=null;run.closeStartedMillis=null;
             run.leftCloseButton=false;run.rightCloseButton=false;ops.setDirty();

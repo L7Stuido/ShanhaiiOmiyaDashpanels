@@ -1,10 +1,13 @@
 package com.shanhaii.omiyadashpanels.operations;
 
 import com.shanhaii.dashpanels.reverser.content.*;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
 import com.shanhaii.omiyadashpanels.telemetry.drive.FloatSources;
 import dev.ryanhcode.sable.Sable;
 import moth.boxxed.panels.api.module.Module;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Container;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -33,8 +36,42 @@ public final class VehicleEnds {
     public static List<End> all(ServerLevel level){var result=new ArrayList<End>();for(var p:CouplingPanels.loaded(level))for(var m:p.getModules().values())if(m instanceof CouplingSocketModule socket)
         for(var port:socket.ports())if(socket.endConfig(port.index()).enabled.get())result.add(new End(level,port,socket.endConfig(port.index())));return result;}
     public static End resolve(ServerLevel level,UUID id){if(id==null)return null;var matches=all(level).stream().filter(e->e.id().equals(id)).toList();return matches.size()==1?matches.getFirst():null;}
-    public static com.google.gson.JsonArray snapshot(net.minecraft.server.MinecraftServer server){var result=new com.google.gson.JsonArray();for(var level:server.getAllLevels())for(var e:all(level)){
-        var row=new com.google.gson.JsonObject();row.addProperty("id",e.id().toString());row.addProperty("name",e.port.module().getName()+" / "+(e.port.index()+1));row.addProperty("dimension",level.dimension().location().toString());if(e.body()!=null)row.addProperty("vehicle",e.body().toString());
-        row.addProperty("position",e.port.module().getParentPos().toShortString());result.add(row);
-    }return result;}
+    public static JsonArray snapshot(MinecraftServer server) {
+        var result = new JsonArray();
+        for (var level : server.getAllLevels()) {
+            var ends = all(level);
+            if (ends.isEmpty()) continue;
+            var numbers = new HashMap<UUID, Set<String>>();
+            var names = new HashMap<UUID, Set<String>>();
+            for (var panel : CouplingPanels.loaded(level)) {
+                for (var module : panel.getModules().values()) {
+                    if (!(module instanceof TrainControlModule cab)) continue;
+                    var body = CouplingPanels.body(cab);
+                    if (body == null) continue;
+                    String number = VehicleEndIdentity.localTrainNumber(cab);
+                    String name = cab.trainName.get().strip();
+                    if (!number.isEmpty()) numbers.computeIfAbsent(body.getUniqueId(), k -> new TreeSet<>()).add(number);
+                    if (!name.isEmpty()) names.computeIfAbsent(body.getUniqueId(), k -> new TreeSet<>()).add(name);
+                }
+            }
+            for (var end : ends) {
+                var module = end.port.module();
+                var row = new JsonObject();
+                row.addProperty("id", end.id().toString());
+                row.addProperty("name", module.getName() + " / " + (end.port.index() + 1));
+                row.addProperty("dimension", level.dimension().location().toString());
+                var body = CouplingPanels.body(module);
+                if (body != null) {
+                    UUID id = body.getUniqueId();
+                    row.addProperty("vehicle", id.toString());
+                    row.addProperty("localTrainNumber", String.join(" / ", numbers.getOrDefault(id, Set.of())));
+                    row.addProperty("vehicleName", names.containsKey(id) ? String.join(" / ", names.get(id))
+                            : Objects.toString(body.getName(), ""));
+                }
+                row.addProperty("position", BlockPos.containing(CouplingPanels.worldPoint(module)).toShortString());
+                result.add(row);
+            }
+        }
+        return result;
+    }
 }

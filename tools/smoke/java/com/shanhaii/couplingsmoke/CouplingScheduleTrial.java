@@ -2,6 +2,7 @@ package com.shanhaii.couplingsmoke;
 
 import com.google.gson.JsonArray;
 import com.shanhaii.dashpanels.reverser.content.CouplingControls;
+import com.shanhaii.dashpanels.reverser.content.CouplingPanels;
 import com.shanhaii.dashpanels.reverser.content.TrainControlModule;
 import com.shanhaii.dashpanels.reverser.content.TrainControlNetwork;
 import com.shanhaii.omiyadashpanels.instrument.Instrument;
@@ -56,6 +57,8 @@ public class CouplingScheduleTrial extends AtsCouplingTrial {
         b.assemble();
         a.assemble();
         installInstruments();
+        b.cab.trainName.set("甲车");
+        a.cab.trainName.set("乙车");
         var lead=VehicleEnds.resolve(level,b.endId);
         var partner=VehicleEnds.resolve(level,a.endId);
         MechanicalCoupling.get().prepare(lead,partner);
@@ -160,6 +163,19 @@ public class CouplingScheduleTrial extends AtsCouplingTrial {
             h.assertTrue(b.cab.status()==TrainControlModule.TRANSMITTING && a.cab.status()==TrainControlModule.RECEIVING,
                     "only the attaching desk transmits");
             verifyModes();
+            if (!movedTogether) {
+                var snapshot = VehicleEnds.snapshot(h.getLevel().getServer());
+                for (var end : List.of(lead, partner)) {
+                    var row = snapshot.asList().stream().map(value -> value.getAsJsonObject())
+                            .filter(value -> end.id().toString().equals(value.get("id").getAsString())).findFirst().orElseThrow();
+                    h.assertTrue(row.get("localTrainNumber").getAsString().equals(end == lead ? b.number : a.number)
+                            && row.get("vehicleName").getAsString().equals(end == lead ? "甲车" : "乙车"),
+                            "end retains original number and name during temporary duty W");
+                    h.assertTrue(row.get("position").getAsString().equals(net.minecraft.core.BlockPos.containing(
+                            CouplingPanels.worldPoint(end.port().module())).toShortString()), "world space socket");
+                }
+                System.out.println("END_IDENTITIES_OK Y04 / W");
+            }
             movedTogether=true;
         }
         if(completed.size()==2 && !splitScheduled){

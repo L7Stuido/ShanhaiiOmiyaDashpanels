@@ -70,12 +70,24 @@
           <button id="lineScale" class="secondary" title="恢复原始比例">100%</button></div>
         <div id="lineMapViewport" aria-label="全线八向图，滚轮缩放"><div id="lineMapStage"><div id="lineDiagram"></div></div></div>
         <div id="lineLinks"></div><select id="lineIntervals" aria-label="信号区间"></select><div id="lineSelection" role="status"></div>
-        <h3>列车运行图</h3><div class="line-filters">
+        <div id="lineChart">
+        <div class="line-map-tools">
+          <h3>列车运行图</h3>
+          <span class="line-key">实线 计划 / 运行版本　虚线 草稿　点线 实绩　● 到　■ 发</span>
+          <button class="secondary" id="lineTimeOut" aria-label="缩小时间轴">−</button>
+          <button class="secondary" id="lineTimeReset" title="还原时间轴">100%</button>
+          <button class="secondary" id="lineTimeIn" aria-label="放大时间轴">+</button>
+        </div>
+        <div class="line-filters">
           <label>里程经由<select id="lineAxis"></select></label>
           <label>运营日<input id="lineDay" type="number" min="1" step="1"></label>
           <label>轮次<input id="lineCycle" type="number" min="1" step="1" value="1"></label>
           <label>车次<select id="lineTrain"></select></label>
-        </div><div id="linePlot"></div><div id="lineDetail" role="status"></div>
+          <label>班次<select id="lineTrip"></select></label>
+          <button class="secondary" id="lineAll" hidden>全部车次</button>
+        </div>
+        <div id="lineDetail" role="status"></div><div id="linePlot"></div>
+        </div>
       </section>
       <div class="map-tools" aria-label="地图工具">
         <button id="zoomIn" title="放大" aria-label="放大">+</button>

@@ -257,14 +257,22 @@ public final class SimurailCouplerLinkManager {
     }
 
     private static void connectAutomatically(BpConnectorBlockEntity first, BpConnectorBlockEntity second) {
-        if (first.automaticCouplingLinked() || second.automaticCouplingLinked()) return;
         var firstFace = PneumaticEndpointBlock.getFront(first.getBlockState());
         var secondFace = PneumaticEndpointBlock.getFront(second.getBlockState());
-        if (first.getLink(firstFace) != null || second.getLink(secondFace) != null) return;
+        var a = first.getLink(firstFace);
+        var b = second.getLink(secondFace);
+        // The caller has verified both mechanical UUIDs and the joint. A replacement can
+        // occupy the old plot while the surviving end still references the previous UUID.
+        // Never reclaim a manual hose, nor infer a disconnect from an unloaded partner.
+        if (a != null && !first.automaticCouplingLinked() || b != null && !second.automaticCouplingLinked()) return;
+        if (a != null && b != null && a.matches(second) && b.matches(first)
+                && first.hoseJoined() && second.hoseJoined()) return;
         double distance = cn.wanggong.railbrakes.BpHose.anchor(first, 1)
                 .distanceTo(cn.wanggong.railbrakes.BpHose.anchor(second, 1));
         if (distance > first.hoseLength() + second.hoseLength()) return;
 
+        clearAutomaticEnd(first);
+        clearAutomaticEnd(second);
         var firstReference = first.endpointReference();
         var secondReference = second.endpointReference();
         first.setHoseJoined(true);
@@ -275,6 +283,16 @@ public final class SimurailCouplerLinkManager {
                 firstReference.pos(), firstReference.subLevelId(), distance, false, false));
         first.setAutomaticCouplingLinked(true);
         second.setAutomaticCouplingLinked(true);
+        // Operate only at the coupling edge. A subsequent manual isolation must stick.
+        automaticValve(first, true);
+        automaticValve(second, true);
+    }
+
+    private static void automaticValve(BpConnectorBlockEntity connector, boolean open) {
+        var state = connector.getBlockState();
+        var property = cn.wanggong.railbrakes.block.BpConnectorBlock.OPEN;
+        if (state.hasProperty(property) && state.getValue(property) != open)
+            connector.getLevel().setBlock(connector.getBlockPos(), state.setValue(property, open), 3);
     }
 
     private static void disconnectAutomaticLink(BpConnectorBlockEntity first, BpConnectorBlockEntity second) {
@@ -284,30 +302,24 @@ public final class SimurailCouplerLinkManager {
 
     private static void disconnectAutomaticEnd(BpConnectorBlockEntity connector, BpConnectorBlockEntity peer) {
         if (!connector.automaticCouplingLinked()) return;
-        var face = PneumaticEndpointBlock.getFront(connector.getBlockState());
-        var reference = connector.getLink(face);
-        if (reference != null && reference.matches(peer)) {
-            cn.wanggong.railbrakes.BpHose.detach(connector);
-            connector.setHoseJoined(false);
-            connector.removeLink(face);
-        } else {
-            connector.setAutomaticCouplingLinked(false);
-        }
+        var reference = connector.getLink(PneumaticEndpointBlock.getFront(connector.getBlockState()));
+        if (reference == null || reference.matches(peer)) clearAutomaticEnd(connector);
+    }
+
+    private static void clearAutomaticEnd(BpConnectorBlockEntity connector) {
+        if (!connector.automaticCouplingLinked()) return;
+        automaticValve(connector, false);
+        BpHose.detach(connector);
+        connector.setHoseJoined(false);
+        connector.removeLink(PneumaticEndpointBlock.getFront(connector.getBlockState()));
+        connector.setAutomaticCouplingLinked(false);
     }
 
     private static void disconnectAutomaticLink(BpConnectorBlockEntity connector,
                                                  List<BpConnectorBlockEntity> connectors) {
         BpConnectorBlockEntity peer = linkedPeer(connector, connectors);
-        if (peer == null) {
-            if (connector.automaticCouplingLinked()) {
-                var face = PneumaticEndpointBlock.getFront(connector.getBlockState());
-                cn.wanggong.railbrakes.BpHose.detach(connector);
-                connector.setHoseJoined(false);
-                connector.removeLink(face);
-            }
-            return;
-        }
-        disconnectAutomaticLink(connector, peer);
+        if (peer == null) clearAutomaticEnd(connector);
+        else disconnectAutomaticLink(connector, peer);
     }
 
     public static boolean setEnabled(Player player, BpConnectorBlockEntity connector, boolean enabled) {

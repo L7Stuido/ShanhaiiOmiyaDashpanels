@@ -73,7 +73,8 @@ public abstract class PhysicalBogeyTractionMixin implements SimurailPlusAdhesion
         double mass=body.getMassTracker().getMass()/command.axles();
         if(!Double.isFinite(mass)||mass<=0)return;
         double desired=bogey.isUnpowered()||command.poweredAxles()==0||request==0?0:
-                TractionMath.demand(p,request,speed,direction,mass*command.axles())*(sorr$force/request)/command.poweredAxles();
+                (command.prototypeForce() >= 0 ? command.prototypeForce()
+                        : TractionMath.demand(p,request,speed,direction,mass*command.axles()))*(sorr$force/request)/command.poweredAxles();
         var gravity=dev.ryanhcode.sable.physics.config.dimension_physics.DimensionPhysicsData.getGravity(body.getLevel());
         var worldNormal=body.logicalPose().transformNormal(new Vector3d(bogeyForceFrame.vertical));
         double adhesion=TractionMath.product(p.adhesion(),TractionMath.product(mass,Math.abs(gravity.dot(worldNormal))*command.weather()));
@@ -91,7 +92,8 @@ public abstract class PhysicalBogeyTractionMixin implements SimurailPlusAdhesion
         double brake=Math.max(0,Math.abs(opposing)-rolling);
         bogeyForceFrame.direction.mul(drive*dt,queuedTractionForce);
         bogeyForceFrame.direction.mul(opposing*dt,queuedBrakeForce);
-        targetSpeed=p.maxKmh()/3.6*request*direction;visualSpeed=speed;
+        double limit = command.prototypeForce() >= 0 && !command.direct() ? CarPerformance.ceiling(request,p.maxKmh()) : p.maxKmh()*request;
+        targetSpeed=limit/3.6*direction;visualSpeed=speed;
         if(command.plus()){
             if(!SimurailPlusAdhesion.apply(this,body,dt,command.weather(),queuedTractionForce,queuedBrakeForce)){
                 rolling=TractionMath.resistance(mass*command.axles(),speed)/command.axles();

@@ -43,6 +43,9 @@ public final class CabAtsProtection {
     }
     void powerOn(){sampled=false;}
     public boolean needsStartupBrake(){return startup&&!startupBrake;}
+    public boolean confirmed() {
+        return redActive && redConfirmed || yellowActive && yellowConfirmed || !stationWarning.isEmpty() && stationConfirmed;
+    }
     public Phase phase(){return phase;}
     public int remaining(){return phase==Phase.WINDOW?(int)Math.clamp((deadline-System.currentTimeMillis()+49)/50,0,100):0;}
     public boolean tripped(){return phase==Phase.TRIPPED;}

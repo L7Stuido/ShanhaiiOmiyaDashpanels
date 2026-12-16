@@ -25,6 +25,12 @@ window.RailwayTimetable = (() => {
   const selectedForSpeed=new WeakSet();
   let insertion=null,showGeometry=false;
   const doorActions=new Set(["ORIGIN","STOP","REVERSE","TERMINATE"]);
+  const couplingActions=new Set(["ATTACH","DETACH"]);
+  const operationStages={
+    APPROACH:"低速接近",SECURE:"确认停稳与防溜",MU_CONNECT:"连接重联网络",COCKS_CLOSE:"关闭折角塞门",
+    HOSE_CONNECT:"连接制动风管",COCKS_OPEN:"开启折角塞门",CHARGE:"列车管充风与保压",
+    HOSE_DISCONNECT:"断开制动风管",MU_DISCONNECT:"断开重联网络",MECHANICAL_DISCONNECT:"摘开车钩",DONE:"作业完成"
+  };
   function visiblePoints(steps){return showGeometry?steps.map((_,i)=>i):controlPoints(steps);}
   // A waypoint limit applies from the previous waypoint (exclusive) through this one.
   function setApproachLimit(steps,start,end,limit){
@@ -215,6 +221,7 @@ window.RailwayTimetable = (() => {
       el("opDeparture").value=untimed?"":"06:00";
       el("opDeparture").labels[0].textContent=untimed?"启动时间（留空由调度发车）":"发车时间";
     }
+    el("opDeparture").step="1";
     el("opServiceRoute").onchange=selectServiceTiming;
     el("opServiceForm").onsubmit=async e=>{
       e.preventDefault(); const parts=el("opDeparture").value.split(":").map(Number);
@@ -295,6 +302,50 @@ window.RailwayTimetable = (() => {
     }
   }
   function stationOptions(){return [["","未绑定"],...(state.live.stations||[]).map(s=>[s.id,s.name])];}
+  function refreshCoupling(bindings){
+    const panel=el("opCoupling");
+    if(!panel || panel.hidden)return;
+    const ends=model.snapshot?.vehicleEnds||[];
+    const signature=JSON.stringify(ends.map(end=>[end.id,end.name,end.localTrainNumber,end.vehicleName]));
+    if(!bindings && panel.dataset.ends===signature){checkCoupling();return;}
+    panel.dataset.ends=signature;
+    const own=el("opVehicleEnd"),target=el("opTargetEnd");
+    const values=bindings||[own.value,target.value];
+    const items=ends.map(end=>[end.id,[end.localTrainNumber,end.vehicleName,end.name,end.id.slice(-8)].filter(Boolean).join(" · ")]);
+    items.sort((a,b)=>a[1].localeCompare(b[1],"zh-CN",{numeric:true}));
+    items.unshift(["","选择已加载的插座端部"]);
+    // Keep UUIDs when the consist leaves a loaded chunk while editing.
+    for(const id of values)if(id&&!items.some(item=>item[0]===id))items.push([id,"未加载 · 保留绑定 · "+id.slice(-8)]);
+    own.innerHTML=options(items,values[0]);
+    target.innerHTML=options(items,values[1]);
+    checkCoupling();
+  }
+  function checkCoupling(){
+    const own=el("opVehicleEnd"),target=el("opTargetEnd"),ends=model.snapshot?.vehicleEnds||[];
+    const selected=[own,target].map(control=>{
+      const end=ends.find(e=>e.id===control.value);
+      const info=el(control.id+"Info");
+      info.textContent=end?[end.vehicle?"车体 "+end.vehicle.slice(-8):"未装配车体",end.dimension,end.position].filter(Boolean).join(" · "):control.value;
+      info.title=end?"端部 "+end.id+"\n车体 "+(end.vehicle||"未装配"):"";
+      return end;
+    });
+    const [a,b]=selected;
+    const dimension=state.segmentsByEdge.get(model.draft.steps[model.index].edgeId)?.[0]?.dimension;
+    let error="";
+    if(own.value&&own.value===target.value)error="本务端与目标端不能选择同一插座端部。";
+    else if(selected.some(end=>end&&ends.filter(e=>end.id===e.id).length>1))error="多个插座共用同一端部 UUID，请先修正重复标识。";
+    else if(selected.some(end=>end&&!end.vehicle))error="所选端部尚未装配到物理车体。";
+    else if(a&&b&&a.vehicle===b.vehicle)error="两个端部属于同一车体，请选择另一节车。";
+    else if(a&&b&&a.dimension!==b.dimension || dimension&&selected.some(end=>end?.dimension&&end.dimension!==dimension))
+      error="两个端部必须与作业点位于同一维度。";
+    target.setCustomValidity(error);
+    const note=el("opCouplingNote");
+    const offline=own.value&&!a || target.value&&!b;
+    note.classList.toggle("warning",!!(error||offline));
+    note.textContent=error||(offline?"已保留未加载端部的绑定。作业前请加载两车，核对端部。":
+      !ends.length?"未发现可用端部。请加载车辆，在插座扳手配置中开启端部自动作业。":
+      "两端须在插座中配置自动作业。最短停站为 5 运营秒，作业完成后才可发车。");
+  }
   function pointEditor() {
     inspector.querySelectorAll("[data-step]").forEach(b=>b.setAttribute("aria-pressed",String(Number(b.dataset.step)===model.index)));
     const container=el("opPoint"),s=model.draft.steps[model.index];if(!container)return;if(!s){container.replaceChildren();return;}
@@ -304,15 +355,19 @@ window.RailwayTimetable = (() => {
     const station=(state.live.stations||[]).find(t=>t.id===s.stationId);
     container.innerHTML=`<form id="opPointForm" class="station-subform"><div class="station-section-title"><b>路径点 ${ordinal>=0?ordinal+1:"（中间轨段）"}</b><span>${esc(shortId(s.edgeId||""))}</span></div>
       ${select("opAction","作业类型",Object.entries(labels),s.action)}${select("opStation","站点",stationOptions(),s.stationId||"")}
+      <section id="opCoupling" hidden>
+        ${select("opVehicleEnd","本务车端部",[],"")}<small id="opVehicleEndInfo"></small>
+        ${select("opTargetEnd","目标车端部",[],"")}<small id="opTargetEndInfo"></small>
+        <div><button class="secondary" type="button" id="opReuseEnds">沿用上次连挂两端</button>
+          <button class="secondary" type="button" id="opSwapEnds">交换两端</button></div>
+        <p id="opCouplingNote" role="status"></p>
+      </section>
       ${select("opDoorSide","停车开门（按行驶方向）",[["NONE","不开门"],["LEFT","左侧"],["RIGHT","右侧"],["BOTH","两侧"]],s.doorSide||"NONE")}
       ${select("opTrack","股道",[["","未绑定"],...(station?.tracks||[]).map(t=>[t.id,t.name])],s.trackId||"")}
       ${select("opApproach","进路入口",[["","未绑定"],...(station?.approaches||[]).map(t=>[t.id,t.name])],s.approachId||"")}
       ${field("opArrival","到达（距始发 时:分:秒）",elapsed(s.offsetSeconds))}${field("opLeave","出发（距始发 时:分:秒）",elapsed(s.departureOffsetSeconds??s.offsetSeconds))}
       ${field("opDwell","最短停站（运营秒）",s.minimumDwell||0,"number")}${field("opRealDwell","折合现实秒",0,"number")}${field("opLimit","限速 km/h",s.speedLimit??80,"number")}
       ${field("opPosition","轨道内位置 0–1",s.position??.5,"number")}${field("opLoop","循环返回第几项",controls.indexOf(s.loopTo||0)+1,"number")}
-      ${select("opVehicleEnd","本务端部",[["","未绑定"],...(model.snapshot?.vehicleEnds||[]).map(e=>[e.id,e.name+" · "+shortId(e.id)])],s.vehicleEndId||"")}
-      ${select("opTargetEnd","目标端部",[["","未绑定"],...(model.snapshot?.vehicleEnds||[]).map(e=>[e.id,e.name+" · "+shortId(e.id)])],s.targetEndId||"")}
-      <p class="list-empty">在插座扳手配置中开启端部自动作业，填写车钩、BP 接口、空气模块、物料箱相对方块坐标及防溜制动元件名。这里只列出已加载端部。</p>
       ${ordinal>=0?`<div class="action-row"><button class="secondary" type="button" id="opInsertBefore">在此点前新增</button>
         ${canInsert?'<button class="secondary" type="button" id="opInsert">在此点后插入</button>':""}</div>`:""}
       <div class="action-row"><button class="action">确认属性</button><button class="secondary" type="button" id="opReverse">反转方向</button><button class="danger" type="button" id="opRemove">移除</button></div></form>`;
@@ -348,14 +403,27 @@ window.RailwayTimetable = (() => {
       for (const [id,items] of [["opTrack",selected?.tracks],["opApproach",selected?.approaches]])
         el(id).innerHTML=options([["","未绑定"],...(items||[]).map(t=>[t.id,t.name])],"");
     };
+    const own=el("opVehicleEnd"),target=el("opTargetEnd");
+    own.onchange=target.onchange=checkCoupling;
+    const prior=model.draft.steps.slice(0,model.index).findLast(step=>couplingActions.has(step.action));
+    if(prior?.action==="ATTACH"&&prior.vehicleEndId&&prior.targetEndId)
+      el("opReuseEnds").onclick=()=>refreshCoupling([prior.vehicleEndId,prior.targetEndId]);
+    el("opSwapEnds").onclick=()=>refreshCoupling([target.value,own.value]);
     const actionFields=()=>{
       const action=el("opAction").value;
       el("opDoorSide").closest(".field").hidden=!doorActions.has(action);
       el("opPointForm").querySelector('label[for="opDoorSide"]').textContent=action==="REVERSE"?"停车开门（按到达方向）":"停车开门（按行驶方向）";
       el("opLoop").closest(".field").hidden=action!=="LOOP";el("opLoop").disabled=action!=="LOOP";
-      for(const id of ["opVehicleEnd","opTargetEnd"])
-        el(id).closest(".field").hidden=!(action==="ATTACH"||action==="DETACH");
-      el("opPointForm").querySelector("p").hidden=el("opTargetEnd").closest(".field").hidden;
+      const coupling=couplingActions.has(action);
+      el("opCoupling").hidden=!coupling;
+      el("opReuseEnds").hidden=action!=="DETACH"||!el("opReuseEnds").onclick;
+      own.required=target.required=coupling;
+      dwell.min=coupling?"5":"0";
+      if(coupling){
+        if(dwell.valueAsNumber<5){dwell.value="5";dwell.oninput();}
+        refreshCoupling(own.options.length?null:[s.vehicleEndId||"",s.targetEndId||""]);
+        checkCoupling();
+      }else target.setCustomValidity("");
     };
     el("opAction").onchange=actionFields;actionFields();
     el("opPointForm").onsubmit=async e=>{e.preventDefault();
@@ -365,7 +433,7 @@ window.RailwayTimetable = (() => {
       trackId:el("opTrack").value||null,approachId:el("opApproach").value||null,offsetSeconds:readElapsed("opArrival"),departureOffsetSeconds:readElapsed("opLeave"),
       doorSide:doorActions.has(el("opAction").value)?el("opDoorSide").value:"NONE",
       minimumDwell:Number(el("opDwell").value),speedLimit:Number(el("opLimit").value),position:Number(el("opPosition").value),loopTo:controls[Number(el("opLoop").value)-1]??0,transit:false,
-      vehicleEndId:el("opVehicleEnd").value||null,targetEndId:el("opTargetEnd").value||null});
+      vehicleEndId:own.required?own.value:null,targetEndId:target.required?target.value:null});
       const previous=controls.findLast(i=>i<model.index)??-1;
       setApproachLimit(model.draft.steps,previous+1,model.index,s.speedLimit);
       model.dirty=true;if(replan && !newTime)await estimateTimes();render();draw();};
@@ -794,7 +862,7 @@ window.RailwayTimetable = (() => {
       ${metric(r.step===controls[next]?"目标距离":"至下一轨段通过点",r.distanceStep===r.step&&r.distanceCycle===r.cycle&&r.distanceKnown?Number(r.remaining).toFixed(1)+" m":"待定位")}
       ${metric("本务车辆",r.vehicle?shortId(r.vehicle):"待绑定")}${metric("实测速度",observed?(Number(r.lastSpeed)*3.6).toFixed(1)+" km/h":"—")}
       ${metric("最近反馈",observed?clock(r.lastObserved):"尚未收到")}${metric("计划到达",r.route.untimed || r.pathOnly?"无时刻限制":clock(r.departure+(r.cycleOffset||0)+(step?.offsetSeconds||0)))}</dl>
-      ${r.operationStage?`<p>作业阶段 · ${esc(r.operationStage)}</p>`:""}
+      ${r.operationStage?`<p>作业阶段 · ${esc(operationStages[r.operationStage]||r.operationStage)}</p>`:""}
       ${r.actual?.length?`<details data-log="${attr(r.id)}" ${expanded.has(r.id)?"open":""}><summary>实际作业记录（${r.actual.length}）</summary>${r.actual.slice(-32).reverse().map(a=>`<p>第 ${a.cycle+1} 轮 / ${controls.includes(a.step)?controls.indexOf(a.step)+1:"中间轨段"} · 到 ${clock(a.arrived)} · 发 ${clock(a.departed)}</p>`).join("")}</details>`:""}
       ${ended(r)?"":`<footer>${r.issue?.missingSignalBypassAvailable&&r.state==="BLOCKED"?act("ignore-missing-signal","无视信号前进"):""}${r.ignoreMissingSignal?act("respect-signals","恢复信号保护"):""}${r.pathOnly?"":act("depart-now","立刻发车")}${r.paused||["FAULT","EMERGENCY"].includes(r.state)?act("resume","恢复"):act("pause","暂停")}${act("cancel","取消")}</footer>`}</article>`;
   }
@@ -812,10 +880,21 @@ window.RailwayTimetable = (() => {
     }
     el("operationClock").innerHTML=`<div class="data-row"><span>主世界时间 · 第 ${Math.floor(snap.seconds/86400)+1} 天</span><b>${clock(snap.seconds)}</b></div>`;
     convertDwell();
+    refreshCoupling();
     el("opDayLength").placeholder=`当前 ${Number(snap.realSecondsPerDay.toFixed(3))} 现实秒`;
     el("opMarkers").innerHTML=(snap.parkingMarkers||[]).map(m=>`<div class="station-config-row"><button data-marker="${m.id}" class="secondary">${esc(m.name)}</button><span>${esc(m.dimension)} · ${Number(m.position).toFixed(3)}</span></div>`).join("")||'<div class="list-empty">用停车标物品在 Create 轨道上右键放置</div>';
     el("opMarkers").querySelectorAll("[data-marker]").forEach(b=>b.onclick=()=>markerEditor(b.dataset.marker));
-    el("opServices").innerHTML=snap.services.map(s=>`<div class="station-config-row"><span>${esc(s.trainNumber)} · ${s.departureSecond<0?"调度发车":clock(s.departureSecond)+" · "+(s.daily?"每日":"单次")}</span><button class="secondary" data-depart-service="${attr(s.id)}">立刻发车</button><button data-remove-service="${s.id}">移除</button></div>`).join("");
+    const routeNames=new Map(publications(snap).map(route=>[route.id,route.name]));
+    const days=s=>{
+      if(!s.daily)return "第 "+(s.effectiveDay+1)+" 天";
+      if(s.operatingDays===127)return "每日";
+      return "每周 "+[1,2,3,4,5,6,7].filter(n=>s.operatingDays&(1<<(n-1))).join("、");
+    };
+    const byTime=s=>s.departureSecond<0?86400:s.departureSecond;
+    const services=[...snap.services].sort((a,b)=>byTime(a)-byTime(b)||a.trainNumber.localeCompare(b.trainNumber));
+    el("opServices").innerHTML=services.map(s=>`<div class="station-config-row"><span><b>${esc(s.trainNumber)} · ${s.departureSecond<0?"调度发车":clock(s.departureSecond)}</b>
+      <small>${esc(routeNames.get(s.route)||"路径未发布")} · ${days(s)}</small></span>
+      <button class="secondary" data-depart-service="${attr(s.id)}">立刻发车</button><button data-remove-service="${attr(s.id)}">移除</button></div>`).join("");
     el("opServices").querySelectorAll("[data-depart-service]").forEach(b=>b.onclick=async()=>{const r=await post("depart-now",{id:b.dataset.departService});if(r){model.snapshot=r;showTab("running");live();}});
     el("opServices").querySelectorAll("[data-remove-service]").forEach(b=>b.onclick=async()=>{const r=await post("remove-service",{id:b.dataset.removeService});if(r){model.snapshot=r;live();}});
     const runs=[...snap.runs].reverse();

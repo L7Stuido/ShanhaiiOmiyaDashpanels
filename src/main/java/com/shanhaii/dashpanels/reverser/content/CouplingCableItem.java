@@ -62,9 +62,10 @@ public final class CouplingCableItem extends Item {
         if (pending.endpoint().sameSocket(current)) {
             message(player, "coupling_cancelled"); return ItemInteractionResult.SUCCESS;
         }
-        boolean connected = CouplingNetworkSavedData.connect(level, pending.endpoint(), current);
-        message(player, connected ? "coupling_complete" : "coupling_failed");
-        return connected ? ItemInteractionResult.SUCCESS : ItemInteractionResult.FAIL;
+        var result = CouplingNetworkSavedData.install(level, pending.endpoint(), current);
+        message(player, "coupling_" + result.name().toLowerCase(Locale.ROOT));
+        // Consume rejected second clicks too, so the other hand cannot start a new selection.
+        return ItemInteractionResult.SUCCESS;
     }
     private static void message(Player player, String key) {
         player.displayClientMessage(Component.translatable("message.reverser_addon." + key), true);

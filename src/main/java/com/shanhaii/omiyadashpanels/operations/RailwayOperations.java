@@ -82,6 +82,17 @@ public final class RailwayOperations extends SavedData {
         public int returnDirection;
         public boolean returnMoving;
         public Long doorsOpenedAt, doorsClosingAt;
+        transient long lastDoorSample;
+        transient int stationaryDoorTicks;
+
+        // A low-speed berth capture stops the train. The doors need a separate, continuous standstill.
+        boolean readyToOpenDoors(long tick) {
+            if (!(Math.abs(lastSpeed) < 0.05 / 3.6)) stationaryDoorTicks = 0;
+            else if (stationaryDoorTicks == 0 || tick != lastDoorSample && tick != lastDoorSample + 1) stationaryDoorTicks = 1;
+            else if (tick != lastDoorSample) stationaryDoorTicks = Math.min(5, stationaryDoorTicks + 1);
+            lastDoorSample = tick;
+            return stationaryDoorTicks >= 5;
+        }
         // A reloaded closing cycle gets a fresh real-time clearance interval.
         transient Long closeStartedMillis;
         public boolean leftCloseButton, rightCloseButton;

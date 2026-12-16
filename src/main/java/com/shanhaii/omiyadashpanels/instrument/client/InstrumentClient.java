@@ -171,7 +171,16 @@ public final class InstrumentClient {
         var view = views.computeIfAbsent(mount, k -> new InstrumentView());
         if (views.size() > 2048) views.pollFirstEntry();
         double time = mc.level == null ? tick : (double) mc.level.getGameTime() + partial;
-        view.sample(state.definition, model(state.hash), time, i -> state.value(module, i));
+        double brightness = 1;
+        if (state.definition.id.startsWith("omiya:jnr101_") && !state.definition.lamps.isEmpty()) {
+            for (var item : module.parentBlockEntity.getModules().values()) {
+                if (item instanceof Instruments.Control control && "omiya:jnr101_dim".equals(control.instrument().definition.id)) {
+                    brightness = .25 + .75 * control.instrument().values[0];
+                    break;
+                }
+            }
+        }
+        view.sample(state.definition, model(state.hash), time, i -> state.value(module, i), brightness);
         return view;
     }
     public static void hud(net.minecraft.client.gui.GuiGraphics graphics,

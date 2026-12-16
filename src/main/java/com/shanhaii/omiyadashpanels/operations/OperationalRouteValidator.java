@@ -4,6 +4,7 @@ import com.simibubi.create.Create;
 import com.simibubi.create.content.trains.graph.TrackEdge;
 import jp.omiyalab.omiyasignals.data.DispatchSavedData;
 import jp.omiyalab.omiyasignals.rail.RailIds;
+import net.minecraft.server.MinecraftServer;
 import java.util.*;
 
 /** Publishing resolves saved identities against the actual graph; never fills missing branches. */
@@ -13,8 +14,20 @@ public final class OperationalRouteValidator {
         return validate(route,data,1);
     }
     public static Result validate(RailwayOperations.Route route,DispatchSavedData data,double clockRate) {
+        return validate(route, data, clockRate, null);
+    }
+
+    public static Result validate(RailwayOperations.Route route, DispatchSavedData data, double clockRate, MinecraftServer server) {
         List<String> errors=new ArrayList<>();
         if(route==null)return new Result(false,List.of("路径不存在"));
+        Map<UUID,List<VehicleEnds.End>> ends = new HashMap<>();
+        if (server != null && route.steps().stream().anyMatch(s -> s.vehicleEndId() != null)) {
+            for (var level : server.getAllLevels()) {
+                for (var end : VehicleEnds.all(level)) {
+                    ends.computeIfAbsent(end.id(), key -> new ArrayList<>()).add(end);
+                }
+            }
+        }
         Map<String,TrackEdge> edges=new HashMap<>();
         for(var graph:Create.RAILWAYS.trackNetworks.values()) for(var loc:graph.getNodes()) {
             var node=graph.locateNode(loc);if(node==null)continue;
@@ -60,6 +73,20 @@ public final class OperationalRouteValidator {
                 errors.add(prefix+"停站作业必须绑定站点");
             if(s.action()==RailwayOperations.Action.ATTACH||s.action()==RailwayOperations.Action.DETACH){
                 if(s.vehicleEndId()==null||s.targetEndId()==null||s.vehicleEndId().equals(s.targetEndId()))errors.add(prefix+"连解挂必须绑定两个不同车辆端部");
+                else {
+                    var own = ends.getOrDefault(s.vehicleEndId(), List.of());
+                    var target = ends.getOrDefault(s.targetEndId(), List.of());
+                    // An absent vehicle may simply be unloaded. Preserve its saved socket ID.
+                    if (own.size() > 1 || target.size() > 1) errors.add(prefix+"端部标识重复，请重新绑定插座");
+                    else if (!own.isEmpty() && !target.isEmpty()) {
+                        var aEnd = own.getFirst();
+                        var bEnd = target.getFirst();
+                        if (aEnd.body() == null || bEnd.body() == null) errors.add(prefix+"端部尚未装配到物理车体");
+                        else if (aEnd.body().equals(bEnd.body())) errors.add(prefix+"连解挂两端必须位于不同车体");
+                        else if (aEnd.level() != bEnd.level() || !aEnd.level().dimension().equals(e.node1.getLocation().getDimension()))
+                            errors.add(prefix+"连解挂两端必须与作业点位于同一维度");
+                    }
+                }
                 if(s.minimumDwell()<5)errors.add(prefix+"连解挂至少预留 5 秒防溜确认时间");
             }
             if(s.action()==RailwayOperations.Action.LOOP && s.loopTo()>=0 && s.loopTo()<i){var target=route.steps().get(s.loopTo());

@@ -31,6 +31,9 @@ public final class SignalRuntimeAccess {
         default boolean withinOneSection(java.util.List<com.simibubi.create.content.trains.graph.TrackEdge> path,
                                          double fromFraction, double toFraction) { return false; }
         default TrainSignal signalForTrain(PhysicalSignalSample sample) { return null; }
+        default StopAhead firstStopAhead(PhysicalSignalSample train,
+                java.util.List<com.simibubi.create.content.trains.graph.TrackEdge> path,
+                double position, double horizon) { return null; }
         default boolean toggleEmergency(ServerLevel level, BlockPos pos) { return false; }
         /**
          * Removes the persisted emergency stop at this exact button position.
@@ -50,6 +53,7 @@ public final class SignalRuntimeAccess {
     public record Source(String key,String label,java.util.List<Vec> line) {}
     public record Vec(double x,double y,double z) {}
     public record Indication(int power,String destination) {}
+    public record StopAhead(double meters, String edge, String section, String name) {}
     public record TrainSignal(String sectionId, int power, String couplingTarget) {
         public static final double COUPLING_KMH = 5;
         public TrainSignal(String sectionId, int power) { this(sectionId, power, ""); }

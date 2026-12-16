@@ -96,7 +96,10 @@ final class DrivingHud {
             else if (row.keyHints().containsKey("close")) {
                 String side = row.name().startsWith("左") ? "左门" : "右门";
                 var press = row.keyHints().get("press");
-                if (press != null) doors.add(side + (row.appearance().active() ? "开 " : "关 ") + key(press));
+                if (press != null) {
+                    String feedback = row.state().getString();
+                    doors.add(side + (Set.of("关","开","未齐","未知").contains(feedback) ? feedback : "未知") + " " + key(press));
+                }
             }
         }
         controls.sort(Comparator.comparingInt(row -> CONTROLS.indexOf(type(row))));

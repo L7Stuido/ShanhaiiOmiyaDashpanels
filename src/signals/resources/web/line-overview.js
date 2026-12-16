@@ -6,6 +6,7 @@ window.LineOverview = (() => {
   const colors = ["#74cef5","#e7ac65","#9bd58c","#c39beb","#ec91ad","#7bd9c1"];
   let lineId = null, geometry, geometryKey, topology, selectedTrain = "", axisKey = "", serviceDay = null;
   let sectionId = null, preview = false, selection = null, signature = "", requestFrame = 0;
+  let selectedTrip = "", timeZoom = 1;
   const viewport = el("lineMapViewport"), stage = el("lineMapStage");
   const emptyLayout = () => ({revision:0, stations:{}, sections:{}});
   let layoutDraft = null, saving = false, drag = null, zoom = 1, bounds = null;
@@ -447,17 +448,19 @@ window.LineOverview = (() => {
   function collectSeries(g,snap,draft,day,round) {
     const available=new Map([...snap.previousPublications||[],...snap.routes.filter(r=>r.published)].map(r=>[r.id,r]));
     const series=[],dispatched=new Set();
-    function push(route,train,key,base,kind,cycle=0,run=null){
+    function push(route,train,key,base,kind,cycle=0,run=null,manualDeparture=false){
       if(!route||!route.steps.some(s=>g.edges.has(s.edgeId)))return;
-      series.push({route,train,key,base,kind,cycle,run});
+      series.push({route,train,key,base,kind,cycle,run,manualDeparture});
     }
     for(const r of snap.runs){
       dispatched.add(r.service+"@"+Math.floor(r.departure/daySeconds));
       const times=(r.actual||[]).filter(a=>a.cycle===round);
+      // Completed records are emitted on departure. Include the current arrival during station work.
+      if(r.cycle===round&&r.arrived>=0)times.push({step:r.step,arrived:r.arrived});
       const base=r.departure+(r.cycleOffset||0),step=r.route.steps.at(-1);
       const scheduled=round===r.cycle && !r.route.untimed && !r.pathOnly;
       const inDay=Math.floor(r.departure/daySeconds)===day || scheduled && base< (day+1)*daySeconds && base+(step?.departureOffsetSeconds||0)>=day*daySeconds
-        || times.some(a=>a.departed>=day*daySeconds && a.arrived<(day+1)*daySeconds);
+        || times.some(a=>(a.departed>=day*daySeconds || a.arrived>=day*daySeconds) && a.arrived<(day+1)*daySeconds);
       if(!inDay)continue;
       if(scheduled)push(r.route,r.trainNumber,r.id,base,"运行版本",round,r);
       if(times.length)push(r.route,r.trainNumber,r.id,0,"实绩",round,r);
@@ -484,7 +487,7 @@ window.LineOverview = (() => {
           if(kind==="草稿"&&d!==day)continue;
           const base=d*daySeconds+Math.max(0,s.departureSecond)+shift;
           if(d<day&&(base>=(day+1)*daySeconds || version.untimed))continue;
-          push(version,s.trainNumber,s.id+"@"+d,base,kind==="计划"&&version.untimed?"无时刻":kind,round);
+          push(version,s.trainNumber,s.id+"@"+d,base,kind==="计划"&&version.untimed?"无时刻":kind,round,null,s.departureSecond<0);
         }
       }
     }
@@ -499,7 +502,8 @@ window.LineOverview = (() => {
   }
   function chartPoints(series,axis,g){
     const {route,cycle,run}=series,points=[];
-    const acts=series.kind==="实绩"?new Map(run.actual.filter(a=>a.cycle===cycle).map(a=>[a.step,a])):null;
+    const acts=series.kind==="实绩"?new Map((run.actual||[]).filter(a=>a.cycle===cycle).map(a=>[a.step,a])):null;
+    if(acts&&run.cycle===cycle&&run.arrived>=0&&!acts.has(run.step))acts.set(run.step,{arrived:run.arrived});
     if(!acts&&(route.untimed||series.kind==="无时刻"))return points;
     const first=cycle?(route.steps.find(s=>s.action==="LOOP")?.loopTo||0):0;
     let cut=true;
@@ -519,72 +523,124 @@ window.LineOverview = (() => {
     });
     return points;
   }
+  const departure = s=>s.run?s.run.departure+(s.run.cycleOffset||0):s.base;
+  function tripLabel(s,day){
+    if(s.kind==="草稿相对时刻")return "相对时刻";
+    if(!s.run&&s.kind==="无时刻"&&s.manualDeparture)return "调度发车";
+    return timeLabel(departure(s),day);
+  }
+  function plotAxes(axis,min,max,day,trainCount){
+    const rows=[...axis.stations.values()].map(s=>({name:s.name,meters:(s.min+s.max)/2})).sort((a,b)=>b.meters-a.meters);
+    if(!rows.length)for(const meters of [axis.length,axis.length/2,0])rows.push({name:"",meters});
+    const scroll=document.createElement("div");
+    scroll.className="line-scroll";plot.append(scroll);
+    const left=Math.min(220,Math.max(110,...rows.map(row=>row.name.length*12+68)));
+    const width=Math.max(440,(plot.clientWidth-left)*timeZoom);
+    const h=Math.max(300,rows.length*29+90,Math.min(540,trainCount*22+195));
+    const labels=svg(scroll,"svg",{width:left,height:h,class:"line-stations"});
+    const chart=svg(scroll,"svg",{width,height:h,role:"img","aria-label":"列车运行图，横轴运营时间，纵轴线路里程"});
+    const grid=(x1,y1,x2,y2)=>svg(chart,"line",{x1,y1,x2,y2,stroke:"#303b45"});
+    const y=m=>h-52-m/(axis.length||1)*(h-84);
+    chartText(labels,10,16,"线路里程 / km");
+    let lastY=10;
+    rows.forEach(({name,meters},i)=>{
+      const py=y(meters),ly=Math.min(h-45-18*(rows.length-i-1),Math.max(py,lastY+18));
+      lastY=ly;
+      grid(0,py,width-58,py);
+      svg(labels,"line",{x1:left-14,y1:ly,x2:left,y2:py,stroke:"#617483"});
+      const text=svg(labels,"text",{x:left-18,y:ly+4,"text-anchor":"end"});
+      const km=" "+(meters/1000).toFixed(2);
+      text.textContent=name+km;
+      let n=name.length;
+      while(n>0 && text.getComputedTextLength()>left-24)text.textContent=name.slice(0,--n)+"…"+km;
+      if(n<name.length)svg(text,"title",{}).textContent=name+km;
+    });
+    if(max===min){min=Math.max(0,min-60);max+=60;}
+    const ticks=[1,5,10,30,60,120,300,600,900,1800,3600,7200,14400,21600,86400];
+    const tick=ticks.find(t=>Math.ceil((max-min)/t)+1<=(width-112)/103)||Math.ceil((max-min)/2/daySeconds)*daySeconds;
+    const start=Math.floor(min/tick)*tick,end=Math.ceil(max/tick)*tick;
+    const x=t=>54+(t-start)/(end-start)*(width-112);
+    for(let t=start;t<=end;t+=tick){
+      grid(x(t),23,x(t),h-42);
+      chartText(chart,x(t),h-24,timeLabel(t,day),"middle");
+    }
+    chartText(chart,width/2,h-6,"运营时间","middle");
+    return {chart,x,y,scroll};
+  }
   function renderChart(series,g,axis,day){
+    const previous=plot.querySelector(".line-scroll");
+    const center=previous?(previous.scrollLeft+previous.clientWidth/2)/previous.scrollWidth:.5;
+    const oldLegendTop=plot.querySelector(".line-legend")?.scrollTop||0;
     plot.replaceChildren();const detail=el("lineDetail");detail.replaceChildren();
     if(!axis){plot.textContent="当前线路尚无可定位的轨道。";return;}
-    const matching=series.filter(s=>s.route.steps.some(step=>mileage(axis,step,g)!==null));
+    const matching=series.filter(s=>s.route.steps.some(step=>mileage(axis,step,g)!==null)).sort((a,b)=>departure(a)-departure(b));
     const trains=[...new Set(matching.map(s=>s.train))];
     options(el("lineTrain"),[["","全部车次"],...[...new Set([...trains,...(selectedTrain?[selectedTrain]:[])])].map(n=>[n,n])],selectedTrain);
-    const show=matching.filter(s=>!selectedTrain||s.train===selectedTrain);
+    const byTrain=matching.filter(s=>!selectedTrain||s.train===selectedTrain);
+    const trips=new Map();
+    for(const s of byTrain)if(!trips.has(s.key))trips.set(s.key,s.train+" · "+tripLabel(s,day)+" · "+s.route.name);
+    if(!trips.has(selectedTrip))selectedTrip="";
+    options(el("lineTrip"),[["","全部班次"],...trips],selectedTrip);
+    el("lineAll").hidden=!selectedTrain&&!selectedTrip;
+    el("lineTimeReset").textContent=timeZoom*100+"%";
+    el("lineTimeOut").disabled=timeZoom===1;
+    el("lineTimeIn").disabled=timeZoom===16;
+    const show=byTrain.filter(s=>!selectedTrip||s.key===selectedTrip);
     const lines=show.map(s=>({s,pts:chartPoints(s,axis,g)}));
     const empty=show.filter(s=>s.route.untimed||s.kind==="无时刻");
     if(empty.length)detail.textContent=[...new Set(empty.map(s=>s.train))].join("、")+" · 无时刻，只显示已记录的实际到发。";
     let min=Infinity,max=-Infinity;
     for(const {pts} of lines)for(const p of pts){min=Math.min(min,p.t);max=Math.max(max,p.t);}
     if(!Number.isFinite(min)){plot.textContent="此运营日与经由暂无到发时刻。";return;}
-    if(max===min){min=Math.max(0,min-60);max+=60;}
-    const w=Math.max(600,plot.clientWidth-12),ticks=[1,5,10,30,60,120,300,600,900,1800,3600,7200,14400,21600,86400];
-    const tick=ticks.find(t=>(max-min)/t<=Math.max(3,w/110))||Math.ceil((max-min)/5/daySeconds)*daySeconds;
-    min=Math.floor(min/tick)*tick;max=Math.max(min+tick,Math.ceil(max/tick)*tick);
-    const stationRows=[...axis.stations.values()].sort((a,b)=>b.min-a.min);
-    const h=Math.max(225,stationRows.length*24+70),left=115;
-    const x=t=>left+(t-min)/(max-min)*(w-left-40),y=m=>h-48-m/(axis.length||1)*(h-76);
-    const chart=svg(plot,"svg",{width:w,height:h,role:"img","aria-label":"列车运行图，横轴运营时间，纵轴线路里程"});
-    const grid=(x1,y1,x2,y2)=>svg(chart,"line",{x1,y1,x2,y2,stroke:"#303b45"});
-    let lastY=-10;
-    for(const st of stationRows){
-      const at=(st.min+st.max)/2,py=y(at),ly=Math.max(py,lastY+16);lastY=ly;
-      grid(left,py,w-35,py);grid(left-9,ly,left,py);chartText(chart,left-12,ly+4,st.name+" "+(at/1000).toFixed(2),"end");
-    }
-    if(!stationRows.length)for(const m of [0,axis.length/2,axis.length]){
-      grid(left,y(m),w-35,y(m));chartText(chart,left-10,y(m)+4,(m/1000).toFixed(2),"end");
-    }
-    chartText(chart,8,14,"线路里程 / km");
-    for(let t=min;t<=max;t+=tick){grid(x(t),22,x(t),h-45);chartText(chart,x(t),h-27,timeLabel(t,day),"middle");}
-    chartText(chart,(left+w)/2,h-6,"运营时间","middle");
+    const {chart,x,y,scroll}=plotAxes(axis,min,max,day,lines.length);
+    if(previous)scroll.scrollLeft=center*scroll.scrollWidth-scroll.clientWidth/2;
     function pick(s,p){
-      selectedTrain=s.train;selection={s,p};update(true);
+      selectedTrain=s.train;selectedTrip=s.key;
+      selection={key:s.key,kind:s.kind,index:p?.i,field:p?.field};
+      update(true);
       if(p && !state.session.readOnly && !s.run && !s.route.untimed)editPoint(s,p);
     }
+    const legend=document.createElement("div");legend.className="line-legend";plot.append(legend);
+    const colorByTrain=new Map(trains.map((train,i)=>[train,colors[i]||"hsl("+Math.round(i*137.508%360)+" 68% 72%)"]));
+    const comparisons=new Set(lines.filter(({s})=>s.kind==="实绩"||s.kind.startsWith("草稿")).map(({s})=>s.key));
     for(const {s,pts} of lines){
-      const draft=s.kind.startsWith("草稿"),color=colors[trains.indexOf(s.train)%colors.length],actual=s.kind==="实绩";
+      if(!pts.length)continue;
+      const draft=s.kind.startsWith("草稿"),color=colorByTrain.get(s.train),actual=s.kind==="实绩";
       let d="";
       for(const p of pts)d+=(p.cut?"M":"L")+x(p.t)+","+y(p.meters)+" ";
-      if(!d)continue;
-      const label=s.train+" · "+s.kind+" · v"+s.route.revision;
-      const path=svg(chart,"path",{d,fill:"none",stroke:color,"stroke-width":actual?3:2,"stroke-dasharray":draft?"7 4":actual?"2 3":"none",class:"interactive"},label);
+      const label=s.train+" · "+tripLabel(s,day)+" · "+s.kind+" v"+s.route.revision;
+      const path=svg(chart,"path",{d,fill:"none",stroke:color,"stroke-width":actual?3:2,"stroke-dasharray":draft?"7 4":actual?"2 3":"none",class:"interactive"},label+" · "+s.route.name);
+      if(!actual&&!draft&&comparisons.has(s.key))path.setAttribute("opacity",".55");
       path.onclick=()=>pick(s,null);
+      const selected=selection?.key===s.key && selection.kind===s.kind;
+      const b=button(legend,label,()=>pick(s,null));
+      b.style.borderLeftColor=color;b.title=s.route.name;b.setAttribute("aria-pressed",String(selected));
       for(const p of pts){
         const point=svg(chart,p.field==="opArrival"?"circle":"rect",p.field==="opArrival"?
-          {cx:x(p.t),cy:y(p.meters),r:4,fill:color}:{x:x(p.t)-2.5,y:y(p.meters)-2.5,width:5,height:5,fill:color},
+          {cx:x(p.t),cy:y(p.meters),r:5,fill:color}:{x:x(p.t)-3,y:y(p.meters)-3,width:6,height:6,fill:color,stroke:"#0c1319"},
           label+" · "+(p.step.station||"经由点")+" · "+(p.field==="opArrival"?"到 ":"发 ")+timeLabel(p.t,day));
         point.setAttribute("class","interactive");point.onclick=()=>pick(s,p);
       }
+      if(selected){
+        const p=pts.find(p=>p.i===selection.index&&p.field===selection.field);
+        const track=(state.live.stations||[]).find(st=>st.id===p?.step.stationId)?.tracks?.find(t=>t.id===p.step.trackId);
+        detail.textContent=[label,s.route.name,p?.step.station,track?.name,p?(p.field==="opArrival"?"到 ":"发 ")+timeLabel(p.t,day):null].filter(Boolean).join(" · ");
+        if(p){
+          svg(chart,"circle",{cx:x(p.t),cy:y(p.meters),r:9,fill:"none",stroke:"#fff","pointer-events":"none"});
+          for(const other of lines){
+            if(other.s.key!==s.key||other.s===s)continue;
+            const corresponding=other.pts.find(q=>q.i===p.i&&q.field===p.field&&q.step.edgeId===p.step.edgeId);
+            if(corresponding)detail.textContent+=" · "+other.s.kind+" "+timeLabel(corresponding.t,day);
+          }
+        }
+      }
     }
-    const legend=document.createElement("div");legend.className="line-legend";plot.append(legend);
-    for(const {s,pts} of lines)if(pts.length){
-      const b=button(legend,s.train+" · "+s.kind+" v"+s.route.revision,()=>pick(s,null));
-      b.style.borderLeftColor=colors[trains.indexOf(s.train)%colors.length];
-    }
-    if(selection&&selectedTrain===selection.s.train){
-      const {s,p}=selection,track=(state.live.stations||[]).find(st=>st.id===p?.step.stationId)?.tracks?.find(t=>t.id===p.step.trackId);
-      detail.textContent=[s.train,s.route.name+" v"+s.route.revision,s.kind,p?.step.station,track?.name,p?(p.field==="opArrival"?"到 ":"发 ")+timeLabel(p.t,day):null].filter(Boolean).join(" · ");
-    }
+    legend.scrollTop=oldLegendTop;
   }
   function editPoint(s,p){
-    const id=lineId,axis=axisKey,day=serviceDay;
+    const id=lineId,axis=axisKey,day=serviceDay,pointSelection=selection;
     const target=RailwayTimetable.locate(s.route,p.i,p.field);
-    if(target){lineId=id;axisKey=axis;serviceDay=day;selectedTrain=s.train;preview=true;panel.hidden=false;update(true);}
+    if(target){lineId=id;axisKey=axis;serviceDay=day;selectedTrain=s.train;selection=pointSelection;preview=true;panel.hidden=false;update(true);}
   }
   function update(force=false){
     if(panel.hidden||!lineId)return;
@@ -609,18 +665,18 @@ window.LineOverview = (() => {
     const series=snap?collectSeries(g,snap,draft,day,round):[];
     const digest=JSON.stringify([geometryKey,line.layout?.revision,!!layoutDraft,topology?.revision,axis?.key,day,round,selectedTrain,sectionId,plot.clientWidth,
       state.live.signalSections,state.live.activeStationRoutes,state.live.sections,state.live.waysideHeads,
-      series.map(s=>[s.key,s.train,s.base,s.kind,s.route.revision,s.kind==="实绩"?s.run.actual:null]),draft,selection?.p?.i,selection?.p?.field]);
+      series.map(s=>[s.key,s.train,s.base,s.kind,s.route.revision,s.kind==="实绩"?[s.run.actual,s.run.step,s.run.arrived]:null]),draft,selection,selectedTrip,timeZoom]);
     if(digest===signature)return;signature=digest;
     options(el("lineAxis"),g.axes.map(a=>[a.key,a.label]),axis?.key);
     const highlight=new Set();
-    for(const s of series)if(selectedTrain===s.train)for(const step of s.route.steps)highlight.add(step.edgeId);
+    for(const s of series)if(selectedTrip?s.key===selectedTrip:selectedTrain===s.train)for(const step of s.route.steps)highlight.add(step.edgeId);
     highlightedEdges=highlight;renderMap(g,highlight,layoutDraft||line.layout||emptyLayout());
     el("lineSelection").textContent=sectionId?describeSection(sectionId):"";
     if(!snap){plot.textContent="正在读取运行时刻表…";return;}
     renderChart(series,g,axis,day);
   }
   function open(line){
-    bounds=null;zoom=1;layoutDraft=null;drag=null;
+    bounds=null;zoom=1;layoutDraft=null;drag=null;timeZoom=1;selectedTrip="";plot.replaceChildren();
     lineId=line.id;axisKey=preference("axis")||"";selectedTrain="";sectionId=null;preview=false;selection=null;signature="";
     serviceDay=null;panel.hidden=false;el("lineCycle").value=1;el("lineMapViewport").scrollLeft=0;
     if(state.mode!=="operations")inspector.innerHTML='<div class="inspector-empty"><strong>线路总览</strong><span>选择车次或区间查看详情</span></div>';
@@ -634,10 +690,18 @@ window.LineOverview = (() => {
     state.selected={kind:"line",item:line};showLineEditor(line);draw();
   };
   el("lineIntervals").onchange=e=>{sectionId=e.target.value||null;update(true);};
-  el("lineAxis").onchange=e=>{axisKey=e.target.value;preference("axis",axisKey);selection=null;update(true);};
-  el("lineTrain").onchange=e=>{selectedTrain=e.target.value;selection=null;update(true);};
-  el("lineDay").onchange=e=>{if(e.target.checkValidity()&&e.target.value){serviceDay=e.target.valueAsNumber-1;selection=null;update(true);}};
-  el("lineCycle").onchange=()=>{selection=null;update(true);};
+  function resetTrip(){
+    selection=null;selectedTrip="";timeZoom=1;update(true);
+  }
+  el("lineAxis").onchange=e=>{axisKey=e.target.value;preference("axis",axisKey);resetTrip();};
+  el("lineTrain").onchange=e=>{selectedTrain=e.target.value;resetTrip();};
+  el("lineTrip").onchange=e=>{selectedTrip=e.target.value;selection=null;timeZoom=1;update(true);};
+  el("lineAll").onclick=()=>{selectedTrain="";resetTrip();};
+  el("lineTimeIn").onclick=()=>{timeZoom=Math.min(16,timeZoom*2);update(true);};
+  el("lineTimeOut").onclick=()=>{timeZoom=Math.max(1,timeZoom/2);update(true);};
+  el("lineTimeReset").onclick=()=>{timeZoom=1;update(true);};
+  el("lineDay").onchange=e=>{if(e.target.checkValidity()&&e.target.value){serviceDay=e.target.valueAsNumber-1;resetTrip();}};
+  el("lineCycle").onchange=resetTrip;
   new ResizeObserver(()=>update()).observe(panel);
   return {open,close,update,active:()=>!panel.hidden,preview(line){open(line);preview=true;update(true);}};
 })();
