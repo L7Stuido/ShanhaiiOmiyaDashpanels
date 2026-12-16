@@ -166,6 +166,7 @@ public class StationRouteService {
     public void lineAutomatic(DispatchSavedData data,TrackGraph graph,List<TrackEdge> itinerary,
             RailwayOperations.Run run,long tick,String trainId,double horizon,double startPosition,
             String couplingTrain,RailwayOperations.Step operation) {
+        reconcileConsist(data, run, trainId);
         double distance=-startPosition;
         var stations=data.stations();
         for(int i=0;i<itinerary.size() && distance<=horizon;) {
@@ -256,11 +257,13 @@ public class StationRouteService {
                 if(authority.occupyingTrainId().isEmpty())data.replaceStationRoute(authority.withPhase(authority.phase(),tick,trainId));
                 if(authority.source().equals(owner)){
                     REQUESTED.computeIfAbsent(data,k->new HashMap<>()).put(authority.id(),tick);
+                    remember(data, authority, run);
                     removeCoveredRoutes(data,authority);
                 }
                 continue;
             }
-            reserve(data,station.id(),entry,goal,owner,tick,planFor(path),trainId,true,coupling,couplingTrain,null,null,movement);
+            var reserved = reserve(data,station.id(),entry,goal,owner,tick,planFor(path),trainId,true,coupling,couplingTrain,null,null,movement);
+            remember(data, reserved, run);
         }
     }
 
@@ -305,6 +308,51 @@ public class StationRouteService {
             if(!completed.contains(route.source()) || !train.equals(route.occupyingTrainId())
                     || !route.couplingTarget().isEmpty() || route.phase().equals(ActiveStationRoute.PHASE_DELAY))continue;
             transferRoute(data,route,"run:"+run.id,train);
+        }
+    }
+
+    // The consist hash changes even when the same cab continues the same run.
+    // Keep proof of the actual reservation in this server session only.
+    private record Reservation(UUID vehicle, UUID controller, String consist) {}
+    private static final Map<DispatchSavedData, Map<UUID, Reservation>> RESERVATIONS = new java.util.WeakHashMap<>();
+
+    private static void remember(DispatchSavedData data, ActiveStationRoute route, RailwayOperations.Run run) {
+        if (run.vehicle == null || run.controller == null || !route.couplingTarget().isEmpty()) return;
+        RESERVATIONS.computeIfAbsent(data, ignored -> new HashMap<>()).putIfAbsent(route.id(),
+                new Reservation(run.vehicle, run.controller, route.occupyingTrainId()));
+    }
+
+    private static void reconcileConsist(DispatchSavedData data, RailwayOperations.Run run, String trainId) {
+        var known = RESERVATIONS.get(data);
+        if (known == null || trainId == null || !trainId.startsWith("consist:")) return;
+        String source = "run:" + run.id;
+        var traffic = TRAFFIC.getOrDefault(data, List.of());
+        for (var route : List.copyOf(data.activeStationRoutes().values())) {
+            if (!source.equals(route.source()) || trainId.equals(route.occupyingTrainId())
+                    || !route.couplingTarget().isEmpty() || ActiveStationRoute.PHASE_DELAY.equals(route.phase())) continue;
+            var previous = known.get(route.id());
+            if (previous == null || !previous.vehicle().equals(run.vehicle) || !previous.controller().equals(run.controller)
+                    || !previous.consist().equals(route.occupyingTrainId())) continue;
+
+            // The new footprint must be visible on the locked path. During a split
+            // the detached portion remains a foreign train until physically clear.
+            boolean onPath = false;
+            boolean conflict = false;
+            for (var train : traffic) {
+                boolean overlaps = !Collections.disjoint(train.occupiedEdges(), route.pathEdgeIds());
+                if (train.id().equals(trainId)) {
+                    onPath = overlaps;
+                } else if (train.id().equals(previous.consist()) || overlaps
+                        || !Collections.disjoint(train.occupiedEdges(), route.crossingEdges())
+                        || !Collections.disjoint(train.occupiedGroups(), route.lockedSections())
+                        || !Collections.disjoint(train.occupiedGroups(), route.overlapSections())) {
+                    conflict = true;
+                    break;
+                }
+            }
+            if (!onPath || conflict) continue;
+            transferRoute(data, route, source, trainId);
+            known.put(route.id(), new Reservation(run.vehicle, run.controller, trainId));
         }
     }
 
@@ -498,6 +546,8 @@ public class StationRouteService {
         TRAFFIC.put(data,List.copyOf(trains));
         var requests=REQUESTED.get(data);
         if(requests!=null)requests.keySet().removeIf(id->data.getActiveRoute(id)==null);
+        var reservations = RESERVATIONS.get(data);
+        if (reservations != null) reservations.keySet().removeIf(id -> data.getActiveRoute(id) == null);
         updateRouteLifecycle(server, data, trains, occupancy, tick);
         applyTimetable(server, data, trains, tick);
         applyNameMatching(server, data, trains, tick);
