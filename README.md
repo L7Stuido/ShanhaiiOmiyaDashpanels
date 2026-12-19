@@ -1,5 +1,7 @@
 # ShanhaiiOmiyaDashpanels
 
+本页源码对应 SS43 vehicle.28。车辆字段、示例和跨模组调用可在[旺宫车辆接口索引](https://github.com/L7Stuido/OmiyaVehicle)查阅。自有代码采用 [GPL-3.0-only](LICENSE)，[许可范围与第三方声明](LICENSING.md)。
+
 这是一个适用于 **Minecraft 1.21.1 / NeoForge** 的铁路模组，让玩家可以在驾驶席按时刻表开车，也可以在浏览器里担任调度员。
 
 - **驾驶列车**　用 Dashpanels 总控制器操纵整列车的牵引与空气制动。驾驶席 HUD 显示实际车速、当前时间和运行时刻表。

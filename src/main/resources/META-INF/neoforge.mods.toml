@@ -1,6 +1,6 @@
 modLoader="javafml"
 loaderVersion="[4,)"
-license="MIT (RailwayDashpanels-SORR and RailBrakes); All Rights Reserved (bundled Omiya Signals)"
+license="GPL-3.0-only (Omiya); MIT and other licenses for third-party components"
 
 [[mods]]
 modId="reverser_addon"
