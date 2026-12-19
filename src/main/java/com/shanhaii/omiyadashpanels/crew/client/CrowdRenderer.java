@@ -14,11 +14,24 @@ import org.joml.Matrix4f;
 
 import java.util.ArrayDeque;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 final class CrowdRenderer {
-    private static final Map<Integer,CrowdFrame.Person> previous = new HashMap<>();
-    private static final Map<Integer,Double> phases = new HashMap<>();
+    private static final double MAX_STEP_SQUARED = 9;
+    record Motion(CrowdFrame.Person from, CrowdFrame.Person to, double phase) {
+        static Motion advance(Motion previous, CrowdFrame.Person person) {
+            if (previous == null) return new Motion(person, person, 0);
+            var last = previous.to();
+            // A doorway crosses coordinate systems. Compare it in render space below.
+            if (!last.anchor().equals(person.anchor())) return new Motion(last, person, previous.phase());
+            double distance = last.offset().distanceToSqr(person.offset());
+            if (distance >= MAX_STEP_SQUARED) return new Motion(person, person, 0);
+            return new Motion(last, person, previous.phase() + Math.sqrt(distance) * 5);
+        }
+    }
+
+    private static Map<LocalCrowd.Track, Motion> motions = Map.of();
     private static CrowdFrame frame;
     private static ClientLevel level;
     private static final ArrayDeque<CrowdFrame> buffer=new ArrayDeque<>();
@@ -26,8 +39,7 @@ final class CrowdRenderer {
     private static long fromTick;
 
     static void clear() {
-        previous.clear();
-        phases.clear();
+        motions = Map.of();
         buffer.clear();
         clock=new CrowdPlayback();
         frame = null;
@@ -53,19 +65,11 @@ final class CrowdRenderer {
     }
 
     private static void present(CrowdFrame next) {
-        next=LocalCrowd.expand(next);
-        previous.clear();
         fromTick=frame==null ? next.tick() : frame.tick();
-        if (frame!=null) {
-            for (var p : frame.people()) previous.put(p.id(),p);
-        }
-        phases.keySet().retainAll(previous.keySet());
-        for (var p : next.people()) {
-            var last = previous.get(p.id());
-            if (last==null || !last.anchor().equals(p.anchor())) continue;
-            double distance = last.offset().distanceTo(p.offset());
-            if (distance>0) phases.merge(p.id(),distance*5,Double::sum);
-        }
+        var updated = new LinkedHashMap<LocalCrowd.Track, Motion>();
+        LocalCrowd.expand(next, (track, person) ->
+                updated.put(track, Motion.advance(motions.get(track), person)));
+        motions = updated;
         frame = next;
     }
 
@@ -76,27 +80,27 @@ final class CrowdRenderer {
         if (mc.level!=level || !mc.isPaused() && clock.stale(now)) { clear(); return; }
         double tick=clock.sample(now);
         while (!buffer.isEmpty() && tick>=frame.tick()) present(buffer.removeFirst());
-        if (frame.people().isEmpty() && frame.visuals().isEmpty()) return;
+        if (motions.isEmpty()) return;
         float blend=frame.tick()==fromTick ? 1 : (float)Math.clamp((tick-fromTick)/(frame.tick()-fromTick),0,1);
         var transforms = new HashMap<BlockPos,Matrix4f>();
-        for (var p : frame.people()) {
+        for (var motion : motions.values()) {
+            var p = motion.to();
             Matrix4f origin = transforms.computeIfAbsent(p.anchor(),anchor -> {
                 if (p.riding() && !(SableCompanion.INSTANCE.getContaining(level,anchor) instanceof ClientSubLevel)) return null;
                 return new Matrix4f(event.getPoseStack().last().pose()).mul(CrewWorld.relativePose(event,anchor,0));
             });
             if (origin==null) continue;
-            var last = previous.get(p.id());
-            if (last!=null && !last.anchor().equals(p.anchor())) {
+            var last = motion.from();
+            if (!last.anchor().equals(p.anchor())) {
                 var old=transforms.computeIfAbsent(last.anchor(),anchor ->
                         new Matrix4f(event.getPoseStack().last().pose()).mul(CrewWorld.relativePose(event,anchor,0)));
                 var relative=new Matrix4f(origin).invert().mul(old);
                 var from=relative.transformPosition(last.offset().toVector3f());
                 var point=new Vec3(from.x,from.y,from.z);
-                if (point.distanceToSqr(p.offset())<9) {
+                if (point.distanceToSqr(p.offset())<MAX_STEP_SQUARED) {
                     last=new CrowdFrame.Person(last.id(),p.anchor(),point,last.yaw()+(float)Math.atan2(relative.m20(),relative.m22()),last.sit(),p.riding(),last.settled(),last.action());
                 } else last=p;
             }
-            if (last==null) last = p;
             Vec3 point = last.offset().lerp(p.offset(),blend);
             var pose = new Matrix4f(origin).translate((float)point.x,(float)point.y,(float)point.z);
             float range = pose.m30()*pose.m30()+pose.m31()*pose.m31()+pose.m32()*pose.m32();
@@ -109,7 +113,7 @@ final class CrowdRenderer {
             if (seated && idle>0) yaw += PassengerIdle.seatYaw(p.id()) * idle;
             pose.rotateY(yaw);
             double distance = last.offset().distanceTo(p.offset());
-            double phase = phases.getOrDefault(p.id(),0d) - (1-blend)*distance*5;
+            double phase = motion.phase() - (1-blend)*distance*5;
             float swing = distance<.01 ? 0 : (float)Math.sin(phase)*(1-sit);
             if (p.action()==CrowdFrame.Person.STAFF || p.action()==CrowdFrame.Person.WARN) {
                 var style = com.shanhaii.omiyadashpanels.crew.Uniforms.Style.JAPAN;

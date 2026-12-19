@@ -13,10 +13,19 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.function.BiConsumer;
 
 /** Generate visual passengers at snapshot cadence and reuse the normal playback interpolator. */
 final class LocalCrowd {
     private record Key(BlockPos anchor, boolean riding) {}
+    // Server actors keep their ID through a doorway. Local actors keep their original
+    // slot even while walking. A repeated skin seed must never join two trajectories.
+    record Track(int id, Key group, Slot home) {
+        static Track server(int id) {
+            return new Track(id, null, null);
+        }
+    }
+
     private static final Map<Key, Layout> layouts = new HashMap<>();
 
     private LocalCrowd() {}
@@ -25,77 +34,89 @@ final class LocalCrowd {
         layouts.clear();
     }
 
-    static CrowdFrame expand(CrowdFrame frame) {
-        var people = new ArrayList<>(frame.people());
+    static void expand(CrowdFrame frame, BiConsumer<Track, Person> emit) {
+        for (Person person : frame.people()) emit.accept(Track.server(person.id()), person);
         for (var group : frame.visuals()) {
             var key = new Key(group.anchor(), group.riding());
             var layout = layouts.get(key);
             if (!group.slots().isEmpty() && (layout == null || !layout.slots.equals(group.slots()))) {
-                layout = new Layout(group);
+                layout = new Layout(group, layout);
                 layouts.put(key, layout);
             }
-            if (layout != null) layout.append(group, frame.tick(), PassengerConfig.count(group.count()), people);
+            if (layout != null) layout.append(group, frame.tick(), PassengerConfig.count(group.count()), emit);
         }
         layouts.values().removeIf(layout -> layout.lastTick != frame.tick());
-        return new CrowdFrame(frame.tick(), List.copyOf(people));
     }
 
     static final class Layout {
         private final List<Slot> slots;
-        private final List<Slot> seats = new ArrayList<>();
-        private final List<Slot> standing = new ArrayList<>();
+        private final List<Track> seats = new ArrayList<>();
+        private final List<Track> standing = new ArrayList<>();
         private final Map<BlockPos, Vec3> floor = new HashMap<>();
-        private final List<Walker> walkers = new ArrayList<>();
-        private final long seed;
+        private final Map<Track, Walker> walkers = new HashMap<>();
+        private int active;
         private long lastTick;
 
-        Layout(Visual group) {
+        Layout(Visual group, Layout previous) {
             slots = group.slots();
-            // The network layout version changes when a seat becomes unavailable.
-            // Keep local identities tied to the place, independently of that version.
-            seed = group.anchor().asLong() ^ (group.riding() ? 0x9e3779b97f4a7c15L : 0L);
+            var key = new Key(group.anchor(), group.riding());
+            long seed = group.anchor().asLong() ^ (group.riding() ? 0x9e3779b97f4a7c15L : 0L);
             for (Slot slot : slots) {
-                if (slot.seated()) seats.add(slot);
-                else standing.add(slot);
+                var track = new Track(appearance(seed, slot.point()), key, slot);
+                if (slot.seated()) seats.add(track);
+                else standing.add(track);
                 if (!group.riding()) floor.put(BlockPos.containing(slot.point()), slot.point());
             }
             // Ranking by place keeps the other riders seated when a real player takes one seat.
-            seats.sort(Comparator.comparingInt(this::identity));
-            standing.sort(Comparator.comparingInt(this::identity));
+            seats.sort(Comparator.comparingInt(Track::id));
+            standing.sort(Comparator.comparingInt(Track::id));
+            if (!group.riding() && previous != null) {
+                active = Math.min(previous.active, standing.size());
+                for (int i = 0; i < active; i++) {
+                    Track track = standing.get(i);
+                    Walker walker = previous.walkers.get(track);
+                    if (walker != null && walker.onFloor(floor)) walkers.put(track, walker);
+                }
+            }
         }
 
-        private int identity(Slot slot) {
-            Vec3 p = slot.point();
-            long hash = seed ^ Double.doubleToLongBits(p.x);
-            hash = 31 * hash + Double.doubleToLongBits(p.y);
-            hash = 31 * hash + Double.doubleToLongBits(p.z);
+        private static int appearance(long seed, Vec3 p) {
+            // Mix each axis before combining: the sign bits of mirrored X/Z used to cancel.
+            long hash = mix(seed ^ Double.doubleToLongBits(p.x));
+            hash = mix(hash ^ Double.doubleToLongBits(p.y));
+            return Long.hashCode(mix(hash ^ Double.doubleToLongBits(p.z)));
+        }
+
+        private static long mix(long hash) {
             hash = (hash ^ (hash >>> 30)) * 0xbf58476d1ce4e5b9L;
             hash = (hash ^ (hash >>> 27)) * 0x94d049bb133111ebL;
-            return Long.hashCode(hash ^ (hash >>> 31));
+            return hash ^ (hash >>> 31);
         }
 
-        void append(Visual group, long tick, int count, List<Person> people) {
+        void append(Visual group, long tick, int count, BiConsumer<Track, Person> emit) {
             lastTick = tick;
             if (group.riding()) {
                 int sitting = Math.clamp(Math.round(group.seated() * (count / (float) Math.max(1, group.count()))), 0, count);
                 sitting = Math.min(seats.size(), Math.max(sitting, count - standing.size()));
-                addRiders(group.anchor(), seats, sitting, people);
-                addRiders(group.anchor(), standing, Math.min(standing.size(), count - sitting), people);
+                addRiders(group.anchor(), seats, sitting, emit);
+                addRiders(group.anchor(), standing, Math.min(standing.size(), count - sitting), emit);
                 return;
             }
             count = Math.min(count, standing.size());
-            while (walkers.size() > count) walkers.removeLast();
-            while (walkers.size() < count) {
-                Slot slot = standing.get(walkers.size());
-                walkers.add(new Walker(identity(slot), slot.point(), tick));
+            while (active > count) walkers.remove(standing.get(--active));
+            active = count;
+            for (int i = 0; i < active; i++) {
+                Track track = standing.get(i);
+                Walker walker = walkers.computeIfAbsent(track, key -> new Walker(key.id(), key.home().point(), tick));
+                emit.accept(track, walker.sample(group.anchor(), floor, tick));
             }
-            for (Walker walker : walkers) people.add(walker.sample(group.anchor(), floor, tick));
         }
 
-        private void addRiders(BlockPos anchor, List<Slot> places, int count, List<Person> people) {
+        private void addRiders(BlockPos anchor, List<Track> places, int count, BiConsumer<Track, Person> emit) {
             for (int i = 0; i < count; i++) {
-                Slot place = places.get(i);
-                people.add(new Person(identity(place), anchor, place.point(), place.yaw(),
+                Track track = places.get(i);
+                Slot place = track.home();
+                emit.accept(track, new Person(track.id(), anchor, place.point(), place.yaw(),
                         place.seated() ? 1 : 0, true, true));
             }
         }
@@ -115,6 +136,11 @@ final class LocalCrowd {
             from = target = point;
             yaw = random.nextFloat() * (float) (2 * Math.PI);
             start = tick + random.nextInt(100);
+        }
+
+        boolean onFloor(Map<BlockPos, Vec3> floor) {
+            return from.equals(floor.get(BlockPos.containing(from)))
+                    && target.equals(floor.get(BlockPos.containing(target)));
         }
 
         Person sample(BlockPos anchor, Map<BlockPos, Vec3> floor, long tick) {
