@@ -1,6 +1,8 @@
 package com.shanhaii.omiyadashpanels.crew.client;
 
 import com.shanhaii.omiyadashpanels.crew.CrowdFrame;
+import com.shanhaii.omiyadashpanels.crew.CrowdPlan;
+import com.shanhaii.omiyadashpanels.crew.LocalTraffic;
 import dev.ryanhcode.sable.companion.SableCompanion;
 import dev.ryanhcode.sable.sublevel.ClientSubLevel;
 import net.minecraft.Util;
@@ -38,12 +40,37 @@ final class CrowdRenderer {
     private static CrowdPlayback clock=new CrowdPlayback();
     private static long fromTick;
 
+    private static LocalTraffic traffic = new LocalTraffic();
+    private static double density;
+    private static int limit;
+
+    static void plan(CrowdPlan plan) {
+        var current = Minecraft.getInstance().level;
+        if (current == null) return;
+        double configured = PassengerConfig.ENABLED.get() ? PassengerConfig.DENSITY.get() : 0;
+        int maximum = PassengerConfig.MAX_PER_GROUP.get();
+        if (level != current || density != configured || limit != maximum) {
+            clear();
+            level = current;
+            density = configured;
+            limit = maximum;
+        }
+        if (clock.stale(Util.getNanos()/1e6)) resetPlayback();
+        var next = traffic.simulate(current,plan,density,limit);
+        if (next != null) accept(next);
+    }
+
     static void clear() {
+        traffic = new LocalTraffic();
+        resetPlayback();
+        level = null;
+    }
+
+    private static void resetPlayback() {
         motions = Map.of();
         buffer.clear();
         clock=new CrowdPlayback();
         frame = null;
-        level = null;
         LocalCrowd.clear();
     }
 
@@ -54,7 +81,7 @@ final class CrowdRenderer {
         if (current!=level || clock.stale(now)) clear();
         var latest=buffer.isEmpty() ? frame : buffer.getLast();
         if (latest!=null && next.tick()<=latest.tick()) return;
-        if (latest!=null && next.tick()-latest.tick()>40) clear();
+        if (latest!=null && next.tick()-latest.tick()>40) resetPlayback();
         level=current;
         clock.receive(next.tick(),now);
         if (frame==null) present(next);
@@ -77,7 +104,8 @@ final class CrowdRenderer {
         if (frame==null) return;
         var mc=Minecraft.getInstance();
         double now=Util.getNanos()/1e6;
-        if (mc.level!=level || !mc.isPaused() && clock.stale(now)) { clear(); return; }
+        if (mc.level!=level) { clear(); return; }
+        if (!mc.isPaused() && clock.stale(now)) { resetPlayback(); return; }
         double tick=clock.sample(now);
         while (!buffer.isEmpty() && tick>=frame.tick()) present(buffer.removeFirst());
         if (motions.isEmpty()) return;

@@ -51,12 +51,6 @@ final class ModelSeats {
 
     private final BlockPos anchor;
     final CabinWalk walk;
-    private record Journey(Door door,int place) {}
-    private final Map<Journey,List<Vec3>> paths=new HashMap<>();
-
-    List<Vec3> path(Door door,int place,List<Vec3> waypoints) {
-        return paths.computeIfAbsent(new Journey(door,place),key->walk.route(waypoints));
-    }
     final List<Door> doors = new ArrayList<>();
     private List<DoorLanes> openings;
     private Direction.Axis laneAxis;
