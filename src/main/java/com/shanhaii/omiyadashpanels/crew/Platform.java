@@ -251,7 +251,7 @@ final class Platform {
         long retry, nextWalk;
         boolean headingToDoor;
         UUID stagingFor,doorFor;
-        double rush=1;
+        double rush=1, detourPace=1;
 
         double remaining() {
             Vec3 from=position;
@@ -276,7 +276,7 @@ final class Platform {
 
         void target(Cell dest) {
             stagingFor=doorFor=null;
-            rush=1;
+            rush=detourPace=1;
             if (goal != null && goal.destination==this) goal.destination = null;
             goal = dest;
             if (!leaving && goal != null) goal.destination = this;
@@ -634,7 +634,7 @@ final class Platform {
     }
 
     private void walk(ServerLevel level,Walker walker,long now) {
-        double remaining = plan.speedFor(walker.id)*walker.rush*Crowd.STEP/20;
+        double remaining = plan.speedFor(walker.id)*Math.max(walker.rush,walker.detourPace)*Crowd.STEP/20;
         while (remaining>1e-6) {
             if (walker.next==null && !reserveNext(level,walker,now)) return;
             Vec3 delta = walker.next.feet.subtract(walker.position);
@@ -691,11 +691,105 @@ final class Platform {
         return step;
     }
 
+    // Stable per-passenger variation. Keep the verified route unless both legs
+    // of a small lateral offset fit on the painted floor and meet the deadline.
+    private void spread(ServerLevel level, Walker walker, Opening opening) {
+        walker.detourPace=1;
+        if (walker.path.size()<4) return;
+        Cell start=walker.next==null ? walker.cell : walker.next;
+        Cell end=walker.path.getLast().to;
+        int dx=end.block.getX()-start.block.getX();
+        int dz=end.block.getZ()-start.block.getZ();
+        int span=Math.max(Math.abs(dx),Math.abs(dz));
+        if (span<4) return;
+        int seed=walker.id*0x9e3779b9;
+        int width=Math.min(3,span/4);
+        int offset=Math.floorMod(seed^(seed>>>16),2*width+1)-width;
+        if (offset==0) return;
+        double original=length(start,walker.path);
+        double limit=original+Math.min(2.6,original*.20);
+        if (opening!=null) {
+            double approach=walker.next==null ? 0 : walker.position.distanceTo(start.feet);
+            double spare=opening.time*plan.speedFor(walker.id)
+                    -opening.distance(approach,walker.boardForPhoto);
+            if (spare<=original) return;
+            limit=Math.min(limit,spare);
+        }
+        double mid=.35+((seed>>>8)&255)*(.30/255);
+        boolean alongZ=Math.abs(dz)>=Math.abs(dx);
+        var alternate=new ArrayDeque<Move>(span+4);
+        // Try the preferred side, then mirror it, then narrow the offset.
+        int side=offset;
+        while (side!=0) {
+            int lateral=side;
+            if (Integer.signum(side)==Integer.signum(offset)) side=-side;
+            else side=-side-Integer.signum(offset);
+            var halfway=start.block.offset((int)Math.round(dx*mid)+(alongZ ? lateral : 0),0,
+                    (int)Math.round(dz*mid)+(alongZ ? 0 : lateral));
+            var via=grid.get(halfway);
+            if (via==null || via==start.square || via==end.square) continue;
+            alternate.clear();
+            if (!line(level,start,via,alternate) || !line(level,via,end,alternate)) continue;
+            double distance=length(start,alternate);
+            if (distance>limit) continue;
+            if (!walker.leaving && distance>original) walker.detourPace=distance/original;
+            walker.path.clear();
+            walker.path.addAll(alternate);
+            return;
+        }
+    }
+
+    private static double length(Cell from,Deque<Move> path) {
+        double length=0;
+        for (var step:path) {
+            length+=from.feet.distanceTo(step.to.feet);
+            from=step.to;
+        }
+        return length;
+    }
+
+    // Rasterize through the existing graph. Diagonal edges require both
+    // adjacent squares, and the final step preserves the assigned door slot.
+    private static boolean line(ServerLevel level,Cell from,Cell end,Deque<Move> path) {
+        int x=from.block.getX(), z=from.block.getZ();
+        int dx=end.block.getX()-x, dz=end.block.getZ()-z;
+        int steps=Math.max(Math.abs(dx),Math.abs(dz));
+        for (int i=1;i<=steps;i++) {
+            int tx=x+(int)Math.round((double)dx*i/steps);
+            int tz=z+(int)Math.round((double)dz*i/steps);
+            Move edge=null;
+            for (var candidate:from.neighbors) {
+                if (candidate.to.block.getX()==tx && candidate.to.block.getZ()==tz) {
+                    edge=candidate;
+                    break;
+                }
+            }
+            if (edge==null) return false;
+            if (i==steps && end!=end.square) edge=new Move(end,edge.sideX,edge.sideZ);
+            if (!edge.open(level,from)) return false;
+            path.addLast(edge);
+            from=edge.to;
+        }
+        return true;
+    }
+
     private boolean reserveNext(ServerLevel level, Walker walker, long now) {
         if (walker.leaving) {
-            var move=exitStep(level,walker.cell,now);
-            if (move==null) return false;
-            walker.next=move.to;
+            if (walker.cell.square.exit) return false;
+            if (!walker.path.isEmpty() && !walker.path.getFirst().open(level,walker.cell)) walker.path.clear();
+            if (walker.path.isEmpty()) {
+                // Reuse a bounded stretch of the shared exit field, with no per-person A*.
+                Cell cell=walker.cell;
+                for (int i=0;i<64 && !cell.square.exit;i++) {
+                    var move=exitStep(level,cell,now);
+                    if (move==null) break;
+                    walker.path.addLast(move);
+                    cell=move.to;
+                }
+                if (walker.path.isEmpty()) return false;
+                spread(level,walker,null);
+            }
+            walker.next=walker.path.removeFirst().to;
             return true;
         }
         if (walker.goal==null || walker.goal==walker.cell || walker.retry>now) return false;
@@ -716,6 +810,7 @@ final class Platform {
 
     private boolean route(ServerLevel level,Walker walker,Cell dest) {
         walker.path.clear();
+        walker.detourPace=1;
         frontier.clear();
         // A walking passenger can accept a door and finish the current step.
         Cell start = walker.next==null ? walker.cell : walker.next;
@@ -837,6 +932,8 @@ final class Platform {
                 best.retry=level.getGameTime()+12;
                 continue;
             }
+            var departure=departures.get(entry.getValue());
+            spread(level,best,departure==null ? null : new Opening(call,departure,2,2));
             if (best.goal!=null) best.goal.destination=null;
             best.goal=cell;
             cell.destination=best;
@@ -1055,6 +1152,7 @@ final class Platform {
                 continue;
             }
             var opening=boarding.get(landing);
+            spread(level,choice,opening);
             if (choice.goal!=null) choice.goal.destination=null;
             choice.goal = landing;
             if (!opening.reachable(choice.remaining(),plan.speedFor(choice.id),choice.boardForPhoto)) {
