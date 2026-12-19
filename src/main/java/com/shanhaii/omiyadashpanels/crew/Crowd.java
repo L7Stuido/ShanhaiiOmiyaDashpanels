@@ -20,6 +20,7 @@ final class Crowd {
     private final Set<UUID> watching = new HashSet<>();
     private final List<PlatformPhotography> targets = new ArrayList<>();
     private final List<Platform> active = new ArrayList<>();
+    private final List<Platform> remote = new ArrayList<>();
     private boolean configured;
     boolean managed;
 
@@ -32,6 +33,7 @@ final class Crowd {
         visible.clear();
         targets.clear();
         active.clear();
+        remote.clear();
         if (!configured) {
             cars.clear();
             return;
@@ -44,14 +46,22 @@ final class Crowd {
                 sums.merge(p.station,schedule.weight(p,hour),Integer::sum);
         }
         for (var platform : platforms.values()) {
-            if (!level.isLoaded(platform.origin) ||
-                    level.players().stream().noneMatch(player -> player.distanceToSqr(platform.origin.getCenter())<192*192)) continue;
             int total=schedule.totals.getOrDefault(platform.station,TrafficSchedule.INHERIT).get(hour);
             double rate=TrafficSchedule.share(total,schedule.weight(platform,hour),sums.getOrDefault(platform.station,0));
             platform.timetable(schedule,hour);
-            platform.tick(level,rate);
-            active.add(platform);
+            if (level.isLoaded(platform.origin) && nearby(level,platform.origin.getCenter())) {
+                platform.tick(level,rate);
+                active.add(platform);
+            } else {
+                platform.background(level.getGameTime(),rate);
+                remote.add(platform);
+            }
         }
+    }
+
+    private static boolean nearby(ServerLevel level,Vec3 center) {
+        for (var player:level.players()) if (player.distanceToSqr(center)<192*192) return true;
+        return false;
     }
 
     boolean observing(ServerLevel level) {
@@ -104,6 +114,9 @@ final class Crowd {
             if (stage) manifest.approach(level,body,car,active,entry.travel(),run.route.steps().get(run.step),
                     action,Math.max(0,run.remaining));
             manifest.update(level,body,car,stop,active,entry.travel(),now,entry==front,entry==rear);
+            if (stop!=null && !remote.isEmpty())
+                manifest.remoteStop(body,car,stop,remote,active,entry.travel(),now);
+            if (!nearby(level,entry.center())) continue;
             var group = new ArrayList<CrowdFrame.Person>();
             manifest.append(group);
             if (!group.isEmpty()) visible.add(new Group(body.logicalPose().transformPosition(car.anchor().getCenter()),group));

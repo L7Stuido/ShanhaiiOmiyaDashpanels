@@ -24,7 +24,6 @@ final class CarPassengers {
         float yaw, sit;
         Gate gate;
         boolean leaving, crossing;
-        int blocked;
         Direction film;
         final UUID boarded;
         final Deque<Vec3> path = new ArrayDeque<>();
@@ -40,12 +39,13 @@ final class CarPassengers {
     private final BitSet taken = new BitSet();
     private UUID action;
     private final Map<Vec3,Long> admitUntil = new HashMap<>();
-    private long lastSeen;
+    private long lastSeen, lastRemote=Long.MIN_VALUE;
+    private int laneTicks;
     private BlockPos anchor;
     private List<ModelSeats.Place> layout = List.of();
     private Direction facing;
 
-    boolean stale(long now) { return now-lastSeen>60; }
+    boolean stale(long now) { return now-lastSeen>1200; }
 
     void update(ServerLevel level, ServerSubLevel body, ModelSeats car, Boarding stop,
                 Collection<Platform> platforms, Direction forward, long now, boolean front, boolean rear) {
@@ -71,6 +71,7 @@ final class CarPassengers {
             if (action!=null) advance(car,List.of(),0);
             action = stop.action();
             admitUntil.clear();
+            laneTicks=0;
         }
         double seconds = stop.seconds();
         if (!(seconds>0) && step.action()!=RailwayOperations.Action.TERMINATE) {
@@ -116,8 +117,7 @@ final class CarPassengers {
                     }
                 }
                 if (nearest!=null) {
-                    if (platform.makeRoom(level,gate.landing)) {
-                        platform.hold(gate.landing);
+                    if (platform.makeRoom(gate.landing)) {
                         begin(car,nearest,gate,true);
                         outbound.remove(nearest);
                     }
@@ -148,7 +148,7 @@ final class CarPassengers {
             }
             // A boarding deadline covers the threshold. The rest of the walk can continue after departure.
             double crossing=gate.sill.distanceTo(gate.door.point())+.4;
-            if (time<=0 || !clear(gate.sill,null)) continue;
+            if (time<=0) continue;
             var w = platform.invite(action,gate.landing,time,crossing,end<0 ? Double.POSITIVE_INFINITY : crossing);
             if (w==null) {
                 if (alternate && !platform.hasCandidate(action)) admitUntil.remove(gate.door.point());
@@ -156,7 +156,6 @@ final class CarPassengers {
             }
             if (riders.containsKey(w.id)) continue;
             admitUntil.remove(gate.door.point());
-            platform.hold(gate.landing);
             w.release();
             gate.platform.people.remove(w);
             if (w.boardForPhoto) place=end;
@@ -165,6 +164,66 @@ final class CarPassengers {
             taken.set(place);
             riders.put(r.id,r);
             begin(car,r,gate,false);
+        }
+    }
+
+    // Account for service only while the timetable AND the physical doors allow a crossing.
+    // No credit carries over from a previous stop or accrues while the game is suspended.
+    void remoteStop(ServerSubLevel body,ModelSeats car,Boarding stop,List<Platform> remote,
+                    List<Platform> active,Direction forward,long now) {
+        boolean terminal=stop.step().action()==RailwayOperations.Action.TERMINATE;
+        if (now==lastRemote || !stop.action().equals(action) || !terminal && !(stop.seconds()>0)) return;
+        lastRemote=now;
+        var origin=Vec3.atLowerCornerOf(anchor);
+        var side=stop.step().doorSide();
+        for (var opening:car.openings(forward)) {
+            var door=opening.first();
+            if (!door.serves(forward,side) || !opening.open(car,now)) continue;
+            var outside=door.point().relative(forward.getCounterClockWise(),door.side(forward));
+            var world=body.logicalPose().transformPosition(origin.add(outside));
+            Platform selected=null;
+            double best=2.25;
+            for (var platform:remote) {
+                if (!platform.station.equals(stop.step().stationId())) continue;
+                double distance=platform.distanceToLanding(world);
+                if (distance<best) {
+                    best=distance;
+                    selected=platform;
+                }
+            }
+            if (selected==null) continue;
+            boolean visible=false;
+            for (var platform:active) {
+                if (platform.station.equals(selected.station) && platform.distanceToLanding(world)<2.25) {
+                    visible=true;
+                    break;
+                }
+            }
+            if (visible) continue;
+            // One crossing per lane per second, sharing the budget between both directions.
+            laneTicks+=Crowd.STEP*opening.lanes().size();
+            int count=laneTicks/20;
+            laneTicks%=20;
+            if (count==0) continue;
+            var split=selected.split(action);
+            for (var it=riders.values().iterator();it.hasNext() && count>0;) {
+                var r=it.next();
+                if (r.boarded.equals(action) || !terminal && !split.wantsExit(r.id,selected.plan.alighting())) continue;
+                taken.clear(r.place);
+                it.remove();
+                count--;
+            }
+            if (terminal) continue;
+            while (count-->0) {
+                int place=taken.nextClearBit(0);
+                if (place>=layout.size()) break;
+                Integer id=selected.takeWaiting(action,riders.keySet());
+                if (id==null) break;
+                var rider=new Rider(id,place,action);
+                finish(rider,car);
+                taken.set(place);
+                riders.put(id,rider);
+            }
         }
     }
 
@@ -227,7 +286,18 @@ final class CarPassengers {
                 double depth=opening.lanes().size()==1 ? 1 : (j%2==0 ? .85 : 1.35);
                 Vec3 outside=door.point().relative(forward.getCounterClockWise(),door.side(forward)*depth);
                 var world=body.logicalPose().transformPosition(origin.add(outside));
-                var landing=platform.landing(level,world,used);
+                var threshold=body.logicalPose().transformPosition(origin.add(door.point()));
+                var outward=world.subtract(threshold).normalize();
+                boolean diagonal=Math.abs(outward.x*outward.z)>.01;
+                Platform.Cell reserved=null;
+                if (diagonal) for (var rider:riders.values()) {
+                    if (rider.gate!=null && (rider.crossing || rider.leaving)
+                            && rider.gate.platform==platform && rider.gate.door.equals(door)) {
+                        reserved=rider.gate.landing;
+                        break;
+                    }
+                }
+                var landing=platform.landing(level,world,used,threshold,diagonal ? outward : null,reserved);
                 if (landing==null || result.stream().anyMatch(g->g.door.equals(door))) continue;
                 var local=body.logicalPose().transformPositionInverse(landing.feet).subtract(origin);
                 used.add(landing);
@@ -317,7 +387,6 @@ final class CarPassengers {
         r.leaving = leaving;
         r.crossing = !leaving;
         r.gate = g;
-        r.blocked=0;
         r.path.clear();
         var path = route(car,r.place,g);
         r.path.addAll(leaving ? path.reversed() : path);
@@ -328,7 +397,6 @@ final class CarPassengers {
         r.path.clear();
         r.gate = null;
         r.crossing=false;
-        r.blocked=0;
         var place = car.places.get(r.place);
         r.at = place.point();
         var look = r.film!=null ? r.film : facing;
@@ -344,24 +412,21 @@ final class CarPassengers {
             if (g==null) continue;
             if (r.crossing || r.leaving) {
                 if (gates.stream().noneMatch(g::matches)) {
-                    if (!r.leaving && g.landing.occupant==null) {
-                        g.platform.people.add(new Platform.Walker(r.id,g.landing,false));
+                    if (!r.leaving) {
+                        g.platform.returnWalker(r.id,g.landing);
                         taken.clear(r.place);
                         it.remove();
                     } else finish(r,car);
                     continue;
                 }
-                g.platform.hold(g.landing);
             }
             if (r.leaving && r.sit>0) { r.sit=Math.max(0,r.sit-.4f); continue; }
             if (r.path.isEmpty()) {
                 if (r.leaving) {
-                    if (g.landing.occupant==null) {
-                        g.platform.exit(r.id,g.landing);
-                        if (g.width==1) admitUntil.put(g.door.point(),lastSeen+36);
-                        taken.clear(r.place);
-                        it.remove();
-                    }
+                    g.platform.exit(r.id,g.landing);
+                    if (g.width==1) admitUntil.put(g.door.point(),lastSeen+36);
+                    taken.clear(r.place);
+                    it.remove();
                 } else if (layout.get(r.place).standing()) finish(r,car);
                 else {
                     r.yaw=layout.get(r.place).yaw();
@@ -370,59 +435,19 @@ final class CarPassengers {
                 }
                 continue;
             }
-            var before=r.at;
             double speed=g.platform.plan.speedFor(r.id);
             if (r.crossing && !r.leaving)
                 speed=Platform.pace(speed,r.at.distanceTo(g.door.point())+.4,seconds-.4);
-            walk(car,r,speed*Crowd.STEP/20);
-            if (r.blocked>=12) {
-                // A blocked outgoing rider keeps the original place. No demand may block another exit.
-                if (r.leaving || !r.crossing) finish(r,car);
-                else if (g.landing.occupant==null) {
-                    g.platform.people.add(new Platform.Walker(r.id,g.landing,false));
-                    taken.clear(r.place);
-                    it.remove();
-                }
-                continue;
-            }
-            if (before.distanceToSqr(r.at)<1e-8) r.blocked++;
-            else r.blocked=0;
+            walk(r,speed*Crowd.STEP/20);
         }
     }
 
-    private boolean clear(Vec3 next,Rider rider) {
-        for (var other:riders.values()) {
-            if (other==rider || other.gate==null) continue;
-            double distance=other.at.distanceToSqr(next);
-            if (distance>=.38*.38) continue;
-            // Keep a .38 gap when merging into the aisle. Exiting pairs can fan out
-            // towards their separate landing slots at the narrowest .30 lane pitch.
-            if (rider==null || distance<.30*.30 || !rider.leaving || !other.leaving
-                    || !other.crossing && !rider.crossing
-                    || !other.gate.door.leaf().equals(rider.gate.door.leaf())) return false;
-        }
-        return true;
-    }
-
-    private void walk(ModelSeats car,Rider rider,double remaining) {
+    private void walk(Rider rider,double remaining) {
         while (!rider.path.isEmpty() && remaining>1e-6) {
             Vec3 target = rider.path.getFirst();
             Vec3 delta = target.subtract(rider.at);
             double distance = delta.length();
             Vec3 next = distance<=remaining ? target : rider.at.add(delta.scale(remaining/distance));
-            if (!clear(next,rider)) {
-                if (!rider.crossing && rider.path.size()>1 && rider.blocked>=2) {
-                    var side=new Vec3(-delta.z,0,delta.x).normalize();
-                    for (int sign : new int[]{1,-1}) {
-                        var bypass=rider.at.add(side.scale(sign*Math.min(.32,remaining)));
-                        if (car.walk!=null && car.walk.clear(bypass) && clear(bypass,rider)) {
-                            rider.at=bypass;
-                            return;
-                        }
-                    }
-                }
-                return;
-            }
             rider.yaw = (float)Math.atan2(delta.x,delta.z);
             rider.at = next;
             var threshold=rider.gate.door.point();

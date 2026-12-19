@@ -3,6 +3,7 @@ package com.shanhaii.omiyadashpanels.crew.client;
 import com.shanhaii.omiyadashpanels.crew.CrowdFrame;
 import dev.ryanhcode.sable.companion.SableCompanion;
 import dev.ryanhcode.sable.sublevel.ClientSubLevel;
+import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
@@ -11,6 +12,7 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.joml.Matrix4f;
 
+import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -19,20 +21,40 @@ final class CrowdRenderer {
     private static final Map<Integer,Double> phases = new HashMap<>();
     private static CrowdFrame frame;
     private static ClientLevel level;
-    private static long received;
+    private static final ArrayDeque<CrowdFrame> buffer=new ArrayDeque<>();
+    private static CrowdPlayback clock=new CrowdPlayback();
+    private static long fromTick;
 
     static void clear() {
         previous.clear();
         phases.clear();
+        buffer.clear();
+        clock=new CrowdPlayback();
         frame = null;
         level = null;
     }
 
     static void accept(CrowdFrame next) {
         var current = Minecraft.getInstance().level;
-        if (current==null || level==current && frame!=null && next.tick()<frame.tick()) return;
+        if (current==null) return;
+        double now=Util.getNanos()/1e6;
+        if (current!=level || clock.stale(now)) clear();
+        var latest=buffer.isEmpty() ? frame : buffer.getLast();
+        if (latest!=null && next.tick()<=latest.tick()) return;
+        if (latest!=null && next.tick()-latest.tick()>40) clear();
+        level=current;
+        clock.receive(next.tick(),now);
+        if (frame==null) present(next);
+        else {
+            if (buffer.size()>=8) buffer.removeFirst();
+            buffer.addLast(next);
+        }
+    }
+
+    private static void present(CrowdFrame next) {
         previous.clear();
-        if (level==current && frame!=null && next.tick()-frame.tick()<=8) {
+        fromTick=frame==null ? next.tick() : frame.tick();
+        if (frame!=null) {
             for (var p : frame.people()) previous.put(p.id(),p);
         }
         phases.keySet().retainAll(previous.keySet());
@@ -43,18 +65,17 @@ final class CrowdRenderer {
             if (distance>0) phases.merge(p.id(),distance*5,Double::sum);
         }
         frame = next;
-        received = current.getGameTime();
-        level = current;
     }
 
     static void draw(RenderLevelStageEvent event) {
         if (frame==null) return;
-        if (Minecraft.getInstance().level!=level || level.getGameTime()-received>20) { clear(); return; }
+        var mc=Minecraft.getInstance();
+        double now=Util.getNanos()/1e6;
+        if (mc.level!=level || !mc.isPaused() && clock.stale(now)) { clear(); return; }
+        double tick=clock.sample(now);
+        while (!buffer.isEmpty() && tick>=frame.tick()) present(buffer.removeFirst());
         if (frame.people().isEmpty()) return;
-        float partial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
-        float dt = level.getGameTime()-received+partial;
-        double tick = level.getGameTime() + (double)partial;
-        float blend = Math.clamp(dt/4,0,1);
+        float blend=frame.tick()==fromTick ? 1 : (float)Math.clamp((tick-fromTick)/(frame.tick()-fromTick),0,1);
         var transforms = new HashMap<BlockPos,Matrix4f>();
         for (var p : frame.people()) {
             Matrix4f origin = transforms.computeIfAbsent(p.anchor(),anchor -> {
@@ -63,7 +84,17 @@ final class CrowdRenderer {
             });
             if (origin==null) continue;
             var last = previous.get(p.id());
-            if (last==null || last.riding()!=p.riding() || !last.anchor().equals(p.anchor())) last = p;
+            if (last!=null && !last.anchor().equals(p.anchor())) {
+                var old=transforms.computeIfAbsent(last.anchor(),anchor ->
+                        new Matrix4f(event.getPoseStack().last().pose()).mul(CrewWorld.relativePose(event,anchor,0)));
+                var relative=new Matrix4f(origin).invert().mul(old);
+                var from=relative.transformPosition(last.offset().toVector3f());
+                var point=new Vec3(from.x,from.y,from.z);
+                if (point.distanceToSqr(p.offset())<9) {
+                    last=new CrowdFrame.Person(last.id(),p.anchor(),point,last.yaw()+(float)Math.atan2(relative.m20(),relative.m22()),last.sit(),p.riding(),last.settled(),last.action());
+                } else last=p;
+            }
+            if (last==null) last = p;
             Vec3 point = last.offset().lerp(p.offset(),blend);
             var pose = new Matrix4f(origin).translate((float)point.x,(float)point.y,(float)point.z);
             float range = pose.m30()*pose.m30()+pose.m31()*pose.m31()+pose.m32()*pose.m32();

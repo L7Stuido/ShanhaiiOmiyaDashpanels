@@ -8,7 +8,7 @@ import java.util.*;
 
 import static com.shanhaii.omiyadashpanels.crew.PlatformPlan.Kind;
 
-/** A flat, painted platform graph. Edges are shared by all walkers, reservations last one step. */
+/** A flat, painted platform graph. Walkers share paths and exits. Only final waiting and boarding targets are reserved. */
 final class Platform {
     final BlockPos origin;
     final UUID station;
@@ -16,6 +16,7 @@ final class Platform {
     final List<Walker> people = new ArrayList<>();
     private final List<Attendant> staff = new ArrayList<>(2);
     private final List<Cell> viewpoints = new ArrayList<>();
+    private final Set<BlockPos> excluded;
     private final Map<BlockPos,Cell> grid = new HashMap<>();
     private final EnumMap<Kind,List<Cell>> zones = new EnumMap<>(Kind.class);
     private final PriorityQueue<Candidate> frontier = new PriorityQueue<>(
@@ -23,6 +24,73 @@ final class Platform {
     private int search, budget;
     private boolean serving;
     private long clock;
+    private final ArrayDeque<Integer> waitingIds=new ArrayDeque<>();
+    private boolean dormant;
+    private long lastDemand=Long.MIN_VALUE;
+
+    // Keep a single queue across simulation modes. Only IDs and fractional demand are
+    // needed without observers. Already alighted walkers leave the scene when unloaded.
+    void background(long now,double rate) {
+        if (!dormant) {
+            for (var w:people) {
+                if (!w.leaving) waitingIds.addLast(w.id);
+                w.release();
+            }
+            people.clear();
+            staff.clear();
+            boarding.clear();
+            staging.clear();
+            departures.clear();
+            approaching.clear();
+            atPlatform.clear();
+            dormant=true;
+        }
+        if (lastDemand==now) return;
+        lastDemand=now;
+        credit=rate==0 ? 0 : credit+Crowd.STEP*rate;
+        while (credit>=1200 && waitingIds.size()<plan.capacity()) {
+            waitingIds.addLast(random.nextInt());
+            credit-=1200;
+        }
+        credit=Math.min(credit,1200);
+    }
+
+    void returnWalker(int id,Cell cell) {
+        if (dormant) waitingIds.addLast(id);
+        else people.add(new Walker(id,cell,false));
+    }
+
+    int waitingCount() {
+        int count=waitingIds.size();
+        for (var w:people) if (!w.leaving) count++;
+        return count;
+    }
+
+    Integer takeWaiting(UUID action,Set<Integer> occupied) {
+        var call=split(action);
+        if (call.board()==0) return null;
+        for (var it=waitingIds.iterator();it.hasNext();) {
+            int id=it.next();
+            if (!occupied.contains(id) && call.wantsBoard(id,!PlatformPhotography.enthusiast(id,plan.photographers()))) {
+                it.remove();
+                return id;
+            }
+        }
+        return null;
+    }
+
+    // Only consult painted cells, including the same height and reach limits as landing().
+    double distanceToLanding(Vec3 point) {
+        int y=(int)Math.floor(origin.getY()+1+plan.floor()/16d);
+        var pos=BlockPos.containing(point);
+        double best=2.25;
+        for (int x=-1;x<=1;x++) for (int z=-1;z<=1;z++) {
+            var cell=grid.get(new BlockPos(pos.getX()+x,y,pos.getZ()+z));
+            if (cell!=null && Math.abs(cell.feet.y-point.y)<=.75)
+                best=Math.min(best,cell.feet.distanceToSqr(point));
+        }
+        return best;
+    }
     private double credit;
     private final EnumSet<Kind> full = EnumSet.noneOf(Kind.class);
     private static final class Attendant {
@@ -86,16 +154,13 @@ final class Platform {
         int estimate() { return cost + remaining; }
     }
 
-    // A diagonal has to fit between both side cells, including their current reservations.
+    // A diagonal has to fit between both side cells, even when several walkers share the same step.
     private record Move(Cell to, Cell sideX, Cell sideZ) {
         int cost() { return sideX==null ? 1000 : 1414; }
 
         boolean open(ServerLevel level, Cell from) {
-            if (from==to.square && from!=to) {
-                return to.occupant==null && to.crossingUntil<level.getGameTime() && to.usable(level);
-            }
-            return to.free(level) && Math.abs(to.feet.y-from.feet.y)<=.6 && (sideX==null ||
-                    sideX.free(level) && sideZ.free(level) &&
+            return to.usable(level) && Math.abs(to.feet.y-from.feet.y)<=.6 && (sideX==null ||
+                    sideX.usable(level) && sideZ.usable(level) &&
                     Math.abs(sideX.feet.y-from.feet.y)<=.6 && Math.abs(sideZ.feet.y-from.feet.y)<=.6);
         }
     }
@@ -110,12 +175,12 @@ final class Platform {
         Cell parent;
         Move incoming;
         int cost;
-        Walker occupant, destination;
+        Walker destination;
+        int exitCost;
+        Move towardExit;
         int visited;
         long checked = -1;
-        boolean clear, waiting, patrol, walkZone;
-        long crossingUntil=Long.MIN_VALUE;
-
+        boolean clear, waiting, patrol, walkZone, exit;
         Cell(BlockPos block, double height) {
             this.block = block;
             this.plane = height;
@@ -124,8 +189,7 @@ final class Platform {
             feet = new Vec3(block.getX()+.5,height,block.getZ()+.5);
         }
 
-        // Only split door landings. Each endpoint owns its occupant, target and return
-        // reservation, but shares the painted square's checked edges and floor.
+        // Distinct door lanes share the painted square and its checked edges.
         private Cell(Cell base,double dx,double dz) {
             square=base;
             block=base.block;
@@ -145,16 +209,6 @@ final class Platform {
             int dx = Math.abs(block.getX()-goal.block.getX());
             int dz = Math.abs(block.getZ()-goal.block.getZ());
             return 1000*Math.max(dx,dz) + 414*Math.min(dx,dz);
-        }
-
-        boolean free(ServerLevel level) {
-            long now=level.getGameTime();
-            if (occupant!=null || crossingUntil>=now) return false;
-            if (square!=this && (square.occupant!=null || square.crossingUntil>=now)) return false;
-            if (slots!=null) for (var slot:slots) {
-                if (slot.occupant!=null || slot.crossingUntil>=now) return false;
-            }
-            return usable(level);
         }
 
         boolean usable(ServerLevel level) {
@@ -217,24 +271,21 @@ final class Platform {
             this.id = id;
             this.leaving = leaving;
             this.cell = start;
-            start.occupant = this;
             position = start.feet;
         }
 
         void target(Cell dest) {
             stagingFor=doorFor=null;
             rush=1;
-            if (goal != null) goal.destination = null;
+            if (goal != null && goal.destination==this) goal.destination = null;
             goal = dest;
-            if (goal != null) goal.destination = this;
+            if (!leaving && goal != null) goal.destination = this;
             retry = 0;
             path.clear();
         }
 
         void release() {
             target(null);
-            cell.occupant = null;
-            if (next != null) next.occupant = null;
         }
     }
 
@@ -252,7 +303,8 @@ final class Platform {
                 grid.computeIfAbsent(point,p -> new Cell(p,height));
             }
         }
-        painted.get(Kind.BLOCK).forEach(grid::remove);
+        excluded=painted.get(Kind.BLOCK);
+        excluded.forEach(grid::remove);
         for (var c : grid.values()) {
             for (int dx=-1; dx<=1; dx++) for (int dz=-1; dz<=1; dz++) {
                 var neighbor = grid.get(c.block.offset(dx,0,dz));
@@ -278,7 +330,10 @@ final class Platform {
             cell.walkZone=true;
         }
         for (var cell : zones.get(Kind.SPAWN)) cell.patrol=false;
-        for (var cell : zones.get(Kind.EXIT)) cell.patrol=false;
+        for (var cell : zones.get(Kind.EXIT)) {
+            cell.patrol=false;
+            cell.exit=true;
+        }
         waiting.removeAll(zones.get(Kind.SPAWN));
         waiting.removeAll(zones.get(Kind.EXIT));
         for (var cell : waiting) cell.patrol=true;
@@ -305,6 +360,7 @@ final class Platform {
     void tick(ServerLevel level, double rate) {
         long now = level.getGameTime();
         clock=now;
+        dormant=false;
         boarding.clear();
         staging.clear();
         atPlatform.clear();
@@ -314,8 +370,20 @@ final class Platform {
         posts(level);
         budget = 8;
         full.clear();
-        credit = rate==0 ? 0 : Math.min(1200*Crowd.STEP,credit+Crowd.STEP*rate);
-        while (credit>=1200 && people.size()<plan.capacity()) {
+        if (lastDemand!=now) {
+            credit = rate==0 ? 0 : Math.min(1200*Crowd.STEP,credit+Crowd.STEP*rate);
+            lastDemand=now;
+        }
+        // Spread restoration over several ticks. Unplaced passengers stay in the queue.
+        for (int i=0;i<32 && !waitingIds.isEmpty();i++) {
+            var cell=free(level,Kind.WAIT);
+            if (cell==null) cell=free(level,Kind.SPAWN);
+            if (cell==null) break;
+            var walker=new Walker(waitingIds.removeFirst(),cell,false);
+            walker.target(cell.waiting ? cell : waitingPlace(level,walker));
+            people.add(walker);
+        }
+        while (credit>=1200 && waitingCount()<plan.capacity()) {
             var cell = free(level,Kind.SPAWN);
             if (cell==null) break;
             var walker = new Walker(random.nextInt(),cell,false);
@@ -328,6 +396,7 @@ final class Platform {
         for (var it=people.listIterator(); it.hasNext();) {
             var walker = it.next();
             if (walker.next==null && !walker.cell.usable(level)) {
+                if (!walker.leaving) waitingIds.addLast(walker.id);
                 walker.release();
                 it.remove();
                 continue;
@@ -337,15 +406,12 @@ final class Platform {
                 walker.headingToDoor = false;
                 walker.target(null);
             }
-            if (walker.leaving && walker.next==null && walker.goal==walker.cell) {
+            if (walker.leaving && walker.next==null && walker.cell.square.exit) {
                 walker.release();
                 it.remove();
                 continue;
             }
-            if (walker.goal==null) {
-                var destination = walker.leaving ? free(level,Kind.EXIT) : waitingPlace(level,walker);
-                if (destination!=null) walker.target(destination);
-            }
+            if (!walker.leaving && walker.goal==null) walker.target(waitingPlace(level,walker));
             int before = budget;
             walk(level,walker,now);
             if (before>0 && budget==0) resumeAt = it.nextIndex();
@@ -360,7 +426,7 @@ final class Platform {
             int start = random.nextInt(viewpoints.size());
             for (int i=0;i<viewpoints.size();i++) {
                 Cell point = viewpoints.get((start+i)%viewpoints.size());
-                if (point.destination!=null || !point.free(level)) continue;
+                if (point.destination!=null || !point.usable(level)) continue;
                 if (!staffed(point)) return point;
                 shared=point;
             }
@@ -390,7 +456,7 @@ final class Platform {
         for (int i=0;i<candidates.size() && staff.size()<2;i++) {
             int index = i%2==0 ? i/2 : candidates.size()-1-i/2;
             var cell = candidates.get(index);
-            if (!cell.free(level) || cell.destination!=null || staffed(cell)) continue;
+            if (!cell.usable(level) || cell.destination!=null || staffed(cell)) continue;
             int first = origin.hashCode() ^ station.hashCode();
             int id = staff.isEmpty() || staff.getFirst().id!=first ? first : ~first;
             staff.add(new Attendant(id,cell,staff.isEmpty() ? 0 : (float)Math.PI));
@@ -419,11 +485,11 @@ final class Platform {
     }
 
     private void patrol(ServerLevel level,Attendant a,long now,boolean duty) {
-        if (a.post.occupant!=null || a.post.destination!=null) {
+        if (a.post.destination!=null) {
             // Passengers always own the tile. Yield locally, including when a camera claims the post.
             Cell alternate = a.excursion;
             if (alternate==null) alternate=nearby(level,a.post,true);
-            else if (!alternate.free(level) || alternate.destination!=null) alternate=null;
+            else if (!alternate.usable(level) || alternate.destination!=null) alternate=null;
             if (alternate!=null) {
                 a.post=alternate;
                 a.excursion=alternate;
@@ -440,7 +506,7 @@ final class Platform {
             a.nextWalk=now+60+random.nextInt(80);
             if (a.excursion==null) return;
         }
-        if (duty || now>=a.nextWalk || !a.excursion.free(level) || a.excursion.destination!=null)
+        if (duty || now>=a.nextWalk || !a.excursion.usable(level) || a.excursion.destination!=null)
             a.returning=true;
         Vec3 target=a.returning ? a.post.feet : a.excursion.feet;
         Vec3 delta=target.subtract(a.position);
@@ -466,7 +532,6 @@ final class Platform {
                 if (to!=null) {
                     w.target(to);
                     w.next=to;
-                    to.occupant=w;
                 }
             }
             w.nextWalk=now+100+random.nextInt(240);
@@ -508,7 +573,7 @@ final class Platform {
             if (w.returnAt!=0) {
                 if (now<w.returnAt) continue;
                 w.returnAt=0;
-                if (w.viewpoint.free(level) && w.viewpoint.destination==null) w.target(w.viewpoint);
+                if (w.viewpoint.usable(level) && w.viewpoint.destination==null) w.target(w.viewpoint);
                 w.viewpoint=null;
                 w.started=-1;
             }
@@ -559,7 +624,7 @@ final class Platform {
         Cell shared = null;
         for (int i=0; i<options.size(); i++) {
             var c = options.get((start+i)%options.size());
-            if (c.destination!=null || !c.free(level)) continue;
+            if (c.destination!=null || !c.usable(level)) continue;
             if (!staffed(c)) return c;
             shared=c;
         }
@@ -579,7 +644,6 @@ final class Platform {
                 walker.position = walker.position.add(delta.scale(remaining/length));
                 return;
             }
-            walker.cell.occupant = null;
             walker.cell = walker.next;
             walker.next = null;
             walker.position = walker.cell.feet;
@@ -587,45 +651,90 @@ final class Platform {
         }
     }
 
+    // A single multi-source shortest-path field for every alighting passenger.
+    // Recheck a step before using it, so a new obstruction stops movement immediately.
+    private long exitsExpire=Long.MIN_VALUE;
+
+    private Move exitStep(ServerLevel level,Cell cell,long now) {
+        if (now>=exitsExpire) {
+            exitsExpire=now+40;
+            frontier.clear();
+            for (var point:grid.values()) {
+                point.towardExit=null;
+                point.exitCost=Integer.MAX_VALUE;
+            }
+            for (var exit:zones.get(Kind.EXIT)) {
+                if (!exit.usable(level)) continue;
+                exit.exitCost=0;
+                frontier.add(new Candidate(exit,0,0));
+            }
+            while (!frontier.isEmpty()) {
+                var current=frontier.remove();
+                if (current.cost!=current.cell.exitCost) continue;
+                for (var edge:current.cell.neighbors) {
+                    var source=edge.to;
+                    int cost=current.cost+edge.cost();
+                    if (cost>=source.exitCost || !source.usable(level)) continue;
+                    var toward=new Move(current.cell,edge.sideX,edge.sideZ);
+                    if (!toward.open(level,source)) continue;
+                    source.towardExit=toward;
+                    source.exitCost=cost;
+                    frontier.add(new Candidate(source,cost,0));
+                }
+            }
+        }
+        var step=cell.square.towardExit;
+        if (step!=null && !step.open(level,cell)) {
+            exitsExpire=Math.min(exitsExpire,now+Crowd.STEP);
+            return null;
+        }
+        return step;
+    }
+
     private boolean reserveNext(ServerLevel level, Walker walker, long now) {
+        if (walker.leaving) {
+            var move=exitStep(level,walker.cell,now);
+            if (move==null) return false;
+            walker.next=move.to;
+            return true;
+        }
         if (walker.goal==null || walker.goal==walker.cell || walker.retry>now) return false;
         var step = walker.path.peekFirst();
         if (step==null || !step.open(level,walker.cell)) {
             if (budget<=0) return false;
             budget--;
             if (!route(level,walker,walker.goal)) {
-                if (walker.headingToDoor) {
-                    walker.headingToDoor = false;
-                    walker.target(waitingPlace(level,walker));
-                }
+                walker.headingToDoor=false;
+                walker.target(null);
                 walker.retry = now+12;
                 return false;
             }
         }
         walker.next = walker.path.removeFirst().to;
-        walker.next.occupant = walker;
         return true;
     }
 
     private boolean route(ServerLevel level,Walker walker,Cell dest) {
         walker.path.clear();
         frontier.clear();
-        // A walking passenger can accept a door now and continue from the reserved step.
+        // A walking passenger can accept a door and finish the current step.
         Cell start = walker.next==null ? walker.cell : walker.next;
-        if (start==dest.square && start!=dest && dest.occupant==null && dest.crossingUntil<clock) {
+        if (start.square==dest.square && start!=dest) {
             walker.path.add(new Move(dest,null,null));
             return true;
         }
+        if (start==dest) return true;
         start.visited = ++search;
         start.cost = 0;
-        var closest = new Candidate(start,0,start.estimate(dest));
-        frontier.add(closest);
+        frontier.add(new Candidate(start,0,start.estimate(dest)));
         while (!frontier.isEmpty()) {
             var current = frontier.remove();
             var cell = current.cell;
             if (current.cost!=cell.cost) continue;
-            if (current.remaining<closest.remaining) closest = current;
-            if (cell==dest) { closest=current; break; }
+            if (cell==dest) {
+                for (Cell p=dest;p!=start;p=p.parent) walker.path.addFirst(p.incoming);
+                return true;
+            }
             for (var move : cell.neighbors) {
                 // Enter the assigned sub-position directly from the last adjacent square.
                 if (move.to==dest.square && dest!=dest.square)
@@ -640,16 +749,13 @@ final class Platform {
                 frontier.add(new Candidate(next,cost,next.estimate(dest)));
             }
         }
-        // Advance toward an assigned goal while waiting for a gap in a crowd.
-        // A new door invitation still requires a complete route to the landing.
-        if (closest.cell==start || closest.cell!=dest && walker.goal!=dest) return false;
-        for (Cell p=closest.cell; p!=start; p=p.parent) walker.path.addFirst(p.incoming);
-        return true;
+        return false;
     }
 
     // Only explicit WALK cells (including legacy QUEUE) behind the boarding edge qualify.
     void stage(ServerLevel level,UUID action,Vec3 edge,Vec3 outward) {
-        if (landing(level,edge)==null) return;
+        var initial=landing(level,edge);
+        if (initial==null) return;
         serving=true;
         approaching.add(action);
         int depthLimit=split(action).board()>0 ? 5 : 2;
@@ -657,6 +763,19 @@ final class Platform {
             Vec3 target=edge.add(outward.scale(depth+.45));
             var cell=grid.get(new BlockPos((int)Math.floor(target.x),
                     (int)Math.floor(origin.getY()+1+plan.floor()/16d),(int)Math.floor(target.z)));
+            if (Math.abs(outward.x*outward.z)>.01) {
+                Cell best=null;
+                double nearest=2.25;
+                var at=BlockPos.containing(target.x,initial.block.getY(),target.z);
+                for (int dx=-1;dx<=1;dx++) for (int dz=-1;dz<=1;dz++) {
+                    var option=grid.get(at.offset(dx,0,dz));
+                    if (option==null || !option.walkZone || !option.patrol || staging.containsKey(option)
+                            || option.feet.subtract(edge).dot(outward)<=.65 || !option.usable(level)) continue;
+                    double d=option.feet.distanceToSqr(target);
+                    if (d<nearest) { best=option; nearest=d; }
+                }
+                cell=best;
+            }
             if (cell!=null && cell.walkZone && cell.patrol && cell.usable(level)
                     && Math.abs(cell.feet.y-target.y)<=.75 && cell.feet.subtract(edge).dot(outward)>.65)
                 staging.putIfAbsent(cell,action);
@@ -700,7 +819,7 @@ final class Platform {
             var cell=entry.getKey();
             var call=split(entry.getValue());
             if (call.board()==0) continue;
-            if (cell.destination!=null || !cell.free(level) || staffed(cell) || boarding.containsKey(cell)) continue;
+            if (cell.destination!=null || !cell.usable(level) || staffed(cell) || boarding.containsKey(cell)) continue;
             Walker best=null;
             double distance=Double.POSITIVE_INFINITY;
             for (var w:people) {
@@ -726,10 +845,38 @@ final class Platform {
     }
 
     Cell landing(ServerLevel level, Vec3 door) {
-        return landing(level,door,null);
+        return landing(level,door,null,null,null,null);
     }
 
     Cell landing(ServerLevel level, Vec3 door,Set<Cell> used) {
+        return landing(level,door,used,null,null,null);
+    }
+
+    private boolean clearApproach(ServerLevel level,Cell slot, Vec3 sill) {
+        // A missing cell between train and edge can be the platform gap. Once on
+        // the painted platform never jump a blocked tile or leave the platform.
+        boolean reached=false;
+        for (int i=1;i<6;i++) {
+            var pos=BlockPos.containing(sill.lerp(slot.feet,i/6d)).atY(slot.block.getY());
+            if (excluded.contains(pos)) return false;
+            var tile=grid.get(pos);
+            if (tile==null) {
+                if (reached) return false;
+            } else {
+                reached=true;
+                if (!tile.usable(level)) return false;
+            }
+        }
+
+        for (var move:slot.neighbors) {
+            // A diagonal move still needs both side squares. An axial approach
+            // gives a valid final step even along a staircase-shaped platform.
+            if (move.sideX==null && Math.abs(move.to.feet.y-slot.feet.y)<=.6 && move.to.usable(level)) return true;
+        }
+        return false;
+    }
+
+    Cell landing(ServerLevel level,Vec3 door,Set<Cell> used,Vec3 threshold,Vec3 outward,Cell previous) {
         Cell best = null;
         double nearest = 2.25;
         var block = BlockPos.containing(door);
@@ -745,14 +892,21 @@ final class Platform {
             for (var slot:c.landings()) {
                 if (used.contains(slot) || !slot.usable(level)) continue;
                 double distance=slot.feet.distanceToSqr(door);
+                if (outward!=null) {
+                    var delta=slot.feet.subtract(threshold);
+                    double depth=delta.dot(outward);
+                    double lateral=Math.abs(delta.x*outward.z-delta.z*outward.x);
+                    if (depth<.50 || depth>1.95 || lateral>.83) continue;
+                    if (slot!=previous && distance+lateral*lateral-.45>=nearest) continue;
+                    if (!clearApproach(level,slot,threshold)) continue;
+                    if (slot==previous) return slot;
+                    distance+=lateral*lateral;
+                    if (slot.destination!=null) distance+=slot.destination.headingToDoor ? -.45 : .28;
+                }
                 if (distance<nearest) { nearest=distance; best=slot; }
             }
         }
         return best;
-    }
-
-    void hold(Cell landing) {
-        landing.crossingUntil=clock+Crowd.STEP;
     }
 
     boolean hasCandidate(UUID action) {
@@ -762,27 +916,9 @@ final class Platform {
         return false;
     }
 
-    boolean makeRoom(ServerLevel level, Cell landing) {
+    boolean makeRoom(Cell landing) {
         serving=true;
-        if (landing.square!=landing && landing.square.occupant!=null)
-            return makeRoom(level,landing.square);
-        var blocker = landing.occupant;
-        if (blocker==null) {
-            if (landing.destination!=null) {
-                var incoming=landing.destination;
-                if (incoming.leaving || incoming.headingToDoor) return false;
-                incoming.target(null);
-            }
-            return true;
-        }
-        if (!blocker.leaving && blocker.next==null && blocker.goal==landing) {
-            var wait = free(level,Kind.WAIT);
-            if (wait!=null) {
-                blocker.headingToDoor = false;
-                blocker.target(wait);
-            }
-        }
-        return false;
+        return landing.destination==null;
     }
 
     Walker invite(UUID action,Cell landing, double time, double length, double endLength) {
@@ -790,7 +926,7 @@ final class Platform {
         var call=split(action);
         if (call.board()==0) return null;
         var opening = new Opening(call,time,length,endLength);
-        Walker at = landing.occupant;
+        Walker at = landing.destination;
         if (at!=null && !at.leaving && at.next==null && at.cell==landing && at.goal==landing) {
             if (!willing(at,call) || call.board()<0 && at.boardForPhoto && !Double.isFinite(endLength)) {
                 boarding.put(landing,opening);
@@ -869,30 +1005,48 @@ final class Platform {
         if (staging.size()>first) stagePassengers(level);
     }
 
+    private record Invitation(Walker walker,double distance) {}
+
+    private Invitation nearest(Cell cell,Opening opening) {
+        var call=opening.split;
+        Walker choice=null;
+        double nearest=Double.POSITIVE_INFINITY;
+        for (var w:people) {
+            if (w.headingToDoor || w.retry>clock || !willing(w,call)) continue;
+            if (call.board()<0 && w.stagingFor==null && (w.next==null ? w.cell!=w.goal
+                    : w.next!=w.goal || !w.cell.waiting || !w.next.waiting)) continue;
+            if (w.stagingFor!=null && !call.action().equals(w.stagingFor)) continue;
+            double distance=w.next==null ? w.position.distanceTo(cell.feet)
+                    : w.position.distanceTo(w.next.feet)+w.next.feet.distanceTo(cell.feet);
+            if (distance>=nearest || !opening.reachable(distance,plan.speedFor(w.id),w.boardForPhoto)) continue;
+            choice=w;
+            nearest=distance;
+        }
+        return new Invitation(choice,nearest);
+    }
+
     private void assignOpenings(ServerLevel level) {
         if (boarding.isEmpty()) return;
-        boarding.keySet().removeIf(cell -> cell.occupant!=null || cell.destination!=null);
-        // Fund one full-width wave without scaling searches with the length of the train.
+        boarding.keySet().removeIf(cell -> cell.destination!=null);
+        // Positions are fixed during this round. Only a winner or a failed route
+        // invalidates another lane's nearest passenger.
+        var cache=new HashMap<Cell,Invitation>();
         budget=Math.max(budget,Math.min(20,boarding.size()));
         while (budget>0 && !boarding.isEmpty()) {
-            Cell landing = null;
-            Walker choice = null;
-            double nearest = Double.MAX_VALUE;
-            for (var entry : boarding.entrySet()) {
-                Cell cell = entry.getKey();
-                for (var w : people) {
-                    var call=entry.getValue().split;
-                    if (w.headingToDoor || w.retry>level.getGameTime() || !willing(w,call)) continue;
-                    if (call.board()<0 && w.stagingFor==null && (w.next==null ? w.cell!=w.goal
-                            : w.next!=w.goal || !w.cell.waiting || !w.next.waiting)) continue;
-                    if (w.stagingFor!=null && !call.action().equals(w.stagingFor)) continue;
-                    double distance = w.next==null ? w.position.distanceTo(cell.feet)
-                            : w.position.distanceTo(w.next.feet)+w.next.feet.distanceTo(cell.feet);
-                    if (distance>=nearest || !entry.getValue().reachable(distance,plan.speedFor(w.id),w.boardForPhoto)) continue;
-                    choice = w;
-                    landing = cell;
-                    nearest = distance;
+            Cell landing=null;
+            Walker choice=null;
+            double nearest=Double.POSITIVE_INFINITY;
+            for (var entry:boarding.entrySet()) {
+                var cell=entry.getKey();
+                var offer=cache.get(cell);
+                if (offer==null || offer.walker!=null && (offer.walker.headingToDoor || offer.walker.retry>clock)) {
+                    offer=nearest(cell,entry.getValue());
+                    cache.put(cell,offer);
                 }
+                if (offer.distance>=nearest) continue;
+                nearest=offer.distance;
+                choice=offer.walker;
+                landing=cell;
             }
             if (choice==null) return;
             budget--;
