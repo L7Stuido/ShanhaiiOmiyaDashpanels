@@ -3,7 +3,6 @@ package com.shanhaii.omiyadashpanels.controls;
 import com.mojang.logging.LogUtils;
 import com.shanhaii.dashpanels.reverser.content.*;
 import com.shanhaii.dashpanels.reverser.traction.*;
-import com.shanhaii.omiyadashpanels.operations.CabNavigation;
 import com.shanhaii.omiyadashpanels.instrument.Fitted;
 import com.shanhaii.omiyadashpanels.instrument.Instrument;
 import com.shanhaii.omiyadashpanels.instrument.WorkshopNetwork;
@@ -35,6 +34,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import com.shanhaii.omiyadashpanels.operations.AutomaticDriving;
 import java.util.UUID;
 
 /** Server-owned sessions; a body may have one keyboard/controller operator at a time. */
@@ -171,6 +171,8 @@ public final class ControlSessions {
         var current = SESSIONS.get(player.getUUID());
         if (current != null && current.player == player && current.body.equals(body.getUniqueId())
                 && valid(current) && allowsPanel(current,module.parentBlockEntity)) {
+            if (com.shanhaii.omiyadashpanels.instrument.CombinedHandle.matches(module)
+                    && current.desk != null && current.desk.automatic()) return false;
             return current.allowsInput(module);
         }
         if (current != null && current.fireman()) return false;
@@ -544,7 +546,7 @@ public final class ControlSessions {
     }
 
     public static boolean isActiveSource(Module module) {
-        if(com.shanhaii.omiyadashpanels.operations.AutomaticDriving.owns(module))return true;
+        if(AutomaticDriving.owns(module))return true;
         if (!(com.shanhaii.dashpanels.reverser.content.CouplingPanels.root(module) instanceof ServerLevel level)) return true;
         var body = bodyAt(level, module.getParentPos()); if (body == null) return true;
         for (State state : SESSIONS.values()) if (!state.crew() && state.level == level && state.body.equals(body.getUniqueId()) && valid(state))
@@ -834,14 +836,13 @@ public final class ControlSessions {
         if (!old.crew() && old.desk != null) {
             var desk = old.desk;
             desk.audio.reset();
-            var run = desk.allowUnattended && desk.automatic() ? CabNavigation.matchingRun(old.level,desk) : null;
-            boolean autonomous = run != null && !run.paused && !Set.of("FAULT","COMPLETE","CANCELLED","EMERGENCY").contains(run.state);
-            desk.driverReleased = !autonomous;
-            if (!autonomous) {
-                for (var panel : panels(old)) for (var module : panel.getModules().values()) {
-                    if (PhysicalTraction.throttle(module)) CouplingControls.command(module,0);
-                    if (module instanceof BlackSwitchModule && "自动驾驶".equals(module.getName()))
-                        CouplingControls.command(module,false);
+            // End only the human input lease. The physical AUTO_MODE selector
+            // belongs to the train, including before Signals binds the next run.
+            desk.driverReleased = true;
+            for (var panel : panels(old)) for (var module : panel.getModules().values()) {
+                if (PhysicalTraction.throttle(module)
+                        && (desk.traction().full() || !AutomaticDriving.owns(module))) {
+                    CouplingControls.release(module);
                 }
             }
         }

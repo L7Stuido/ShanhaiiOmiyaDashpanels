@@ -4,7 +4,6 @@ import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.DynamicTexture;
@@ -12,19 +11,24 @@ import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.resources.ResourceLocation;
 import org.joml.Matrix4f;
 
-/** One row per skin, with front, back and side views shared by the whole distant crowd. */
+/** One 64x32 tile per skin with four views. The full pool fits a 2048x1024 atlas. */
 final class PassengerSprites implements AutoCloseable {
-    static final int MAX_SKINS = 64;
+    static final int GRID = 32;
+    static final int MAX_SKINS = GRID*GRID;
     private static final float PIXEL = .9375f/16;
-    private final NativeImage atlas = new NativeImage(64,32*MAX_SKINS,true);
+    private final NativeImage atlas = new NativeImage(64*GRID,32*GRID,true);
+    private DynamicTexture dynamic;
+    private int tileX;
     private final ByteBufferBuilder storage = new ByteBufferBuilder(65536);
     private final MultiBufferSource.BufferSource batch = MultiBufferSource.immediate(storage);
     private ResourceLocation texture;
     private RenderType layer;
     private VertexConsumer vertices;
+    private int packedLight;
 
     void add(int row,NativeImage skin) {
-        int y = row*32;
+        tileX = row%GRID*64;
+        int y = row/GRID*32;
         // Composite the outer layer over the underlying skin once, at load time.
         copy(skin,8,8,40,8,4,y,8,8);
         copy(skin,20,20,20,36,4,y+8,8,12);
@@ -46,6 +50,10 @@ final class PassengerSprites implements AutoCloseable {
         copy(skin,16,8,48,8,52,y,8,8);
         copy(skin,40,52,56,52,54,y+8,4,12);
         copy(skin,24,52,8,52,54,y+20,4,12);
+        if (dynamic!=null) {
+            dynamic.bind();
+            atlas.upload(0,tileX,y,tileX,y,64,32,false,false);
+        }
     }
 
     private void copy(NativeImage skin,int u,int v,int hatU,int hatV,int x,int y,int width,int height) {
@@ -53,7 +61,7 @@ final class PassengerSprites implements AutoCloseable {
             for (int i=0;i<width;i++) {
                 int outer = skin.getPixelRGBA(hatU+i,hatV+j);
                 int color = (outer>>>24)>=128 ? outer : skin.getPixelRGBA(u+i,v+j);
-                atlas.setPixelRGBA(x+i,y+j,color);
+                atlas.setPixelRGBA(tileX+x+i,y+j,color);
             }
         }
     }
@@ -67,12 +75,14 @@ final class PassengerSprites implements AutoCloseable {
                 atlas.fillRect(x+4,20,8,12,0xff473626);
             }
         }
-        texture = Minecraft.getInstance().getTextureManager().register("omiya_crowd",new DynamicTexture(atlas));
+        dynamic = new DynamicTexture(atlas);
+        texture = Minecraft.getInstance().getTextureManager().register("omiya_crowd",dynamic);
         layer = RenderType.entityCutoutNoCull(texture);
     }
 
     void draw(Matrix4f pose,int row,float sit) {
         if (vertices==null) vertices = batch.getBuffer(layer);
+        packedLight=ActorLight.sample(pose);
         // Project the direction to the camera onto the car's floor, preserving its roll and pitch.
         float x = -(pose.m00()*pose.m30()+pose.m01()*pose.m31()+pose.m02()*pose.m32());
         float z = -(pose.m20()*pose.m30()+pose.m21()*pose.m31()+pose.m22()*pose.m32());
@@ -80,23 +90,23 @@ final class PassengerSprites implements AutoCloseable {
         float length = (float)Math.sqrt(x*x+z*z);
         float sin = length>.001f ? x/length : 0;
         float cos = length>.001f ? z/length : 1;
-        float u = view*.25f;
-        float v = (float)row/MAX_SKINS;
+        float u = (row%GRID+view*.25f)/GRID;
+        float v = (float)(row/GRID)/GRID;
         float top = 32*PIXEL-.12f*sit;
         float bottom = 10*PIXEL*sit;
-        float end = v+(top-bottom)/(32*PIXEL*MAX_SKINS);
+        float end = v+(top-bottom)/(32*PIXEL*GRID);
         float dx = 8*PIXEL*cos;
         float dz = -8*PIXEL*sin;
         vertex(pose,-dx,bottom,-dz,u,end);
-        vertex(pose,dx,bottom,dz,u+.25f,end);
-        vertex(pose,dx,top,dz,u+.25f,v);
+        vertex(pose,dx,bottom,dz,u+.25f/GRID,end);
+        vertex(pose,dx,top,dz,u+.25f/GRID,v);
         vertex(pose,-dx,top,-dz,u,v);
     }
 
     private void vertex(Matrix4f pose,float x,float y,float z,float u,float v) {
         // Approximate the shaded faces of the full player model on a single flat quad.
         vertices.addVertex(pose,x,y,z).setColor(0xffb2b2b2).setUv(u,v).setOverlay(OverlayTexture.NO_OVERLAY)
-                .setLight(LightTexture.FULL_BRIGHT).setNormal(0,1,0);
+                .setLight(packedLight).setNormal(0,1,0);
     }
 
     void flush() {

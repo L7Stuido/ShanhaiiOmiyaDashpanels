@@ -70,6 +70,7 @@ public record CrewFrame(UUID body, BlockPos anchor, BlockPos tail, long tick, in
         PlatformPlan.register(event);
         CabinPlan.register(event);
         CrowdFrame.register(event);
+        FiremanFrame.register(event);
         event.registrar("crew_placed_1").optional().playToClient(Placed.TYPE, Placed.CODEC,
                 (packet,ctx) -> ctx.enqueueWork(() -> Placed.receive.accept(packet)));
         event.registrar("crew_1").optional().playToClient(TYPE, CODEC,

@@ -18,12 +18,23 @@ public final class InstrumentState {
     public final double[] values=new double[16];
     public int pulse;
     private String spec="";
+    private int notch;
+
+    public int notch() { return notch; }
+
+    public void setNotch(int requested) {
+        CombinedHandle combined = definition.combined;
+        notch = combined.clamp(requested);
+        values[0] = combined.travel(notch);
+        values[1] = combined.signal(notch, 1) / 15d;
+    }
 
     public void bind(InstrumentPack pack) {
         definition=pack.definition();
         hash=pack.hash();
         spec=pack.spec();
         steps=definition.steps();
+        if (definition.combined != null) setNotch(0);
     }
     public void save(CompoundTag tag) {
         if(hash.isEmpty())return;
@@ -31,6 +42,7 @@ public final class InstrumentState {
         tag.putString(ID,definition.id);
         tag.putString("instrument_spec",spec);
         tag.putInt("instrument_pulse",pulse);
+        if (definition.combined != null) tag.putInt("combined_notch", notch);
         for(int i=0;i<definition.channels.size();i++)tag.putDouble("iw_"+i,values[i]);
     }
     public void load(CompoundTag tag) {
@@ -44,6 +56,11 @@ public final class InstrumentState {
             definition=next;
             steps=next.steps();
             spec=raw;
+            if (definition.combined != null) {
+                pulse = 0;
+                setNotch(tag.getInt("combined_notch"));
+                return;
+            }
             pulse=Math.clamp(tag.getInt("instrument_pulse"),0,200);
             for(int i=0;i<definition.channels.size();i++){
                 double v=tag.getDouble("iw_"+i);

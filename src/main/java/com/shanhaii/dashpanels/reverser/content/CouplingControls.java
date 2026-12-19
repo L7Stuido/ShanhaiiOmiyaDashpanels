@@ -87,6 +87,13 @@ public final class CouplingControls {
         return apply(target, adjusted);
     }
     public static boolean compatible(Module source, Module target) {
+        if (source instanceof Instruments.Control a && a.combined() != null
+                || target instanceof Instruments.Control b && b.combined() != null) {
+            return source instanceof Instruments.Control left && left.combined() != null
+                    && target instanceof Instruments.Control right && right.combined() != null
+                    && Arrays.equals(left.combined().power, right.combined().power)
+                    && Arrays.equals(left.combined().brake, right.combined().brake);
+        }
         // Boolean switches/buttons share a state. Numeric controls keep their own
         // units/detent semantics (a brake notch is not a throttle notch).
         if (source instanceof MNotchControllerModule a && target instanceof MNotchControllerModule b)
@@ -154,8 +161,10 @@ public final class CouplingControls {
         else if (module instanceof MomentarySwitchModule || module instanceof ATSButtonModule) apply(module, false);
         else if (module instanceof KeySwitchModule key && !key.togglable.get()) apply(module, false);
         else if (module instanceof JoystickModule) apply(module, new Stick(0, 0, false));
-        else if (module instanceof Instruments.Control custom)
-            custom.releasePulse();
+        else if (module instanceof Instruments.Control custom) {
+            if (custom.combined() != null && custom.position() > 0) apply(module, 0);
+            else custom.releasePulse();
+        }
         // Generic knobs/levers may represent brakes. Their last position is deliberately retained.
     }
     public static Object invoke(Module module, String method, Object... values) {

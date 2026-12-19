@@ -1,5 +1,6 @@
 package jp.omiyalab.omiyasignals.rail;
 
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -27,6 +28,43 @@ public final class RouteInterlock {
             if (other!=null && !other.equals(turnout.getValue())) return turnout.getKey();
         }
         return null;
+    }
+
+    /**
+     * A manual reception may extend back to the waiting train on the last
+     * interstation block. Only the incoming suffix and the approach prefix
+     * may coincide. The upstream lock remains in force until the tail clears.
+     */
+    static boolean connectsReception(ActiveStationRoute upstream, ActiveStationRoute reception, int approachLength) {
+        if (!"manual".equals(reception.source()) || !"arrival".equals(reception.movement())
+                || !upstream.source().startsWith("run:") || upstream.stationId().equals(reception.stationId())
+                || !("departure".equals(upstream.movement()) || "through".equals(upstream.movement()))
+                || ActiveStationRoute.PHASE_DELAY.equals(upstream.phase())
+                || upstream.terminal() != null || reception.terminal() != null
+                || !upstream.couplingTarget().isEmpty() || !reception.couplingTarget().isEmpty()
+                || reception.occupyingTrainId().isEmpty()
+                || !reception.occupyingTrainId().equals(upstream.occupyingTrainId())) return false;
+
+        var incoming = upstream.pathEdgeIds();
+        var path = reception.pathEdgeIds();
+        if (incoming.size() != upstream.headings().size() || path.size() != reception.headings().size()
+                || approachLength <= 0 || approachLength >= path.size()) return false;
+        int first = incoming.indexOf(path.getFirst());
+        int overlap = incoming.size() - first;
+        if (first < 0 || overlap > approachLength
+                || !incoming.subList(first, incoming.size()).equals(path.subList(0, overlap))
+                || !upstream.headings().subList(first, incoming.size()).equals(reception.headings().subList(0, overlap))
+                || !Collections.disjoint(incoming, path.subList(overlap, path.size()))) return false;
+        return compatibleLocks(upstream, reception);
+    }
+
+    static boolean compatibleLocks(ActiveStationRoute left, ActiveStationRoute right) {
+        for (var lock : left.switches().entrySet()) {
+            String other = right.switches().get(lock.getKey());
+            if (other != null && !other.equals(lock.getValue())) return false;
+        }
+        return Collections.disjoint(left.crossingEdges(), right.pathEdgeIds())
+                && Collections.disjoint(right.crossingEdges(), left.pathEdgeIds());
     }
 
     public static String nextPhase(boolean onApproach, boolean onPath) {

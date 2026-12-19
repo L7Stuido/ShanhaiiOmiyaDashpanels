@@ -52,11 +52,17 @@ public final class CrewService {
         var active = ACTIVE.computeIfAbsent(level, ignored -> new HashMap<>());
         var crowd = CROWDS.computeIfAbsent(level, ignored -> new Crowd());
         crowd.start(level);
+        FiremanFrame.tick(level,controllers);
         Set<UUID> seen = new HashSet<>();
         for (var controller : controllers) {
             boolean automatic = controller.automatic();
-            if (!automatic && (controller.status()!=TrainControlModule.TRANSMITTING || !controller.isTransmitter())) continue;
+            if (controller.status()!=TrainControlModule.TRANSMITTING || !controller.isTransmitter()) continue;
             if (!(CouplingPanels.body(controller) instanceof ServerSubLevel body)) continue;
+            if (crowd.observing(level)) {
+                // A cab running off timetable can still be photographed.
+                var cab = PhysicalTraction.cab(controller);
+                if (cab!=null) crowd.observe(body,controller.getParentPos(),cab.forward);
+            }
             var vehicle = body.getUniqueId();
             var desk = ((ModuleIdentity)(Object)controller).moduleId();
             var crew = active.get(vehicle);
@@ -73,7 +79,7 @@ public final class CrewService {
         crowd.send(level);
     }
 
-    public static void clear() { ACTIVE.clear(); CROWDS.clear(); }
+    public static void clear() { ACTIVE.clear(); CROWDS.clear(); FiremanFrame.clear(); }
 
     private void update(ServerLevel level, ServerSubLevel body, TrainControlModule controller,
                         RailwayOperations.Run run, Crowd crowd) {
@@ -86,9 +92,11 @@ public final class CrewService {
             speed = Sable.HELPER.getVelocity(level,body,controller.getParentPos().getCenter()).length();
         if (manual!=null && (automatic || manual.run!=run || !RailwayOperations.stopped(speed)
                 || run.controller!=null && !manual.controller.equals(run.controller))) manual = null;
-        Direction forward = automatic ? (run.automaticDirection<0 ? cab.forward.getOpposite() : cab.forward)
+        Direction forward = automatic ? automaticDirection(controller,run,cab.forward)
                 : manualDirection(controller,cab.forward);
-        if (facingCab!=null && facingCab!=forward) {
+        boolean changedEnd = facingCab!=null && facingCab!=forward;
+        if (changedEnd) {
+            side = 0;
             // Door and pointing animations belong to the previous operating end.
             rise = open = close = depart = point = board = alight = 0;
             action = null;
@@ -107,7 +115,7 @@ public final class CrewService {
         } else if (manual!=null) {
             stop = manual.observe(level,consist.cars(),speed,now);
         }
-        crowd.train(level,consist.cars(),stop);
+        crowd.train(level,consist.cars(),stop,run,manual);
         var front = consist.head();
         var rear = consist.tail();
         if (front==null && rear==null) return;
@@ -116,7 +124,7 @@ public final class CrewService {
         updateGuard(run,automatic,speed,stop,crowd.managed,now,model);
         if (now%4==0 && automatic && front!=null)
             signal(level,controller,run,now,forward==cab.forward ? 1 : -1);
-        if (now%2!=0) return;
+        if (!changedEnd && now%2!=0) return;
         occupied = 0;
         for (var player : level.players()) {
             var seat = player.getVehicle();
@@ -150,6 +158,22 @@ public final class CrewService {
         }
     }
 
+    private Direction automaticDirection(TrainControlModule controller, RailwayOperations.Run run, Direction cab) {
+        // A short corrective reverse uses the arrival end throughout. A requested
+        // reversal becomes authoritative only after selectDirection succeeds.
+        int sign = run.returnDirection!=0 ? run.returnDirection : run.automaticDirection;
+        if (sign==0 && run.reversalTarget==null) {
+            var actual=PhysicalTraction.reverserSign(controller,PhysicalTraction.cabModules(controller));
+            if (actual!=null) sign=actual;
+        }
+        return confirmedDirection(cab, facingCab, sign);
+    }
+
+    static Direction confirmedDirection(Direction cab, Direction previous, int sign) {
+        if (sign==0 && previous!=null) return previous;
+        return sign<0 ? cab.getOpposite() : cab;
+    }
+
     private Direction manualDirection(TrainControlModule controller, Direction cab) {
         if (manual!=null) return manual.forward;
         var sign = PhysicalTraction.reverserSign(controller,PhysicalTraction.cabModules(controller));
@@ -162,7 +186,6 @@ public final class CrewService {
         if (managed || model==null || model.cab!=null) board = alight = 0;
         var step = manual==null ? run.route.steps().get(run.step) : manual.step;
         var current = manual==null ? run.actionId() : manual.action;
-        boolean approaching = run.distanceKnown && run.remaining>=-.75 && run.remaining<Math.max(7,speed*5);
         boolean atStop = automatic ? run.doorsOpenedAt!=null : manual!=null;
         // Passing the stop marker while still braking is not a departure.
         if (waiting && berthed && !atStop && !RailwayOperations.stopped(speed) && (!automatic || close>0)) {
@@ -170,6 +193,10 @@ public final class CrewService {
             waiting = berthed = false;
             if (alight!=0) board = alight = 0;
         }
+        // A short next leg can already be in the approach envelope while the guard
+        // is looking out. Keep the return timestamps until seated or actually berthed.
+        boolean approaching = approachReady(waiting,berthed,depart,now)
+                && run.distanceKnown && run.remaining>=-.75 && run.remaining<Math.max(7,speed*5);
         if (step.doorSide()!=RailwayOperations.DoorSide.NONE && (atStop || approaching)
                 && (!current.equals(action) || atStop && !waiting)) {
             action = current;
@@ -194,6 +221,10 @@ public final class CrewService {
                 } else if (board!=0 && alight==0 && board<rise) alight = now;
             }
         }
+    }
+
+    static boolean approachReady(boolean waiting, boolean berthed, long depart, long now) {
+        return !(waiting && berthed) && (depart==0 || now-depart>=96);
     }
 
     private void signal(ServerLevel level,TrainControlModule controller,RailwayOperations.Run run,long now,int facing) {

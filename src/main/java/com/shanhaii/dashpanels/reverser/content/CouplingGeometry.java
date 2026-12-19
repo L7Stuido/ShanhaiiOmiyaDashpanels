@@ -1,12 +1,8 @@
 package com.shanhaii.dashpanels.reverser.content;
 
-import moth.boxxed.panels.api.panel.AbstractPanelBlock;
-import moth.boxxed.panels.api.panel.PanelType;
-import net.minecraft.core.Direction;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
-import org.joml.Quaternionf;
 
 /** The same panel, module and user transforms used for rendering, without a client dependency. */
 public final class CouplingGeometry {
@@ -21,8 +17,6 @@ public final class CouplingGeometry {
         return PanelGeometry.model(socket);
     }
 
-    private static float radians(double degrees) { return (float) Math.toRadians(degrees); }
-
     public static Vec3 localPort(CouplingSocketModule socket) {
         return localPort(socket.port(0));
     }
@@ -36,27 +30,22 @@ public final class CouplingGeometry {
     public static Vec3 localLeadEnd(CouplingPort port) { return localPoint(port.module(), LEAD_END.add(port.offset())); }
 
     public static CouplingPort pickPort(CouplingSocketModule socket, net.minecraft.world.entity.player.Player player) {
-        Vec3 eye = player.getEyePosition(), end = eye.add(player.getViewVector(1).scale(player.blockInteractionRange()));
-        var body = CouplingPanels.body(socket);
-        if (body != null) {
-            org.joml.Vector3d e = new org.joml.Vector3d(eye.x, eye.y, eye.z), t = new org.joml.Vector3d(end.x, end.y, end.z);
-            body.logicalPose().transformPositionInverse(e); body.logicalPose().transformPositionInverse(t);
-            eye = new Vec3(e.x, e.y, e.z); end = new Vec3(t.x, t.y, t.z);
-        }
-        Matrix4f inverse = moduleMatrix(socket).invert();
-        Vector3f e = inverse.transformPosition(eye.subtract(Vec3.atLowerCornerOf(socket.getParentPos())).toVector3f());
-        Vector3f t = inverse.transformPosition(end.subtract(Vec3.atLowerCornerOf(socket.getParentPos())).toVector3f());
-        Vec3 start = new Vec3(e.x, e.y, e.z), finish = new Vec3(t.x, t.y, t.z);
-        CouplingPort best = null; double distance = Double.POSITIVE_INFINITY;
+        // Use the same displaced model and per-port depth as the highlight. The plug
+        // stands proud of the face, the empty receptacle does not.
+        var hit = PanelGeometry.serverHit(player, socket);
+        double reach = player.blockInteractionRange();
+        if (hit == null || hit.distanceSquared() > reach * reach) return null;
+        Vec3 eye = player.getEyePosition();
+        Vec3 end = eye.add(player.getLookAngle().scale(Math.sqrt(hit.distanceSquared())));
+        var obstacle = player.level().clip(new net.minecraft.world.level.ClipContext(eye, end,
+                net.minecraft.world.level.ClipContext.Block.OUTLINE,
+                net.minecraft.world.level.ClipContext.Fluid.NONE, player));
+        if (obstacle.getType() == net.minecraft.world.phys.HitResult.Type.BLOCK
+                && !obstacle.getBlockPos().equals(socket.getParentPos())) return null;
         for (var port : socket.ports()) {
-            Vec3 offset = port.offset();
-            var hit = net.minecraft.world.level.block.Block.box(0, 0, 0, 3, 4, 4).move(offset.x, offset.y, offset.z)
-                    .clip(start, finish, net.minecraft.core.BlockPos.ZERO);
-            if (hit != null && hit.getLocation().distanceToSqr(start) < distance) {
-                best = port; distance = hit.getLocation().distanceToSqr(start);
-            }
+            if (socket.portShape(port.index()).bounds().inflate(1e-5).contains(hit.local())) return port;
         }
-        return best;
+        return null;
     }
 
     private static Vec3 localPoint(CouplingSocketModule socket, Vec3 local) {

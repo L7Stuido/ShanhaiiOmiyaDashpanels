@@ -75,6 +75,13 @@ public final class ControlAdapters {
             return;
         }
         if (module instanceof com.shanhaii.omiyadashpanels.instrument.Instruments.Control custom) {
+            var combined = custom.combined();
+            if (combined != null) {
+                int next = now.containsKey("axis") ? combined.axis(value(now, "axis"))
+                        : position(now, old, repeat, custom.position(), -combined.brake.length, combined.power.length, 1);
+                if (next != custom.position()) custom.change(0, next);
+                return;
+            }
             int increment=direction(now);
             if (!repeat && direction(old)==increment) increment=0;
             boolean momentary=custom.instrument().definition.template == com.shanhaii.omiyadashpanels.instrument.Instrument.Template.BUTTON;

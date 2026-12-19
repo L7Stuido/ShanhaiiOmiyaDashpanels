@@ -100,12 +100,16 @@ public final class Instruments {
         }
     }
 
-    public static final class Control extends Body implements IInput, IMultiInput {
+    public static final class Control extends Body implements IInput, IMultiInput, moth.boxxed.panels.api.module.IExternalUpdatable {
         Control(Template t, int x, int y) { super(t, x, y); }
         public boolean lever() { return data.definition.template == Template.LEVER; }
-        public int position() { return (int)Math.round(data.values[0] * (data.steps.length - 1)); }
+        public CombinedHandle combined() { return data.definition.combined; }
+        public int position() {
+            return combined() == null ? (int)Math.round(data.values[0] * (data.steps.length - 1)) : data.notch();
+        }
         @Override public int getAnalog() { return signal(0); }
         private int signal(int i) {
+            if (combined() != null) return combined().signal(position(), i);
             return lever() ? data.steps[(int)Math.round(data.values[i] * (data.steps.length - 1))]
                     : data.values[i] > 0 ? 15 : 0;
         }
@@ -116,6 +120,13 @@ public final class Instruments {
             }
         }
         @Override public InteractionResult onUse(ModuleHitResult hit, Level level, Player player) {
+            if (combined() != null) {
+                if (level.isClientSide && player.isLocalPlayer()) {
+                    var drag = com.shanhaii.dashpanels.reverser.index.ReverserHoldInteractions.COMBINED;
+                    if (!drag.isActive()) drag.startHold(level, player, this);
+                }
+                return InteractionResult.SUCCESS;
+            }
             if (level.isClientSide) return InteractionResult.SUCCESS;
             if (player instanceof net.minecraft.server.level.ServerPlayer server
                     && com.shanhaii.dashpanels.reverser.traction.SteamDrive.input(this,server,player.isShiftKeyDown()?-1:1,true,true))
@@ -140,9 +151,23 @@ public final class Instruments {
             data.pulse=0;
             if (parentBlockEntity!=null) publish();
         }
+        @Override public void update(net.minecraft.server.level.ServerPlayer player, CompoundTag tag,
+                                     HolderLookup.Provider registries) {
+            if (combined() == null || !tag.contains("combined_notch", 3) || parentBlockEntity == null
+                    || !com.shanhaii.dashpanels.reverser.compat.SableDashpanelsAccess.isWithinInteractionRange(player, getParentPos())
+                    || !com.shanhaii.omiyadashpanels.controls.ControlSessions.canOperate(player, this)
+                    || TrainControlNetwork.locked(this)) return;
+            int next = tag.getInt("combined_notch");
+            if (combined().clamp(next) == next) change(0, next);
+        }
         public void change(int channel, int step) {
             var d = data.definition;
-            data.values[channel] = Math.clamp(step / (lever() ? (double)data.steps.length - 1 : 1), 0, 1);
+            if (combined() != null) {
+                if (position() == combined().clamp(step)) return;
+                data.setNotch(step);
+            } else {
+                data.values[channel] = Math.clamp(step / (lever() ? (double)data.steps.length - 1 : 1), 0, 1);
+            }
             if (d.spring || d.template == Template.BUTTON) data.pulse = d.pulseTicks;
             if (parentBlockEntity == null) return;
             var level = parentBlockEntity.getLevel();

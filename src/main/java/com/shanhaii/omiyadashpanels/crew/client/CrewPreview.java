@@ -17,6 +17,7 @@ final class CrewPreview {
     private static final int BOOT = 0xff1a222c, SKIN = 0xffedb693, HAIR = 0xff392c29;
     private static final int WHITE = 0xffeef7f5;
     private UniformMesh uniform;
+    private CrewIdle idle = CrewIdle.STILL;
     private final Matrix4f base;
     private final VertexConsumer vertices;
 
@@ -48,11 +49,12 @@ final class CrewPreview {
     }
 
     static void driver(Matrix4f car, VertexConsumer consumer, Uniforms.Style style,
-                       Vector3f origin, Vector3f throttle, Vector3f valve, float point) {
+                       Vector3f origin, Vector3f throttle, Vector3f valve, float point, CrewIdle idle) {
         var pose = new Matrix4f(car).translate(origin).scale(.88f);
         float unit = .05859375f*.88f;
         var model = new CrewPreview(new Matrix4f(pose).scale(.05859375f).translate(0,10.7f,0),consumer);
-        model.uniform = new UniformMesh(consumer,style.cap);
+        model.uniform = new UniformMesh(consumer,style.cap,ActorLight.sample(pose));
+        model.idle = idle;
         if (throttle != null) model.throttle = throttle.sub(origin).div(unit).sub(0,10.7f,0);
         if (valve != null) model.valve = valve.sub(origin).div(unit).sub(0,10.7f,0);
         model.person(new Pose(0,0,0,0,7,81,false),Role.DRIVER,1,point);
@@ -72,9 +74,10 @@ final class CrewPreview {
         uniform.sleeve(arm,side,3.8f,length+1.3f);
     }
 
-    static void guard(Matrix4f pose, VertexConsumer consumer, Uniforms.Style style, float standing, float press, float lean, float stride) {
+    static void guard(Matrix4f pose, VertexConsumer consumer, Uniforms.Style style, float standing, float press, float lean, float stride, CrewIdle idle) {
         var model = new CrewPreview(new Matrix4f(pose).scale(.05859375f).translate(0,10.7f+1.3f*standing,0),consumer);
-        model.uniform = new UniformMesh(consumer,style.cap);
+        model.uniform = new UniformMesh(consumer,style.cap,ActorLight.sample(pose));
+        model.idle = idle;
         model.press = press;
         model.stride = stride;
         model.standing = standing;
@@ -106,7 +109,7 @@ final class CrewPreview {
             boolean driver = role==Role.DRIVER;
             var style = driver ? outfit.driver() : outfit.conductor();
             layer = UniformMesh.layer(style,driver);
-            view.uniform = new UniformMesh(source.getBuffer(layer),style.cap);
+            view.uniform = new UniformMesh(source.getBuffer(layer),style.cap,net.minecraft.client.renderer.LightTexture.FULL_BRIGHT);
         }
         view.person(pose, role, action, blend);
         source.endBatch(layer);
@@ -147,15 +150,15 @@ final class CrewPreview {
                 box(leg, 0, -11, .25f, 4, 2, 4.5f, BOOT);
             } else uniform.trouser(leg,side);
         }
-        float lean = pose.lean() + (driver && action == 2 ? 10*blend : 0);
+        float lean = pose.lean() + idle.lean() + (driver && action == 2 ? 10*blend : 0);
         Matrix4f body = new Matrix4f(hip).rotateX(rad(lean)).rotateY(rad(turn))
                 .rotateZ(rad(action==4 ? -39*blend : role == Role.CONDUCTOR ? 22*standing : 0));
         if (passenger) {
             box(body, 0, 6, 0, 8, 12, 4, 0xff987253);
             box(body, 0, 1.3f, 0, 8.1f, .9f, 4.1f, BOOT);
         } else uniform.coat(body);
-        Matrix4f head = new Matrix4f(body).translate(0, 12, 0).rotateX(rad(-lean*.8f))
-                .rotateY(rad(action == 1 ? -18*blend : action==4 ? 35*blend : 0));
+        Matrix4f head = new Matrix4f(body).translate(0, 12, 0).rotateX(rad(-lean*.8f+idle.nod()))
+                .rotateY(rad(idle.turn() + (action == 1 ? -18*blend : action==4 ? 35*blend : 0)));
         if (passenger) passengerHead(head);
         else uniform.head(head);
         for (int side : new int[]{-1, 1}) {
@@ -168,6 +171,7 @@ final class CrewPreview {
             if (walking) angle = side*blend*18;
             if (action == 1 && side == -1 && !passenger) angle += (driver ? 43 : 48) * blend;
             if (action == 2 && driver) angle += 18 * blend;
+            angle += side<0 ? idle.left() : idle.right();
             angle *= 1-standing;
             if (action==4) angle += side*stride*21+(side<0?press*62:0);
             float size = pose.slim() ? 3 : 4;

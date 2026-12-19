@@ -23,6 +23,7 @@ public final class Instrument {
     public Template template=Template.GAUGE;
     public int width=2, height=2;
     public float depth=0.8f, scale=1, x=0, y=0, z=0, pitch=-90, yaw=0, roll=0;
+    public CombinedHandle combined;
     public int pulseTicks=4;
     public boolean spring=false, showUnit=true;
     public String outputs="0,3,6,9,12,15", sound="minecraft:block.lever.click", loopSound="", text="";
@@ -76,6 +77,11 @@ public final class Instrument {
         require(pulseTicks>=1 && pulseTicks<=200 && textSize>0 && textSize<=64,"脉冲或文字大小无效");
         for (String s:List.of(sound,loopSound))
             require(s.isBlank() || s.matches("[a-z0-9_.-]+:[a-z0-9_./-]+"),"声音事件 ID 无效");
+        if (combined != null) {
+            require(template == Template.LEVER && !spring && channels.size() == 2,
+                    "联合手柄需要非回弹 LEVER 和动力、制动两路输出");
+            combined.validate();
+        }
         int[] steps=steps();
         require(steps.length>=2 && steps.length<=64 && Arrays.stream(steps).allMatch(i->i>=0 && i<=15),"档位需为 2–64 个 0–15 整数");
         Set<String> names=new HashSet<>();

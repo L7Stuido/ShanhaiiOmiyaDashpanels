@@ -37,6 +37,68 @@ final class PassengerPalette {
         return warm>=7 || warm>=3 && vivid<12 && brightClothing<48;
     }
 
+    // Community uploads include empty templates, isolated limbs, masks and fluorescent costumes.
+    static boolean commuter(IntBinaryOperator pixel) {
+        int skin = 0, vivid = 0, eyes = 0, mask = 0, orange = 0;
+        int[] cheeks = new int[32];
+        for (int y=8;y<16;y++) {
+            for (int x=8;x<16;x++) {
+                int c = composite(pixel,x,y,32,0);
+                if (saturated(c)) vivid++;
+                int red = c & 255;
+                if (y>=12 && complexion(c)) {
+                    cheeks[skin++] = c;
+                    if (red-(c>>>16 & 255)>90) orange++;
+                }
+                if (y>=12 && Math.max(c>>>8 & 255,c>>>16 & 255)>red+32) mask++;
+                if (y>=11 && y<=13 && !complexion(c)) eyes++;
+            }
+        }
+        if (skin<12 || vivid>7 || eyes<2 || mask>=3 || orange>12) return false;
+        // A continuous face-coloured pelt extending down a leg is common on animal skins.
+        int fur = 0;
+        for (int y=20;y<32;y++) {
+            for (int x=4;x<8;x++) {
+                int leg = composite(pixel,x,y,0,16);
+                for (int i=0;i<skin;i++) {
+                    if (sameColor(leg,cheeks[i])) {
+                        fur++;
+                        break;
+                    }
+                }
+            }
+        }
+        if (fur>=43) return false;
+        int bright = 0, covered = 0;
+        for (int y=20;y<32;y++) {
+            for (int x=20;x<28;x++) {
+                int c = composite(pixel,x,y,0,16);
+                if ((c>>>24)>=128) covered++;
+                if (saturated(c)) bright++;
+            }
+        }
+        if (covered<92 || bright>26) return false;
+        return limb(pixel,44,20,0,16) && limb(pixel,36,52,16,0)
+                && limb(pixel,4,20,0,16) && limb(pixel,20,52,-16,0);
+    }
+
+    private static boolean sameColor(int a, int b) {
+        return Math.abs((a & 255)-(b & 255))<24 && Math.abs((a>>>8 & 255)-(b>>>8 & 255))<24
+                && Math.abs((a>>>16 & 255)-(b>>>16 & 255))<24;
+    }
+
+    private static boolean limb(IntBinaryOperator pixel, int u, int v, int du, int dv) {
+        int covered = 0, vivid = 0;
+        for (int y=v;y<v+12;y++) {
+            for (int x=u;x<u+3;x++) {
+                int c = composite(pixel,x,y,du,dv);
+                if ((c>>>24)>=128) covered++;
+                if (saturated(c)) vivid++;
+            }
+        }
+        return covered>=33 && vivid<18;
+    }
+
     private static int composite(IntBinaryOperator pixel, int x, int y, int du, int dv) {
         int outer = pixel.applyAsInt(x+du,y+dv);
         return (outer>>>24)>=128 ? outer : pixel.applyAsInt(x,y);

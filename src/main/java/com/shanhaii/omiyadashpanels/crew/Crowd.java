@@ -1,7 +1,9 @@
 package com.shanhaii.omiyadashpanels.crew;
 
 import com.shanhaii.omiyadashpanels.operations.RailwayOperations;
+import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.network.PacketDistributor;
@@ -16,6 +18,7 @@ final class Crowd {
     private final Map<Car,CarPassengers> cars = new HashMap<>();
     private final List<Group> visible = new ArrayList<>();
     private final Set<UUID> watching = new HashSet<>();
+    private final List<PlatformPhotography> targets = new ArrayList<>();
     private final List<Platform> active = new ArrayList<>();
     private boolean configured;
     boolean managed;
@@ -27,6 +30,7 @@ final class Crowd {
         var platforms = book.platforms;
         configured = !platforms.isEmpty();
         visible.clear();
+        targets.clear();
         active.clear();
         if (!configured) {
             cars.clear();
@@ -44,21 +48,62 @@ final class Crowd {
                     level.players().stream().noneMatch(player -> player.distanceToSqr(platform.origin.getCenter())<192*192)) continue;
             int total=schedule.totals.getOrDefault(platform.station,TrafficSchedule.INHERIT).get(hour);
             double rate=TrafficSchedule.share(total,schedule.weight(platform,hour),sums.getOrDefault(platform.station,0));
+            platform.timetable(schedule,hour);
             platform.tick(level,rate);
             active.add(platform);
         }
     }
 
-    void train(ServerLevel level, List<CrewConsist.Car> models, Boarding stop) {
+    boolean observing(ServerLevel level) {
+        return level.getGameTime()%STEP==0 && !active.isEmpty();
+    }
+
+    void observe(ServerSubLevel body, BlockPos anchor, Direction axis) {
+        if (active.isEmpty() || axis==null) return;
+        var direction = new org.joml.Vector3d(axis.getStepX(),0,axis.getStepZ());
+        body.logicalPose().transformNormal(direction);
+        double length = Math.hypot(direction.x,direction.z);
+        if (length<.01) return;
+        var center = body.logicalPose().transformPosition(anchor.getCenter());
+        targets.add(new PlatformPhotography(center,direction.x/length,direction.z/length));
+    }
+
+    void train(ServerLevel level, List<CrewConsist.Car> models, Boarding stop, RailwayOperations.Run run, ManualStop manual) {
         long now = level.getGameTime();
         if (!configured || now%STEP!=0) return;
+        boolean stage = stop==null && manual==null && Boarding.approaching(run);
+        var action = stage ? run.actionId() : null;
+        // During opening, retain the approach queue until a real crossing can be offered.
+        if (stop==null && !run.paused && run.doorsClosingAt==null && !run.platformObstruction
+                && (manual!=null && manual.opening || run.doorsOpenedAt!=null)) {
+            var step = manual==null ? run.route.steps().get(run.step) : manual.step;
+            var opening = manual==null ? run.actionId() : manual.action;
+            for (var platform:active) if (platform.station.equals(step.stationId())) platform.berthed(opening);
+        }
+        CrewConsist.Car front = null, rear = null;
+        if (stop!=null && !models.isEmpty()) {
+            var first = models.getFirst();
+            var axis = new org.joml.Vector3d(first.travel().getStepX(),0,first.travel().getStepZ());
+            first.body().logicalPose().transformNormal(axis);
+            double min = Double.POSITIVE_INFINITY, max = Double.NEGATIVE_INFINITY;
+            for (var entry : models) {
+                if (entry.model().places.isEmpty() || entry.model().doors.isEmpty() || entry.body().isRemoved()) continue;
+                var center = entry.center();
+                double distance = axis.dot(center.x,center.y,center.z);
+                if (distance<min) { min=distance; rear=entry; }
+                if (distance>max) { max=distance; front=entry; }
+            }
+        }
         for (var entry : models) {
             var car = entry.model();
+            if (!entry.body().isRemoved()) observe(entry.body(),car.anchor(),entry.travel());
             if (car.places.isEmpty() || car.doors.isEmpty() || entry.body().isRemoved()) continue;
             var body = entry.body();
             var key = new Car(body.getUniqueId(),car.anchor());
             var manifest = cars.computeIfAbsent(key,k -> new CarPassengers());
-            manifest.update(level,body,car,stop,active,entry.travel(),now);
+            if (stage) manifest.approach(level,body,car,active,entry.travel(),run.route.steps().get(run.step),
+                    action,Math.max(0,run.remaining));
+            manifest.update(level,body,car,stop,active,entry.travel(),now,entry==front,entry==rear);
             var group = new ArrayList<CrowdFrame.Person>();
             manifest.append(group);
             if (!group.isEmpty()) visible.add(new Group(body.logicalPose().transformPosition(car.anchor().getCenter()),group));
@@ -70,12 +115,11 @@ final class Crowd {
         if (now%STEP!=0 || !configured && watching.isEmpty()) return;
         cars.values().removeIf(car -> car.stale(now));
         for (var platform : active) {
+            platform.photography(level,targets);
             platform.assignDoors(level);
             var origin = Vec3.atLowerCornerOf(platform.origin);
             var people = new ArrayList<CrowdFrame.Person>();
-            for (var w : platform.people) {
-                people.add(new CrowdFrame.Person(w.id,platform.origin,w.position.subtract(origin),w.yaw,0,false));
-            }
+            platform.snapshot(now,people);
             if (!people.isEmpty()) visible.add(new Group(origin,people));
         }
         watching.removeIf(id -> level.getPlayerByUUID(id)==null);

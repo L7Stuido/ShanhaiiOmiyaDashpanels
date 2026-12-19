@@ -55,7 +55,7 @@ final class ManualStop {
         }
         if (progress!=previous) opening = progress>previous;
         previous = progress;
-        boolean clear = progress>=.995 && speed<.1 && !run.paused && !run.platformObstruction
+        boolean clear = progress>=.995 && Math.abs(speed)<.05/3.6 && !run.paused && !run.platformObstruction
                 && !"EMERGENCY".equals(run.state) && !"FAULT".equals(run.state) && platformClear(level,now);
         var ops = RailwayOperations.get(level.getServer());
         return boarding(now,clear,ops.seconds(),ops.clockRate());

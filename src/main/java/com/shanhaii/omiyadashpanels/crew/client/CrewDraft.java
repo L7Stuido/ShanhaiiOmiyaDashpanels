@@ -5,6 +5,7 @@ import com.shanhaii.omiyadashpanels.crew.CabinPlan;
 import com.shanhaii.omiyadashpanels.crew.CabinDuty;
 import com.shanhaii.omiyadashpanels.crew.Uniforms;
 import com.google.gson.Gson;
+import com.shanhaii.omiyadashpanels.crew.PlatformPlan;
 import com.google.gson.GsonBuilder;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
@@ -55,11 +56,13 @@ record CrewDraft(int format, List<Pose> poses, List<Mark> marks, Flow flow, int 
         return new Pose(0, 0, 0, 0, role == Role.DRIVER ? 6 : 0, 81, role == Role.CONDUCTOR);
     }
 
-    record Flow(int perMinute, int capacity, int alighting, int speedTenths, Integer morning, Integer evening) {
+    record Flow(int perMinute, int capacity, int alighting, int speedTenths, Integer morning, Integer evening, Integer photographers) {
         Flow(int rate, int capacity, int share, int speed) {
-            this(rate,capacity,share,speed,null,null);
+            this(rate,capacity,share,speed,null,null,10);
         }
         Flow {
+            if (photographers==null) photographers=10;
+            check(photographers,0,100);
             check(perMinute, 0, 120);
             check(capacity, 1, 500);
             check(alighting, 0, 100);
@@ -69,12 +72,16 @@ record CrewDraft(int format, List<Pose> poses, List<Mark> marks, Flow flow, int 
         }
     }
 
-    record Mark(Tool tool, int x, int z, int endX, int endZ, int offsetX, int offsetZ) {
+    record Mark(Tool tool, int x, int z, int endX, int endZ, int offsetX, int offsetZ, Integer yaw) {
+        Mark(Tool tool, int x, int z, int endX, int endZ, int offsetX, int offsetZ) {
+            this(tool,x,z,endX,endZ,offsetX,offsetZ,null);
+        }
         Mark(Tool tool, int x, int z, int endX, int endZ) {
             this(tool, x, z, endX, endZ, 0, 0);
         }
         Mark {
             Objects.requireNonNull(tool);
+            if (yaw!=null) check(yaw,-180,180);
             if (tool==Tool.QUEUE) tool=Tool.WALK;
             check(x, -512, 512);
             check(z, -512, 512);
@@ -133,7 +140,7 @@ record CrewDraft(int format, List<Pose> poses, List<Mark> marks, Flow flow, int 
 
     private List<CabinPlan.Point> points(Tool type) {
         return marks.stream().filter(m -> m.tool()==type)
-                .map(m -> new CabinPlan.Point(m.x()*16+m.offsetX(),m.z()*16+m.offsetZ())).toList();
+                .map(m -> new CabinPlan.Point(m.x()*16+m.offsetX(),m.z()*16+m.offsetZ(),m.yaw())).toList();
     }
 
     CabinPlan cabin() {
@@ -146,7 +153,7 @@ record CrewDraft(int format, List<Pose> poses, List<Mark> marks, Flow flow, int 
     private static Mark pointMark(Tool tool,CabinPlan.Point point) {
         int x=Math.floorDiv(point.x()+8,16);
         int z=Math.floorDiv(point.z()+8,16);
-        return new Mark(tool,x,z,x,z,point.x()-x*16,point.z()-z*16);
+        return new Mark(tool,x,z,x,z,point.x()-x*16,point.z()-z*16,point.yaw());
     }
 
     CrewDraft detected(CabinPlan.Detection scan) {
@@ -192,6 +199,22 @@ record CrewDraft(int format, List<Pose> poses, List<Mark> marks, Flow flow, int 
         var flow = editor==null ? defaults.flow : new Flow(defaults.flow.perMinute,defaults.flow.capacity,
                 defaults.flow.alighting,editor.speed());
         return new CrewDraft(FORMAT,editor==null ? defaults.poses : editor.poses(),marks,flow,plan.floor(),plan.uniforms(),plan.cab());
+    }
+
+    PlatformPlan platform() {
+        var areas=marks.stream().filter(m->m.tool.area()).map(m->new PlatformPlan.Area(
+                PlatformPlan.Kind.valueOf(m.tool.name()),m.x,m.z,m.endX,m.endZ)).toList();
+        return new PlatformPlan(floorOffset,flow.perMinute,flow.capacity,
+                flow.alighting,flow.speedTenths,flow.morning==null ? flow.perMinute : flow.morning,
+                flow.evening==null ? flow.perMinute : flow.evening,areas,flow.photographers);
+    }
+
+    CrewDraft withPlatform(PlatformPlan plan) {
+        var next=new ArrayList<Mark>();
+        for (var mark:marks) if (!mark.tool.area()) next.add(mark);
+        for (var a:plan.areas()) next.add(new Mark(Tool.valueOf(a.kind().name()),a.x(),a.z(),a.endX(),a.endZ()));
+        return markers(next).floor(plan.floor()).traffic(new Flow(plan.rate(),plan.capacity(),plan.alighting(),
+                plan.speed(),plan.morning(),plan.evening(),plan.photographers()));
     }
 
     static Path location(Minecraft mc, BlockPos anchor) {

@@ -34,8 +34,19 @@ final class ModelSeats {
             return side!=0 && (requested==DoorSide.BOTH || requested==(side>0 ? DoorSide.LEFT : DoorSide.RIGHT));
         }
     }
-    record Place(int seat, Vec3 point, Vec3 entrance) {
+    record Place(int seat, Vec3 point, Vec3 entrance, float yaw) {
         boolean standing() { return seat<0; }
+    }
+
+    static float seatYaw(Integer degrees, Vec3 cushion, Vec3 entrance, boolean alongZ) {
+        // The player mesh faces +Z. JOML rotates +Z towards +X, opposite to Minecraft yaw.
+        if (degrees!=null) return (float)Math.toRadians(-degrees);
+        double x=entrance.x-cushion.x, z=entrance.z-cushion.z;
+        if (x*x+z*z < 1.0/256) {
+            x=alongZ ? Math.copySign(1,.5-cushion.x) : 0;
+            z=alongZ ? 0 : Math.copySign(1,.5-cushion.z);
+        }
+        return (float)Math.atan2(x,z);
     }
 
     private final BlockPos anchor;
@@ -47,6 +58,16 @@ final class ModelSeats {
         return paths.computeIfAbsent(new Journey(door,place),key->walk.route(waypoints));
     }
     final List<Door> doors = new ArrayList<>();
+    private List<DoorLanes> openings;
+    private Direction.Axis laneAxis;
+
+    List<DoorLanes> openings(Direction travel) {
+        if (laneAxis!=travel.getAxis()) {
+            laneAxis=travel.getAxis();
+            openings=DoorLanes.layout(doors,travel);
+        }
+        return openings;
+    }
     final List<Place> places = new ArrayList<>();
     final List<Vec3> seats;
     final List<Vec3> aisle;
@@ -72,7 +93,7 @@ final class ModelSeats {
             walk=geometry.marked ? new CabinWalk(level,anchor,plan.floor()) : null;
             aisle=plan.aisle().stream().map(plan::at).toList();
             matchDoors(geometry);
-            matchPlaces();
+            matchPlaces(geometry.alongZ);
             if (cab!=null) places.removeIf(place -> !place.standing() && isCabSeat(seats.get(place.seat)));
         }
     }
@@ -98,12 +119,12 @@ final class ModelSeats {
         }
         for (int i=0; i<seats.size(); i++) {
             var at = seats.get(i).add(0,-.506875,0);
-            places.add(new Place(i,at,at));
+            places.add(new Place(i,at,at,seatYaw(null,at,at,geometry.alongZ)));
         }
         for (double z : new double[]{-6.75,7.65}) {
             for (int side : new int[]{-1,1}) {
                 var point = center.relative(forward,z).relative(forward.getCounterClockWise(),side*.85);
-                places.add(new Place(-1,point,point));
+                places.add(new Place(-1,point,point,0));
             }
         }
     }
@@ -130,7 +151,7 @@ final class ModelSeats {
         }
     }
 
-    private void matchPlaces() {
+    private void matchPlaces(boolean alongZ) {
         var used = new BitSet();
         for (var mark : plan.seats()) {
             Vec3 entry = plan.at(mark);
@@ -147,7 +168,8 @@ final class ModelSeats {
             }
             if (index<0) throw new IllegalArgumentException("座位入口附近没有可匹配的工坊座位");
             used.set(index);
-            places.add(new Place(index,seats.get(index).add(0,-.506875,0),entry));
+            Vec3 cushion=seats.get(index);
+            places.add(new Place(index,cushion.add(0,-.506875,0),entry,seatYaw(mark.yaw(),cushion,entry,alongZ)));
         }
         for (var mark : plan.stands()) {
             var at = plan.at(mark);
@@ -156,7 +178,7 @@ final class ModelSeats {
                 throw new IllegalArgumentException("站立点与门口或其他乘位过近");
             if (walk!=null && !walk.clear(at))
                 throw new IllegalArgumentException("站立点缺少实体地面或净空，请检查高度");
-            places.add(new Place(-1,at,at));
+            places.add(new Place(-1,at,at,0));
         }
     }
 

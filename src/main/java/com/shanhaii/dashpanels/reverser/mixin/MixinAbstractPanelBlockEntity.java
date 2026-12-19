@@ -3,6 +3,8 @@ package com.shanhaii.dashpanels.reverser.mixin;
 import com.shanhaii.dashpanels.reverser.compat.SableDashpanelsAccess;
 import com.shanhaii.omiyadashpanels.controls.ControlSessions;
 import com.shanhaii.dashpanels.reverser.content.KeyedReverserModule;
+import com.shanhaii.dashpanels.reverser.content.CouplingSocketModule;
+import com.shanhaii.dashpanels.reverser.content.PanelGeometry;
 import com.shanhaii.dashpanels.reverser.content.MultiValveModule;
 import com.shanhaii.dashpanels.reverser.content.SingleValveModule;
 import com.shanhaii.dashpanels.reverser.index.ReverserItems;
@@ -69,6 +71,14 @@ public abstract class MixinAbstractPanelBlockEntity implements com.shanhaii.dash
     private void shanhaii$tryKeyedModules(ItemStack stack, BlockState state, Level level, BlockPos pos,
                                           Player player, BlockHitResult hitResult,
                                           CallbackInfoReturnable<ItemInteractionResult> cir) {
+        if (player instanceof net.minecraft.server.level.ServerPlayer server
+                && (stack.is(ReverserItems.COUPLING_CABLE.get()) || stack.is(ReverserItems.COUPLING_PLUG.get()))) {
+            var socket = sorr$aimedSocket(server);
+            if (socket != null) {
+                cir.setReturnValue(socket.onItemUse(new ModuleHitResult(Vec3.ZERO), stack, level, player));
+                return;
+            }
+        }
         if (level.isClientSide() && moth.boxxed.panels.api.module.ModuleType.isRegisteredModule(stack.getItem())) {
             cir.setReturnValue(moth.boxxed.panels.api.module.PlacementManager.tryPlaceModule()
                     ? ItemInteractionResult.SUCCESS : ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION);
@@ -133,6 +143,13 @@ public abstract class MixinAbstractPanelBlockEntity implements com.shanhaii.dash
     private void shanhaii$tryKeyedExtraction(BlockState state, Level level, BlockPos pos, Player player,
                                               BlockHitResult hitResult,
                                               CallbackInfoReturnable<InteractionResult> cir) {
+        if (player instanceof net.minecraft.server.level.ServerPlayer server && player.getMainHandItem().isEmpty()) {
+            var socket = sorr$aimedSocket(server);
+            if (socket != null) {
+                cir.setReturnValue(socket.onUse(new ModuleHitResult(Vec3.ZERO), level, player));
+                return;
+            }
+        }
         if (!level.isClientSide() && player != null && couplingLocked(player, player.isShiftKeyDown())) {
             cir.setReturnValue(InteractionResult.FAIL); return;
         }
@@ -178,6 +195,26 @@ public abstract class MixinAbstractPanelBlockEntity implements com.shanhaii.dash
         var result = module.onUse(hit, level, player);
         if (result.consumesAction()) ControlSessions.mouseFeedback(server, module, before);
         return result;
+    }
+
+    // The selection packet can lag behind the first right click, particularly
+    // at the edge of a Sable plot. Reconstruct the nearest actual module.
+    @org.spongepowered.asm.mixin.Unique
+    private CouplingSocketModule sorr$aimedSocket(net.minecraft.server.level.ServerPlayer server) {
+        var panel = (AbstractPanelBlockEntity) (Object) this;
+        if (panel.getModules().values().stream().noneMatch(CouplingSocketModule.class::isInstance)) return null;
+        Module nearest = null;
+        double distance = Double.POSITIVE_INFINITY;
+        for (var module : panel.getModules().values()) {
+            var hit = PanelGeometry.serverHit(server, module);
+            if (hit != null && hit.distanceSquared() < distance) {
+                nearest = module;
+                distance = hit.distanceSquared();
+            }
+        }
+        // Exterior sockets can share a cab-bound panel with the desk. Socket
+        // use validates reach, build permission and plug ownership independently.
+        return nearest instanceof CouplingSocketModule socket ? socket : null;
     }
 
     private boolean couplingLocked(Player player, boolean keyInteraction) {

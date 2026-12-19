@@ -9,6 +9,8 @@ import jp.omiyalab.omiyasignals.SignalRuntimeAccess;
 import jp.omiyalab.omiyasignals.data.DispatchSavedData;
 import jp.omiyalab.omiyasignals.model.StationTrack;
 import jp.omiyalab.omiyasignals.rail.StationRouteService;
+import com.shanhaii.omiyadashpanels.instrument.CombinedHandle;
+import com.shanhaii.omiyadashpanels.instrument.Instruments;
 import moth.boxxed.panels.api.module.Module;
 import moth.boxxed.panels.api.panel.AbstractPanelBlock;
 import net.minecraft.server.level.ServerLevel;
@@ -101,11 +103,11 @@ public final class AutomaticDriving {
         var controllers=CouplingPanels.loaded(level).stream().flatMap(p->p.getModules().values().stream()).filter(m->m instanceof TrainControlModule).map(m->(TrainControlModule)m).toList();
         for(var controller:controllers) {
             // Physical automatic mode owns the consist even while waiting for a
-            // timetable.  A neutral direct frame prevents a stale brake/throttle
-            // handle from regaining authority during the handoff to automation.
+            // timetable. Hold a vacated cab until a validated service supplies
+            // its own direct command in this tick. Never reuse manual inputs.
             if(controller.automatic()&&controller.traction().full()
                     &&controller.status()!=TrainControlModule.ISOLATED&&!controller.isolateRequested())
-                direct(controller,0,0,0);
+                direct(controller,0,controller.driverReleased ? 1 : 0,0);
             var view=TrainControlNetwork.view(level,controller);if(view==null)continue;
             if(controller.status()!=TrainControlModule.ISOLATED && !controller.atsOutput.get().isBlank()) {
                 var leadDesk = view.transmitter();
@@ -236,7 +238,7 @@ public final class AutomaticDriving {
             boolean directMode=controller.traction().full();
             if(controller.status()!=TrainControlModule.TRANSMITTING||!controller.isTransmitter()) {
                 if(run.controller==null && (!controller.isTransmitter() || view.transmitter()!=null && view.transmitter()!=controller))continue;
-                if(directMode)direct(controller,0,0,0);else stop(throttle,brake);
+                if(directMode)direct(controller,0,controller.driverReleased ? 1 : 0,0);else stop(throttle,brake);
                 AutomaticCoupling.hold(level,ops,run);state(ops,run,"BLOCKED","总控发射权未独占");continue;
             }
             if(!directMode && (!tractionType(throttle)||!isBrake(brake)||!isReverser(reverser)||!CouplingControls.ready(throttle)||!CouplingControls.ready(brake)||!CouplingControls.ready(reverser))) {
@@ -359,6 +361,8 @@ public final class AutomaticDriving {
             state(ops,run,"FAULT","换向器拒绝换向");
             return false;
         }
+        run.automaticDirection=target;
+        ops.setDirty();
         return true;
     }
 
@@ -492,6 +496,11 @@ public final class AutomaticDriving {
             if(run.platformObstruction || run.doorsOpenedAt!=null && run.state.equals("BLOCKED"))return;
             if(++planningStep>=run.route.steps().size())return;
         }
+        // Route requests must cover the signal stopping horizon measured
+        // from the leading end, even with the master desk in the last car.
+        var curve=brakingCurve(level,controller,position,directMode,observed);
+        double nose=leadingExtent(level,controller,position);
+        double approachHorizon=curve.signalHorizon(Math.abs(position.speed()))+nose;
         List<com.simibubi.create.content.trains.graph.TrackEdge> planned;
         try {
             boolean atEndOfLeg=planningStep==run.step && returnRoute!=null && returnRoute.meters()>=0
@@ -506,7 +515,7 @@ public final class AutomaticDriving {
             var couplingEnd=operation.action()==RailwayOperations.Action.ATTACH?VehicleEnds.resolve(level,operation.targetEndId()):null;
             var targetSample=couplingEnd==null?null:jp.omiyalab.omiyasignals.compat.PhysicalSignalBridge.sample(level,couplingEnd.port().module().getParentPos());
             ROUTES.lineAutomatic(signals,position.graph(),planned,run,level.getGameTime(),train==null?"":train,
-                    Math.max(120,position.speed()*position.speed()/(2*controller.serviceDeceleration.get())+45),position.position(),
+                    approachHorizon,position.position(),
                     targetSample==null?null:targetSample.trainId(),operation);
             if(berthed)return;
         } catch (StationRouteService.RouteBlocked conflict) {
@@ -640,7 +649,6 @@ public final class AutomaticDriving {
         if(signal!=null && signal.coupling())limit=Math.min(limit,SignalRuntimeAccess.TrainSignal.COUPLING_KMH/3.6);
         else if(signalPower>=4)limit=Math.min(limit,25/3.6);else if(signalPower>=3)limit=Math.min(limit,45/3.6);
         double maxBrake=controller.serviceDeceleration.get();
-        var curve=brakingCurve(level,controller,position,directMode,observed);
         boolean passPoint=step.action()==RailwayOperations.Action.PASS;
         double target=passPoint?limit:Math.min(limit,curve.ceiling(distance,speed,0));
         double brakeDistance=distance, endSpeed=passPoint?limit:0;
@@ -663,7 +671,6 @@ public final class AutomaticDriving {
         }
         // Signal grades cover only two sections, which can be much shorter than
         // the stopping distance. Plan to the first denied entrance on this leg.
-        double nose = authority == null ? 0 : leadingExtent(level, controller, position);
         var stop = authority == null || distances.isEmpty() ? null :
                 SignalRuntimeAccess.provider().firstStopAhead(authority, planned, position.position(),
                         Math.min(distances.getLast(), curve.signalHorizon(speed)) + nose);
@@ -1021,7 +1028,7 @@ public final class AutomaticDriving {
                 :SignalRuntimeAccess.provider().diagnose(sample);
         state(ops,run,"BLOCKED",problem.message(),new RailwayOperations.Issue(problem.vehicle()?"车辆":"信号",problem.edge(),"",problem.section(),"","",problem.missingSignalBypassAvailable()));
     }
-    private static boolean tractionType(Module m){return m instanceof ThrottleModule||m instanceof ElectricControllerModule||m instanceof MNotchControllerModule n&&n.isThrottle();}
+    private static boolean tractionType(Module m){return CombinedHandle.matches(m)||m instanceof ThrottleModule||m instanceof ElectricControllerModule||m instanceof MNotchControllerModule n&&n.isThrottle();}
     private static boolean isReverser(Module module){return module instanceof KeyedReverserModule||module instanceof ReverserControllerModule;}
     private static int reverserSign(Module module){
         if(module instanceof KeyedReverserModule keyed)return Integer.signum(keyed.getPosition());
@@ -1033,8 +1040,10 @@ public final class AutomaticDriving {
         if(module instanceof ReverserControllerModule)return CouplingControls.command(module,direction>0);
         return false;
     }
-    public static boolean isBrake(Module m){return m instanceof MultiValveModule||m instanceof SingleValveModule||m instanceof MNotchControllerModule n&&!n.isThrottle();}
-    private static int maxThrottle(Module m){return m instanceof MNotchControllerModule n?n.getMaxPosition():m instanceof ElectricControllerModule?ElectricControllerModule.MAX_POSITION:ThrottleModule.MAX_POSITION;}
+    public static boolean isBrake(Module m){return CombinedHandle.matches(m)||m instanceof MultiValveModule||m instanceof SingleValveModule||m instanceof MNotchControllerModule n&&!n.isThrottle();}
+    private static int maxThrottle(Module m){
+        if (m instanceof Instruments.Control lever && lever.combined() != null) return lever.combined().power.length;
+        return m instanceof MNotchControllerModule n?n.getMaxPosition():m instanceof ElectricControllerModule?ElectricControllerModule.MAX_POSITION:ThrottleModule.MAX_POSITION;}
     private static boolean auxiliaryReady(TrainControlModule c){
         var body=CouplingPanels.body(c);
         if(!c.traction().enabled()||body==null)return true;
@@ -1086,6 +1095,10 @@ public final class AutomaticDriving {
     }
     private static void commandBrake(Module m,double demand,boolean emergency) {
         if(m==null)return;
+        if (m instanceof Instruments.Control lever && lever.combined() != null) {
+            CouplingControls.command(m, lever.combined().brakeCommand(demand, emergency));
+            return;
+        }
         int notch=m instanceof MultiValveModule?(emergency?0:demand>0?1:4):m instanceof SingleValveModule?(emergency?0:demand>0?1:3):emergency?0:demand>0?8-(int)Math.clamp(Math.ceil(demand*7),1,7):8;
         CouplingControls.command(m,notch);
     }

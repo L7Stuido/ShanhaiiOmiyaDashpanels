@@ -254,7 +254,10 @@ public final class SimurailTractionBackend {
             double brakeDemand=directMode?direct.brakeDemand():0;
             boolean separated = receiverBrake(body);
             if (separated) error = "重联失联 · 制动保持";
-            if (separated || holdConflict || c.driverReleased || !directMode && c.confirmDirection || steam && c.steam.unattended()) {
+            // A direct frame is rebuilt every tick by Signals. Once it goes
+            // away, only a new driver session can restore manual authority.
+            boolean manualHold = !directMode && (inputController.driverReleased || c.confirmDirection);
+            if (separated || holdConflict || manualHold || steam && c.steam.unattended()) {
                 request = 0;
                 direction = 0;
                 brakeDemand = 1;

@@ -471,18 +471,19 @@ public class StationRouteService {
             plan.switches(), plan.pathEdgeIds(), plan.pathSections(), plan.lockedSections(),
             plan.overlapSections(), tick, 0, allowedTrain == null ? waitingTrain : allowedTrain, plan.crossingEdges(),targetTrain,plan.headings(),origin,terminal,movement
         );
-        ActiveStationRoute conflict = data.activeStationRoutes().values().stream()
-                .filter(r -> !(r.source().equals(source) && source.startsWith("run:") && r.occupyingTrainId().equals(allowedTrain) && !r.phase().equals("delay")
-                        && r.switches().entrySet().stream().noneMatch(lock -> active.switches().containsKey(lock.getKey())
-                                && !active.switches().get(lock.getKey()).equals(lock.getValue()))
-                        && Collections.disjoint(r.crossingEdges(),active.pathEdgeIds())
-                        && Collections.disjoint(active.crossingEdges(),r.pathEdgeIds())))
-                .filter(r -> RouteInterlock.conflicts(r,active)).findFirst().orElse(null);
-        if (conflict != null) {
-            String location=RouteInterlock.conflictLocation(active,conflict);
-            boolean turnout=active.switches().containsKey(location);
-            throw new RouteBlocked(turnout?"另一条已开放进路要求同一道岔处于不同方向":"另一条已开放进路占用了相同或交叉轨段",
-                    turnout?"":location,turnout?location:"",stationId,conflict.source());
+        for (var reserved : data.activeStationRoutes().values()) {
+            boolean sameRun = source.startsWith("run:") && reserved.source().equals(source)
+                    && reserved.occupyingTrainId().equals(allowedTrain) && !reserved.phase().equals(ActiveStationRoute.PHASE_DELAY);
+            if (sameRun && RouteInterlock.compatibleLocks(reserved, active)) continue;
+            String location = RouteInterlock.conflictLocation(active, reserved);
+            if (location == null) continue;
+            if (waitingTrain != null && entranceIndex >= 0
+                    && RouteInterlock.connectsReception(reserved, active, approachEdges.size())) continue;
+            boolean turnout = active.switches().containsKey(location);
+            String reason = turnout ? "同一道岔锁向冲突" : "相同或交叉轨段冲突";
+            String heldBy = routeLabel(data.getStation(reserved.stationId()), reserved);
+            throw new RouteBlocked(reason + " · " + heldBy + " · " + phaseLabel(reserved.phase()),
+                    turnout ? "" : location, turnout ? location : "", stationId, reserved.source());
         }
         if(!commit)return active;
         ActiveStationRoute updated=active;

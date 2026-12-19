@@ -3,6 +3,8 @@
   "package": "com.shanhaii.dashpanels.reverser.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
+    "MixinCabDoorPick",
+    "MixinCabDoorSeats",
     "MixinInstrumentDrops",
     "MixinInstrumentPick",
     "MixinHoseTrackOcclusion",
@@ -37,6 +39,8 @@
   ],
   "client": [
     "MixinCabKeyboard",
+    "MixinCabDoorTargets",
+    "MixinCabDoorUse",
     "MixinInstrumentPlacement",
     "MixinWorkshopLights",
     "MixinInstrumentEditorMouse",

@@ -21,6 +21,15 @@ public final class SteamDrive {
             "STEAM_VALVE_4","STEAM_VALVE_5","STEAM_VALVE_6");
     private final SteamPlant plant=new SteamPlant();
     private int firemanSeat;
+    private long firemanTick = Long.MIN_VALUE;
+
+    static boolean automaticFiring(boolean active, boolean helper, boolean automatic, boolean direct) {
+        return active && !helper && (!automatic || direct);
+    }
+
+    public int automaticSeat(long tick) {
+        return tick==firemanTick ? firemanSeat : 0;
+    }
     private net.minecraft.core.BlockPos station;
     private boolean handback, automatic, lostDriver, hadDriver, manualFire;
     public String mode() {
@@ -159,6 +168,7 @@ public final class SteamDrive {
         boolean driver=level.players().stream().anyMatch(p->ControlSessions.authorizesPanel(p,c));
         boolean helper=level.players().stream().anyMatch(p->assistant(p,body));
         manualFire=helper;
+        firemanTick = automaticFiring(active,helper,c.automatic(),direct) ? level.getGameTime() : Long.MIN_VALUE;
         boolean transition=automatic!=c.automatic();
         if(transition){
             regulator=0;

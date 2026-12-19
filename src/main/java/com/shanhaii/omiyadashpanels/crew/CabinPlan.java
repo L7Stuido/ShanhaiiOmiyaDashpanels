@@ -47,8 +47,11 @@ public record CabinPlan(int floor, List<Point> aisle, List<Point> doors, List<Po
         }
     }
 
-    public record Point(int x, int z) {
+    // Optional local Minecraft yaw in degrees, only interpreted for seat entrances.
+    public record Point(int x, int z, Integer yaw) {
+        public Point(int x, int z) { this(x,z,null); }
         public Point {
+            if (yaw!=null && (yaw < -180 || yaw > 180)) throw new IllegalArgumentException("坐向需在 ±180° 内");
             if (x < -1024 || x > 1024 || z < -1024 || z > 1024)
                 throw new IllegalArgumentException("车内标记超出模型原点 64 格");
         }

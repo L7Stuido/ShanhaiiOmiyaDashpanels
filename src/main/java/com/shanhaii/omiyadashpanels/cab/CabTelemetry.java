@@ -88,6 +88,10 @@ public final class CabTelemetry {
                 case TRAIN_VALVE -> controlLabel("multivalve", position, present, ready, state);
                 case ENGINE_VALVE -> controlLabel("singlevalve", position, present, ready, state);
                 case LEVER -> {
+                    if (data.definition.combined != null) {
+                        detail = data.definition.combined.intervals();
+                        yield Component.literal(data.definition.combined.label(position));
+                    }
                     var channel = data.definition.channels.isEmpty() ? "" : data.definition.channels.getFirst().name;
                     double lever = data.value(module,0);
                     yield switch (channel) {

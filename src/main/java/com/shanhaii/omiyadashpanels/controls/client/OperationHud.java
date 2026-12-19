@@ -53,10 +53,22 @@ public final class OperationHud {
         return name == null || name.isEmpty() ? null : panel.getModule(name);
     }
 
+    // Panel sync can replace the module while the mouse is held. Only follow
+    // the original control, even if the crosshair moves over another panel.
+    private static Module heldTarget(Minecraft mc) {
+        var parent = held.parentBlockEntity;
+        if (parent == null || parent.getLevel() != mc.level || parent.isRemoved()) return null;
+        Module current = parent.getModules().normalGet(held.getName());
+        if (current == null || current.getClass() != held.getClass()) return null;
+        return ((ModuleIdentity) held).moduleId().equals(((ModuleIdentity) current).moduleId()) ? current : null;
+    }
+
     private record Scale(boolean vertical, int index, int intervals) {}
 
     private static Scale scale(Module module) {
         if (module instanceof Container container && container.isEmpty()) return null;
+        if (module instanceof com.shanhaii.omiyadashpanels.instrument.Instruments.Control lever && lever.combined() != null)
+            return new Scale(true, lever.combined().index(lever.position()), lever.combined().intervals());
         if (module instanceof MNotchControllerModule lever) return new Scale(true, lever.getPosition(), lever.getMaxPosition());
         if (module instanceof ThrottleModule lever) return new Scale(true, lever.getPosition(), ThrottleModule.MAX_POSITION);
         if (module instanceof ElectricControllerModule lever) return new Scale(true, lever.getPosition(), ElectricControllerModule.MAX_POSITION);
@@ -88,12 +100,15 @@ public final class OperationHud {
         }
         int width = g.guiWidth();
         int height = g.guiHeight();
-        if (last != null && (mc.level != level || until < Util.getMillis())) clear();
+        if (last != null && (mc.level != level || until < Util.getMillis())) {
+            last = null;
+            level = null;
+        }
         if (last != null) {
             bar(g, width, Math.max(12, height / 5), last.name(), last.state().getString(), true);
         }
         if (!ModuleHoldInteractionManager.isActive()) held = null;
-        Module module = held == null ? target(mc) : held;
+        Module module = held == null ? target(mc) : heldTarget(mc);
         if (module == null || module.parentBlockEntity == null || module.parentBlockEntity.isRemoved()
                 || module.parentBlockEntity.getLevel() != mc.level) return;
         var value = CabTelemetry.operation(module);

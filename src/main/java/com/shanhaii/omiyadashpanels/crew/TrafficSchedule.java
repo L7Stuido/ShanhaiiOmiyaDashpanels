@@ -23,6 +23,38 @@ public final class TrafficSchedule {
     final Map<UUID,List<Integer>> totals=new HashMap<>();
     final Map<BlockPos,List<Integer>> overrides=new HashMap<>();
 
+    final Map<BlockPos,List<Integer>> boarding=new HashMap<>();
+    final Map<BlockPos,List<Integer>> alighting=new HashMap<>();
+
+    void remove(BlockPos origin) {
+        overrides.remove(origin);
+        boarding.remove(origin);
+        alighting.remove(origin);
+    }
+
+    record Split(UUID action,int board,int alight) {
+        // Mix sequential passenger IDs as well as random ones. A retry uses the same draw.
+        private int draw(int passenger) {
+            long x=action.getMostSignificantBits() ^ Long.rotateLeft(action.getLeastSignificantBits(),17) ^ passenger;
+            x=(x^(x>>>30))*0xbf58476d1ce4e5b9L;
+            x=(x^(x>>>27))*0x94d049bb133111ebL;
+            return Math.floorMod(x^(x>>>31),100);
+        }
+
+        boolean wantsBoard(int id,boolean legacy) {
+            return board<0 ? legacy : draw(id)<board;
+        }
+
+        boolean wantsExit(int id,int fallback) {
+            return alight<0 ? Math.floorMod(id^action.hashCode(),100)<fallback : draw(id)<alight;
+        }
+    }
+
+    Split split(BlockPos pos,UUID action,int hour) {
+        return new Split(action,boarding.getOrDefault(pos,INHERIT).get(hour),
+                alighting.getOrDefault(pos,INHERIT).get(hour));
+    }
+
     public static int hour(double seconds) {
         return Math.floorMod((long)Math.floor(seconds/3600),24);
     }
@@ -57,12 +89,17 @@ public final class TrafficSchedule {
             tag.putIntArray("hours",rates);
             entries.add(tag);
         });
-        overrides.forEach((pos,rates)->{
+        var positions=new HashSet<>(overrides.keySet());
+        positions.addAll(boarding.keySet());
+        positions.addAll(alighting.keySet());
+        for (var pos:positions) {
             var tag=new CompoundTag();
             tag.putLong("platform",pos.asLong());
-            tag.putIntArray("hours",rates);
+            tag.putIntArray("hours",overrides.getOrDefault(pos,INHERIT));
+            if (boarding.containsKey(pos)) tag.putIntArray("board",boarding.get(pos));
+            if (alighting.containsKey(pos)) tag.putIntArray("alight",alighting.get(pos));
             entries.add(tag);
-        });
+        }
         root.put("hourlyTraffic",entries);
     }
 
@@ -72,7 +109,12 @@ public final class TrafficSchedule {
             var hours=Arrays.stream(tag.getIntArray("hours")).boxed().toList();
             try {
                 if (tag.hasUUID("station")) set(totals,tag.getUUID("station"),hours,1200);
-                else if (tag.contains("platform")) set(overrides,BlockPos.of(tag.getLong("platform")),hours,120);
+                else if (tag.contains("platform")) {
+                    var pos=BlockPos.of(tag.getLong("platform"));
+                    set(overrides,pos,hours,120);
+                    if (tag.contains("board")) set(boarding,pos,Arrays.stream(tag.getIntArray("board")).boxed().toList(),100);
+                    if (tag.contains("alight")) set(alighting,pos,Arrays.stream(tag.getIntArray("alight")).boxed().toList(),100);
+                }
             } catch (IllegalArgumentException invalid) {
                 com.mojang.logging.LogUtils.getLogger().warn("Skipping invalid platform hours");
             }
@@ -80,11 +122,14 @@ public final class TrafficSchedule {
     }
 
     public record Edit(UUID station, List<Integer> originalTotals,List<Integer> originalPlatform,
-                       List<Integer> totals,List<Integer> platform) {}
+                       List<Integer> totals,List<Integer> platform,
+                       List<Integer> originalBoard,List<Integer> originalAlight,
+                       List<Integer> board,List<Integer> alight) {}
     public record State(UUID station,String name,long second,List<Integer> totals,List<Integer> platform,
-                        List<Integer> defaults,List<Integer> others,String message,boolean saved) {}
+                        List<Integer> defaults,List<Integer> others,String message,boolean saved,
+                        List<Integer> board,List<Integer> alight,int defaultAlight) {}
 
-    private State handle(ServerPlayer player,BlockPos anchor,String edit) {
+    State handle(ServerPlayer player,BlockPos anchor,String edit) {
         var level=player.serverLevel();
         var book=PlatformPlan.Book.get(level);
         var local=book.platforms.get(anchor);
@@ -94,15 +139,25 @@ public final class TrafficSchedule {
                 .filter(s->s.id().equals(station)).map(s->s.name()).findFirst().orElse("车站");
         var all=totals.getOrDefault(station,INHERIT);
         var here=overrides.getOrDefault(anchor,INHERIT);
+        var board=boarding.getOrDefault(anchor,INHERIT);
+        var alight=alighting.getOrDefault(anchor,INHERIT);
         boolean saved=false;
         String message="";
         if (!edit.isEmpty()) {
             var change=JSON.fromJson(edit,Edit.class);
-            if (!station.equals(change.station) || !all.equals(change.originalTotals) || !here.equals(change.originalPlatform)) {
+            boolean legacy=change.originalBoard==null && change.originalAlight==null && change.board==null && change.alight==null;
+            if (!station.equals(change.station) || !all.equals(change.originalTotals) || !here.equals(change.originalPlatform)
+                    || !legacy && (!board.equals(change.originalBoard) || !alight.equals(change.originalAlight))) {
                 message="配置已变动，请重新打开";
             } else {
                 all=validate(change.totals,1200);
                 here=validate(change.platform,120);
+                if (!legacy) {
+                    board=validate(change.board,100);
+                    alight=validate(change.alight,100);
+                    set(boarding,anchor,board,100);
+                    set(alighting,anchor,alight,100);
+                }
                 set(totals,station,all,1200);
                 set(overrides,anchor,here,120);
                 book.setDirty();
@@ -118,7 +173,7 @@ public final class TrafficSchedule {
             for (var p:book.platforms.values()) if (p!=local && p.station.equals(station)) sum+=weight(p,h);
             others.add(sum);
         }
-        return new State(station,name,(long)RailwayOperations.get(level.getServer()).seconds(),all,here,defaults,others,message,saved);
+        return new State(station,name,(long)RailwayOperations.get(level.getServer()).seconds(),all,here,defaults,others,message,saved,board,alight,local.plan.alighting());
     }
 
     public record Request(BlockPos anchor,long id,String edit) implements CustomPacketPayload {

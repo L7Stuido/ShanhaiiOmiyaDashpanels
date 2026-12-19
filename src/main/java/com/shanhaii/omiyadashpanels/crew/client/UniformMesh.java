@@ -3,7 +3,6 @@ package com.shanhaii.omiyadashpanels.crew.client;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.shanhaii.dashpanels.reverser.ReverserAddon;
 import com.shanhaii.omiyadashpanels.crew.Uniforms;
-import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import org.joml.Matrix4f;
@@ -12,12 +11,14 @@ import org.joml.Matrix4f;
 final class UniformMesh {
     private final VertexConsumer vertices;
     private final boolean cap;
+    private final int packedLight;
 
     static RenderType layer(Uniforms.Style style, boolean driver) {
         return RenderType.entityCutoutNoCull(ReverserAddon.path(driver ? style.driver : style.conductor));
     }
 
-    UniformMesh(VertexConsumer vertices, boolean cap) {
+    UniformMesh(VertexConsumer vertices, boolean cap, int packedLight) {
+        this.packedLight = packedLight;
         this.vertices = vertices;
         this.cap = cap;
     }
@@ -64,6 +65,6 @@ final class UniformMesh {
     private void vertex(Matrix4f matrix, int corner, int u, int v, int light) {
         vertices.addVertex(matrix,(corner & 1)*2-1,(corner & 2)-1,(corner & 4)/2-1)
                 .setColor(light,light,light,255).setUv(u/128f,v/128f)
-                .setOverlay(OverlayTexture.NO_OVERLAY).setLight(LightTexture.FULL_BRIGHT).setNormal(0,1,0);
+                .setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(0,1,0);
     }
 }

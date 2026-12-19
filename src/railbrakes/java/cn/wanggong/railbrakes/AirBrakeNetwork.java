@@ -254,13 +254,20 @@ public final class AirBrakeNetwork {
         return command;
     }
 
+    private static final double MR_CYLINDER_COST = 0.45;
+    private static final double AUX_CYLINDER_COST = 1.05;
+
+    private static double mainReservoirFlow(double mr) {
+        return Math.max(0, mr - 450) * 0.08;
+    }
+
     /** Independent brake air is admitted from MR, then exhausted on release. */
     private static void applyIndependentBrake(final AirBrakeBlockEntity node, final double requestedIncrease) {
         final double room = AirBrakeBlockEntity.BC_MAX - node.getIndependentPressure();
-        final double available = Math.max(0, node.getMrPressure() - 450) * 0.08;
+        final double available = mainReservoirFlow(node.getMrPressure());
         final double actual = Math.min(room, Math.min(requestedIncrease, available));
         node.setIndependentPressure(node.getIndependentPressure() + actual);
-        node.applyBaseState(node.getMrPressure() - actual * 0.45,
+        node.applyBaseState(node.getMrPressure() - actual * MR_CYLINDER_COST,
                 node.getBpPressure(), node.getBcPressure(), node.getAuxiliaryPressure());
     }
 
@@ -417,8 +424,11 @@ public final class AirBrakeNetwork {
                 * node.bpChargeSpeedMultiplier();
         final double actual = Math.min(room, available);
         final double cost = actual * BP_CHARGE_SOURCE_RATIO;
-        node.applyBaseState(node.getMrPressure() - cost, bp + actual, node.getBcPressure(),
-                Math.max(0, node.getAuxiliaryPressure() - cost));
+        // The stepped valve restores BP from MR. Debiting AUX as well loses
+        // the reserve needed for a second emergency application after release.
+        double auxiliary = node.getAuxiliaryPressure();
+        if (!node.isSteppedAutomatic()) auxiliary = Math.max(0, auxiliary - cost);
+        node.applyBaseState(node.getMrPressure() - cost, bp + actual, node.getBcPressure(), auxiliary);
         return bp + actual;
     }
 
@@ -540,8 +550,31 @@ public final class AirBrakeNetwork {
             double target = Math.max(node.getIndependentPressure(), fraction * AirBrakeBlockEntity.BC_MAX);
             double rate = node.isEmergency() ? 20 : 10;
             double bc = node.getBcPressure() + Math.clamp(target - node.getBcPressure(),-12,rate);
-            node.applyBaseState(node.getMrPressure(),node.getBpPressure(),bc,node.getAuxiliaryPressure());
+            if (node.isLocomotive()) {
+                applyCylinder(node, bc, node.getIndependentPressure());
+            } else {
+                // C_AIR has no reservoir. It follows train-pipe reduction directly.
+                node.applyBaseState(node.getMrPressure(), node.getBpPressure(), bc, node.getAuxiliaryPressure());
+            }
         }
+    }
+
+    record EmergencyCharge(double mr, double bc, double auxiliary) {}
+
+    // The stepped host has a local MR relay. Use its normal flow limit and
+    // reserve, with AUX supplying any deficit (including a cold compressor).
+    // Stored air limits *admission*, never the pressure already held in BC.
+    static EmergencyCharge steppedEmergency(double mr, double bc, double auxiliary, int speedMultiplier) {
+        double requested = Math.min(AirBrakeBlockEntity.BC_MAX - bc, 25 * PRESSURE_RATE_SCALE * speedMultiplier);
+        return admitCylinder(mr, bc, auxiliary, requested);
+    }
+
+    // Stored air limits new admission. A falling reservoir must not vent a lapped cylinder.
+    static EmergencyCharge admitCylinder(double mr, double bc, double auxiliary, double requested) {
+        double fromMr = Math.min(requested, mainReservoirFlow(mr));
+        double fromAux = Math.min(requested - fromMr, auxiliary / AUX_CYLINDER_COST);
+        return new EmergencyCharge(mr - fromMr * MR_CYLINDER_COST, bc + fromMr + fromAux,
+                Math.max(0, auxiliary - fromAux * AUX_CYLINDER_COST));
     }
 
     private static void updateCylinders(final List<AirBrakeBlockEntity> component) {
@@ -551,38 +584,53 @@ public final class AirBrakeNetwork {
                 continue;
             }
 
+            if (node.isSteppedAutomatic() && node.isEmergency()) {
+                var charge = steppedEmergency(node.getMrPressure(), node.getBcPressure(),
+                        node.getAuxiliaryPressure(), node.bcChargeSpeedMultiplier());
+                node.applyBaseState(charge.mr(), node.getBpPressure(), charge.bc(), charge.auxiliary());
+                continue;
+            }
+
             double automatic = Math.max(0, Math.min(1, (500 - node.getBpPressure()) / 150.0)) * 400;
             if (node.isEmergency()) automatic = AirBrakeBlockEntity.BC_MAX;
             final boolean leadOrMu = roleSignal(node) >= 8 || node.isMuMode()
                     || com.shanhaii.dashpanels.reverser.content.CabOutputAuthority.holdBrakes(node.getLevel(), node.getBlockPos());
             double direct = leadOrMu ? node.getIndependentPressure() : 0;
-            // An auxiliary reservoir with no stored air cannot create automatic brake pressure.
-            automatic *= node.getAuxiliaryPressure() / AirBrakeBlockEntity.BP_NORMAL;
             final double target = Math.max(automatic, direct);
             final double oldBc = node.getBcPressure();
             final double bcChange = target - oldBc;
-            final double nextBc = oldBc + (bcChange >= 0
+            double nextBc = oldBc + (bcChange >= 0
                     ? Math.min(25 * PRESSURE_RATE_SCALE * node.bcChargeSpeedMultiplier(), bcChange)
                     : Math.max(-35 * PRESSURE_RATE_SCALE, bcChange));
 
-            double nextBp = node.getBpPressure();
-            double nextAux = node.getAuxiliaryPressure();
-            if (nextBc > oldBc && direct <= automatic) {
-                // Control-valve admission consumes stored auxiliary-reservoir air.
-                nextAux = Math.max(0, nextAux - (nextBc - oldBc) * 1.05);
-            }
-            if (nextBp >= 490 && nextBc <= 1 && nextAux < AirBrakeBlockEntity.BP_NORMAL) {
-                // AUX is recharged through BP, not from an implicit source. The
-                // small BP loss is later restored by the locomotive's MR supply.
-                final double recharge = Math.min(Math.min(5.0 * PRESSURE_RATE_SCALE
-                                        * node.auxiliaryChargeSpeedMultiplier(),
-                                AirBrakeBlockEntity.BP_NORMAL - nextAux),
-                        Math.max(0, nextBp - 470) * 0.04 * node.auxiliaryChargeSpeedMultiplier());
-                nextAux += recharge;
-                nextBp -= recharge * BP_CHARGE_SOURCE_RATIO;
-            }
-            node.applyBaseState(node.getMrPressure(), nextBp, nextBc, nextAux);
+            applyCylinder(node, nextBc, direct);
         }
+    }
+
+    private static void applyCylinder(AirBrakeBlockEntity node, double nextBc, double direct) {
+        double oldBc = node.getBcPressure();
+        double nextBp = node.getBpPressure();
+        double nextAux = node.getAuxiliaryPressure();
+        double mr = node.getMrPressure();
+        // Direct pressure has already paid for its air at the independent valve.
+        double supplied = Math.max(oldBc, direct);
+        if (nextBc > supplied) {
+            var charge = admitCylinder(mr, supplied, nextAux, nextBc - supplied);
+            mr = charge.mr();
+            nextBc = charge.bc();
+            nextAux = charge.auxiliary();
+        }
+        if (nextBp >= 490 && nextBc <= 1 && nextAux < AirBrakeBlockEntity.BP_NORMAL) {
+            // AUX is recharged through BP, not from an implicit source. The
+            // small BP loss is later restored by the locomotive's MR supply.
+            final double recharge = Math.min(Math.min(5.0 * PRESSURE_RATE_SCALE
+                                    * node.auxiliaryChargeSpeedMultiplier(),
+                            AirBrakeBlockEntity.BP_NORMAL - nextAux),
+                    Math.max(0, nextBp - 470) * 0.04 * node.auxiliaryChargeSpeedMultiplier());
+            nextAux += recharge;
+            nextBp -= recharge * BP_CHARGE_SOURCE_RATIO;
+        }
+        node.applyBaseState(mr, nextBp, nextBc, nextAux);
     }
 
     /** C_AIR has no MR or AUX: BP directly commands its cylinder from 400 at 0 BP to 0 at 500 BP. */

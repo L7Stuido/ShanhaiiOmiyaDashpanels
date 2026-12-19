@@ -32,7 +32,9 @@ import java.util.Deque;
 import java.util.List;
 import java.util.function.IntConsumer;
 
-import com.shanhaii.omiyadashpanels.crew.PlatformPlan;
+import com.shanhaii.omiyadashpanels.crew.PlatformEditor;
+import com.shanhaii.omiyadashpanels.crew.PlatformEditor.Action;
+import net.neoforged.neoforge.network.PacketDistributor;
 import com.shanhaii.omiyadashpanels.crew.CabinPlan;
 import com.shanhaii.omiyadashpanels.crew.Uniforms;
 import static com.shanhaii.omiyadashpanels.crew.client.CrewDraft.*;
@@ -45,6 +47,14 @@ public final class CrewScreen extends Screen {
     private static final String[] TABS = {"乘务校准", "车厢路线", "站台客流"};
     private static final String[][] ACTIONS = {{"就坐", "指差", "推柄"}, {"就坐", "按门钮", "探窗"}, {"就坐", "转头", "起身"}};
     private static final int HEADER = 27, FOOTER = 19;
+    private final BlockPos platformHit;
+    private final String dimension;
+    private List<Long> activePlatforms=List.of();
+    private String revision="";
+    private boolean queriedPlatform;
+    private CrewDraft pendingDraft;
+    private Action pending;
+    private long platformRequest, deadline;
     private Path file;
     private BlockPos anchor;
     private CrewMap map;
@@ -97,12 +107,18 @@ public final class CrewScreen extends Screen {
 
     public CrewScreen(BlockPos pos) throws IOException {
         super(Component.literal("乘务与客流"));
+        platformHit=pos.immutable();
+        dimension=Minecraft.getInstance().level.dimension().location().toString();
         selectOrigin(CabinAnchor.resolve(Minecraft.getInstance().level,pos));
     }
 
     private void selectOrigin(BlockPos pos) throws IOException {
         var path = CrewDraft.location(Minecraft.getInstance(),pos);
         var local = CrewDraft.load(path);
+        resetOrigin(pos,path,local);
+    }
+
+    private void resetOrigin(BlockPos pos,Path path,CrewDraft local) {
         if (world != null) {
             stopDrag();
             world.stop();
@@ -249,6 +265,10 @@ public final class CrewScreen extends Screen {
 
     private void save() {
         try {
+            if (java.nio.file.Files.exists(file)) {
+                var previous=CrewDraft.load(file);
+                if (!previous.equals(draft)) PlatformHistory.archive(file,previous,"保存前");
+            }
             draft.save(file);
             saved = draft;
             message("已保存到本地", false);
@@ -324,6 +344,11 @@ public final class CrewScreen extends Screen {
                 mode=PlatformBrush.Mode.BOX;
                 tool = tab == 2 ? Tool.SPAWN : Tool.AISLE;
                 map.home();
+                if (tab==2 && !queriedPlatform) {
+                    queriedPlatform=true;
+                    cabinRequest=0;
+                    requestPlatform(Action.READ,platformHit);
+                }
             });
             if (tab == i) g.fill(x, HEADER-2, x+w, HEADER, GREEN);
         }
@@ -490,25 +515,140 @@ public final class CrewScreen extends Screen {
     }
 
     private void publish(boolean enabled) {
-        var connection = Minecraft.getInstance().getConnection();
-        if (connection==null || !connection.hasChannel(PlatformPlan.Apply.TYPE)) {
-            message("服务器未启用站台客流",true);
+        if (revision.isEmpty() && (!enabled || !activePlatforms.isEmpty())) {
+            message("请在生效与历史中选择站台",true);
             return;
         }
-        if (enabled && draft.marks().stream().noneMatch(m -> m.tool()==Tool.SPAWN)) {
-            message("请在站内绘制生成区、候车区和离开区",true);
+        requestPlatform(enabled ? Action.APPLY : Action.REMOVE,anchor);
+    }
+
+    PlatformEditor.Request hours(long id,String json) {
+        return new PlatformEditor.Request(id,dimension,platformHit,anchor,Action.HOURS,revision,null,json);
+    }
+
+    private void requestPlatform(Action action,BlockPos target) {
+        if (platformRequest!=0) return;
+        var connection=minecraft.getConnection();
+        if (connection==null || !connection.hasChannel(PlatformEditor.Request.TYPE)) {
+            message("站台回读与应用需要服务器更新 DP .13",true);
             return;
         }
         try {
-            var f = draft.flow();
-            var areas = draft.marks().stream().filter(m -> m.tool().area())
-                    .map(m -> new PlatformPlan.Area(PlatformPlan.Kind.valueOf(m.tool().name()),m.x(),m.z(),m.endX(),m.endZ())).toList();
-            var plan = enabled ? new PlatformPlan(draft.floorOffset(),f.perMinute(),f.capacity(),f.alighting(),
-                    f.speedTenths(),f.morning()==null?f.perMinute():f.morning(),f.evening()==null?f.perMinute():f.evening(),areas) : null;
-            net.neoforged.neoforge.network.PacketDistributor.sendToServer(PlatformPlan.Apply.of(anchor,plan));
-            message("已提交，请查看服务器消息",false);
+            var plan=action==Action.APPLY ? draft.platform() : null;
+            if (plan!=null) PlatformHistory.archive(file,draft,"提交稿");
+            var request=new PlatformEditor.Request(++nextRequest,dimension,platformHit,target,action,revision,plan,"");
+            platformRequest=request.id();
+            pending=action;
+            pendingDraft=draft;
+            deadline=Util.getMillis()+10000;
+            PacketDistributor.sendToServer(request);
+            message(action==Action.READ ? "正在读取生效站台" : "正在提交站台",false);
+        } catch (IOException failure) {
+            message("无法备份提交稿，请检查本地目录权限",true);
         } catch (IllegalArgumentException invalid) {
             message(invalid.getMessage(),true);
+        }
+    }
+
+    @Override public void tick() {
+        if (platformRequest!=0 && Util.getMillis()>deadline) {
+            platformRequest=0;
+            message("站台请求超时，草稿保留，请重读",true);
+        }
+    }
+
+    void receivePlatform(PlatformEditor.Reply reply) {
+        if (platformRequest==0 || reply.id()!=platformRequest) return;
+        platformRequest=0;
+        if (!dimension.equals(minecraft.level.dimension().location().toString())) return;
+        var result=reply.result();
+        if (!result.error().isEmpty()) {
+            message(result.error()+" · 草稿保留",true);
+            return;
+        }
+        if (pending!=Action.READ) {
+            revision=result.revision();
+            var active=new ArrayList<>(activePlatforms);
+            active.remove(anchor.asLong());
+            if (result.plan()!=null) active.addFirst(anchor.asLong());
+            activePlatforms=List.copyOf(active);
+            if (pending==Action.APPLY) saved=pendingDraft;
+            message(result.message()+(draft.equals(saved) ? "" : " · 当前修改保留"),false);
+            return;
+        }
+        activePlatforms=result.matches();
+        if (tab!=2 || draft!=pendingDraft || !draft.equals(saved) || dragging || brush!=null) {
+            message("保留当前编辑 · 保存后可重读",false);
+            return;
+        }
+        if (result.plan()==null) {
+            revision="";
+            if (!activePlatforms.isEmpty()) {
+                message("多个生效站台，请在生效与历史中选择",true);
+                openHistory();
+            } else {
+                message("此格无生效站台 · 可查生效与历史",false);
+            }
+            return;
+        }
+        var pos=BlockPos.of(result.origin());
+        var path=CrewDraft.location(minecraft,pos);
+        try {
+            var local=CrewDraft.load(path);
+            resetOrigin(pos,path,local.withPlatform(result.plan()));
+            revision=result.revision();
+            centerPlatform();
+            message("服务器生效 · "+result.plan().areas().size()+" 条区域",false);
+        } catch (IOException | IllegalArgumentException broken) {
+            resetOrigin(pos,path,CrewDraft.empty().withPlatform(result.plan()));
+            revision=result.revision();
+            centerPlatform();
+            message("已读取生效站台 · 本地草稿异常",true);
+        }
+    }
+
+    private void centerPlatform() {
+        map.home();
+        map.pan((anchor.getX()-platformHit.getX())*14,(anchor.getZ()-platformHit.getZ())*14);
+    }
+
+    private void openHistory() {
+        if (platformRequest!=0) return;
+        try {
+            var entries=PlatformHistory.find(file.getParent(),platformHit,anchor);
+            minecraft.setScreen(new PlatformHistoryScreen(this,activePlatforms,entries));
+        } catch (IOException ex) {
+            message("无法读取站台历史目录",true);
+        }
+    }
+
+    void readPlatform(BlockPos pos) {
+        if (minecraft.screen!=this) minecraft.setScreen(this);
+        if (!draft.equals(saved)) {
+            message("当前有修改，请先保存草稿或撤销",true);
+            return;
+        }
+        requestPlatform(Action.READ,pos);
+    }
+
+    void restore(PlatformHistory.Entry entry) {
+        minecraft.setScreen(this);
+        if (!draft.equals(saved)) {
+            message("当前有修改，请先保存草稿或撤销",true);
+            return;
+        }
+        if (revision.isEmpty() && !activePlatforms.isEmpty()) {
+            message("请先选择要编辑的生效站台",true);
+            return;
+        }
+        try {
+            var restored=PlatformHistory.restore(entry,anchor,draft);
+            restored.platform();
+            change(restored);
+            centerPlatform();
+            message("已恢复历史 · 核对后应用",false);
+        } catch (IllegalArgumentException outside) {
+            message("超出绘制范围，请从历史原点打开",true);
         }
     }
 
@@ -520,18 +660,27 @@ public final class CrewScreen extends Screen {
             int rate = f.perMinute(), max = f.capacity(), share = f.alighting(), speed = f.speedTenths();
             int morning = f.morning()==null ? rate : f.morning();
             int evening = f.evening()==null ? rate : f.evening();
-            step = Math.clamp((end-row-3)/10,13,28);
-            number(g, "人/分", ""+rate, rate, 0, 120, v -> change(draft.traffic(new Flow(v,max,share,speed,f.morning(),f.evening()))));
-            number(g, "上限", ""+max, max, 1, 500, v -> change(draft.traffic(new Flow(rate,v,share,speed,f.morning(),f.evening()))));
-            number(g, "下车", share+"%", share, 0, 100, v -> change(draft.traffic(new Flow(rate,max,v,speed,f.morning(),f.evening()))));
-            number(g, "步速", ""+(speed/10.0), speed, 5, 30, v -> change(draft.traffic(new Flow(rate,max,share,v,f.morning(),f.evening()))));
-            number(g,"7–9时",""+morning,morning,0,120,v -> change(draft.traffic(new Flow(rate,max,share,speed,v,f.evening()))));
-            number(g,"17–19时",""+evening,evening,0,120,v -> change(draft.traffic(new Flow(rate,max,share,speed,f.morning(),v))));
+            step = Math.clamp((end-row-3)/12,11,28);
+            number(g, "人/分", ""+rate, rate, 0, 120, v -> change(draft.traffic(new Flow(v,max,share,speed,f.morning(),f.evening(),f.photographers()))));
+            number(g, "上限", ""+max, max, 1, 500, v -> change(draft.traffic(new Flow(rate,v,share,speed,f.morning(),f.evening(),f.photographers()))));
+            number(g, "下车", share+"%", share, 0, 100, v -> change(draft.traffic(new Flow(rate,max,v,speed,f.morning(),f.evening(),f.photographers()))));
+            number(g, "步速", ""+(speed/10.0), speed, 5, 30, v -> change(draft.traffic(new Flow(rate,max,share,v,f.morning(),f.evening(),f.photographers()))));
+            number(g,"7–9时",""+morning,morning,0,120,v -> change(draft.traffic(new Flow(rate,max,share,speed,v,f.evening(),f.photographers()))));
+            number(g,"17–19时",""+evening,evening,0,120,v -> change(draft.traffic(new Flow(rate,max,share,speed,f.morning(),v,f.photographers()))));
+            number(g,"摄影",f.photographers()+"%",f.photographers(),0,100,
+                    v -> change(draft.traffic(new Flow(rate,max,share,speed,f.morning(),f.evening(),v))));
             number(g,"高度",""+draft.floorOffset(),draft.floorOffset(),-128,128,v -> change(draft.floor(v)));
             button(g,right+6,row+1,w-12,step-2,"应用到站台",true,() -> publish(true));
             button(g,right+6,row+step+1,w-12,step-2,"分时客流",false,
-                    ()->minecraft.setScreen(new TrafficScreen(this,anchor)));
-            button(g,right+6,row+2*step+1,w-12,step-2,"停用客流",false,() -> publish(false));
+                    ()->{
+                        if (platformRequest!=0) return;
+                        if (revision.isEmpty()) message("请先读取或应用生效站台",true);
+                        else minecraft.setScreen(new TrafficScreen(this,anchor));
+                    });
+            button(g,right+6,row+2*step+1,w-12,step-2,"生效与历史",false,this::openHistory);
+            int half=(w-12)/2;
+            button(g,right+6,row+3*step+1,half-1,step-2,"重读",false,()->readPlatform(anchor));
+            button(g,right+6+half,row+3*step+1,half,step-2,"停用",false,()->publish(false));
             return;
         }
         button(g,right+6,end-48,w-12,20,"应用到车厢",true,() -> publishCabin(true));
@@ -571,7 +720,7 @@ public final class CrewScreen extends Screen {
 
     private void adjust(Mark point, int x, int z) {
         var marks = new ArrayList<>(draft.marks());
-        marks.set(marks.lastIndexOf(point), new Mark(tool, point.x(), point.z(), point.endX(), point.endZ(), x, z));
+        marks.set(marks.lastIndexOf(point), new Mark(tool, point.x(), point.z(), point.endX(), point.endZ(), x, z, point.yaw()));
         change(draft.markers(marks));
     }
 

@@ -60,7 +60,7 @@ public final class VehicleAudio {
             replace |= !horn.isEmpty() && !horn.equals("off");
         }
         var controls = desk.audio;
-        boolean running = enabled && !desk.driverReleased && (desk.isTransmitter() || desk.automatic());
+        boolean running = enabled && (desk.automatic() || desk.isTransmitter() && !desk.driverReleased);
         boolean steam = local && desk.traction().steam();
         boolean key = local && running && (controls.horn || controls.pulseThrough >= body.getLevel().getGameTime());
         double slip = steam ? desk.steam.reading("STEAM_SLIP_MPS") : 0;

@@ -97,7 +97,11 @@ public class CouplingSocketModule extends TransformableModule implements IModule
                     ? InteractionResult.SUCCESS : InteractionResult.FAIL;
             if (port.linkedEndpoint() != null) return CouplingPlugItem.take(port, player)
                     ? InteractionResult.SUCCESS : InteractionResult.FAIL;
-            if (port.holder() != null || dual) return InteractionResult.SUCCESS;
+            if (port.holder() != null || dual) {
+                player.displayClientMessage(net.minecraft.network.chat.Component.literal(
+                        port.holder() != null ? "插头已被拿起" : "空插座 · 手持重联线右键接线"), true);
+                return InteractionResult.SUCCESS;
+            }
             coverOpen = !coverOpen;
             markChanged();
             level.playSound(null, getParentPos(), SoundEvents.TRIPWIRE_CLICK_ON, SoundSource.BLOCKS,
@@ -222,13 +226,13 @@ public class CouplingSocketModule extends TransformableModule implements IModule
 
     @Override
     public VoxelShape getVoxelShape() {
-        VoxelShape shape = net.minecraft.world.phys.shapes.Shapes.empty();
-        for (int i = 0; i < portCount(); i++) {
-            var v = portOffset(i);
-            shape = net.minecraft.world.phys.shapes.Shapes.or(shape,
-                    Block.box(0, 0, 0, 3, coverOpen && (linkedEndpoint(i) != null || holders[i] != null) ? 4 : 1.5, 4).move(v.x, v.y, v.z));
-        }
-        return shape;
+        return dual ? net.minecraft.world.phys.shapes.Shapes.or(portShape(0), portShape(1)) : portShape(0);
+    }
+
+    VoxelShape portShape(int index) {
+        var off = portOffset(index);
+        boolean plugged = coverOpen && (linkedEndpoint(index) != null || holders[index] != null);
+        return Block.box(0, 0, 0, 3, plugged ? 4 : 1.5, 4).move(off.x, off.y, off.z);
     }
 
     @Override

@@ -19,7 +19,11 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import java.util.*;
 
 public record PlatformPlan(int floor, int rate, int capacity, int alighting, int speed,
-                           int morning, int evening, List<Area> areas) {
+                           int morning, int evening, List<Area> areas, Integer photographers) {
+    public PlatformPlan(int floor,int rate,int capacity,int alighting,int speed,int morning,int evening,List<Area> areas) {
+        this(floor,rate,capacity,alighting,speed,morning,evening,areas,10);
+    }
+
     public enum Kind { SPAWN, WAIT, QUEUE, WALK, BLOCK, EXIT }
     public record Area(Kind kind, int x, int z, int endX, int endZ) {
         public Area {
@@ -33,6 +37,8 @@ public record PlatformPlan(int floor, int rate, int capacity, int alighting, int
     private static final int LIMIT = 96000;
 
     public PlatformPlan {
+        if (photographers==null) photographers = 10;
+        if (photographers<0 || photographers>100) throw new IllegalArgumentException("摄影比例应为 0–100%");
         areas = List.copyOf(areas);
         if (Math.abs((long)floor)>128 || rate<0 || rate>120 || capacity<1 || capacity>500
                 || alighting<0 || alighting>100 || speed<5 || speed>30 || morning<0 || morning>120
@@ -95,6 +101,7 @@ public record PlatformPlan(int floor, int rate, int capacity, int alighting, int
 
     static void register(RegisterPayloadHandlersEvent event) {
         TrafficSchedule.register(event);
+        PlatformEditor.register(event);
         event.registrar("platform_1").optional().playToServer(Apply.TYPE,Apply.CODEC,
                 (p,ctx) -> ctx.enqueueWork(() -> p.apply((ServerPlayer)ctx.player())));
     }
@@ -111,7 +118,7 @@ public record PlatformPlan(int floor, int rate, int capacity, int alighting, int
         String update(ServerLevel level, BlockPos anchor, PlatformPlan plan) {
             if (plan == null) {
                 if (platforms.remove(anchor)==null) return "该原点尚未启用客流";
-                schedule.overrides.remove(anchor);
+                schedule.remove(anchor);
                 setDirty();
                 return "已停用本站台客流";
             }
@@ -119,11 +126,11 @@ public record PlatformPlan(int floor, int rate, int capacity, int alighting, int
                     .filter(s -> s.dimension().equals(level.dimension().location().toString())
                             && s.contains(anchor.getX()+.5,anchor.getZ()+.5))
                     .min(Comparator.comparingDouble(s -> (s.maxX()-s.minX())*(s.maxZ()-s.minZ())))
-                    .orElseThrow(IllegalArgumentException::new);
+                    .orElseThrow(() -> new IllegalArgumentException("站台原点不在本维度的车站范围内"));
             var next = new Platform(anchor,zone.id(),plan);
             var old = platforms.get(anchor);
             if (old == null || !old.plan.equals(plan) || !old.station.equals(zone.id())) {
-                if (old!=null && !old.station.equals(zone.id())) schedule.overrides.remove(anchor);
+                if (old!=null && !old.station.equals(zone.id())) schedule.remove(anchor);
                 platforms.put(anchor,next);
                 managed = true;
                 setDirty();

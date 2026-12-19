@@ -9,6 +9,9 @@ import moth.boxxed.panels.api.panel.AbstractPanelBlockEntity;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.KeyMapping;
 import com.shanhaii.omiyadashpanels.cab.client.CabHud;
+import com.shanhaii.omiyadashpanels.cab.CabDoorRay;
+import net.neoforged.neoforge.client.event.InputEvent;
+import net.neoforged.bus.api.EventPriority;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.core.BlockPos;
@@ -47,6 +50,7 @@ public final class ControlClient {
     private static ControlPackets.Ticket ticket;
     private static long sequence;
     private static boolean seated, suspended;
+    private static final CabReloadKeys RELOAD = new CabReloadKeys();
     private static boolean registered;
     private static int ticks;
 
@@ -63,6 +67,7 @@ public final class ControlClient {
         };
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(ControlClient::onClientTick);
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(ControlClient::onRightClick);
+        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST,ControlClient::doorClick);
     }
 
     public static synchronized void registerSource(ResourceLocation id, ControlInputSource source) {
@@ -90,6 +95,8 @@ public final class ControlClient {
         ticks = 0;
         lastKeys = Set.of();
         lastInputs = List.of();
+        RELOAD.clear();
+        doorHeld=false;
         IGNORE_UNTIL_RELEASED.clear();
         IGNORE_UNTIL_RELEASED.addAll(pollKeys(mc));
     }
@@ -97,9 +104,19 @@ public final class ControlClient {
     // KeyboardHandler runs before vanilla mappings and NeoForge key events. Keep
     // both edges even if the physical press lasts less than a client tick.
     public static boolean handleCabKey(long window, int key, int action) {
-        if (!session || !seated || !CabHud.bound(key)) return false;
+        if (!session || !seated) return false;
         var mc = Minecraft.getInstance();
         if (window != mc.getWindow().getWindow() || !canDrive(mc)) return false;
+        if (RELOAD.vanilla(key,action,InputConstants.isKeyDown(window,GLFW.GLFW_KEY_F3))) {
+            if (action==GLFW.GLFW_RELEASE) IGNORE_UNTIL_RELEASED.remove(key);
+            if (lastKeys.contains(GLFW.GLFW_KEY_A)) {
+                var held = new TreeSet<>(lastKeys);
+                held.remove(GLFW.GLFW_KEY_A);
+                sendFrame(held,lastInputs);
+            }
+            return false;
+        }
+        if (!CabHud.bound(key)) return false;
         KeyMapping.set(InputConstants.Type.KEYSYM.getOrCreate(key), false);
         if (action == GLFW.GLFW_RELEASE) IGNORE_UNTIL_RELEASED.remove(key);
         if (suspended || action == GLFW.GLFW_REPEAT || IGNORE_UNTIL_RELEASED.contains(key)) return true;
@@ -114,6 +131,34 @@ public final class ControlClient {
         return mc.level == sessionLevel && mc.getConnection() == sessionConnection
                 && mc.player != null && mc.player.isAlive() && !mc.player.isSpectator()
                 && mc.screen == null && mc.getOverlay() == null && windowFocused(mc) && CabHud.current();
+    }
+
+    private static boolean doorHeld;
+
+    public static ControlPackets.Ticket doorTicket(Minecraft mc) {
+        return seated && CabDoorRay.driver(ticket) && mc.player!=null && mc.player.isPassenger()
+                && mc.player.getMainHandItem().isEmpty() && mc.level==sessionLevel && mc.getConnection()==sessionConnection
+                && !mc.player.isSpectator() ? ticket : null;
+    }
+
+    public static void doorUsed() { doorHeld=true; }
+
+    private static void doorClick(InputEvent.InteractionKeyMappingTriggered event) {
+        if (!event.isUseItem() || event.getHand()!=InteractionHand.MAIN_HAND) return;
+        var mc=Minecraft.getInstance();
+        if (doorTicket(mc)==null) return;
+        if (doorHeld) {
+            event.setSwingHand(false);
+            event.setCanceled(true);
+            return;
+        }
+        if (mc.hitResult instanceof net.minecraft.world.phys.BlockHitResult hit
+                && hit.getType()==net.minecraft.world.phys.HitResult.Type.BLOCK) {
+            var block=mc.level.getBlockState(hit.getBlockPos()).getBlock();
+            if (block instanceof net.minecraft.world.level.block.DoorBlock
+                    || net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(block).getNamespace().equals("omiyadoors"))
+                doorUsed();
+        }
     }
 
     private static void onRightClick(PlayerInteractEvent.RightClickBlock event) {
@@ -143,10 +188,12 @@ public final class ControlClient {
             sendExit();
             return;
         }
+        if (!mc.options.keyUse.isDown() || mc.screen!=null) doorHeld=false;
         ticks++;
         Set<Integer> keys = pollKeys(mc);
         boolean blocked = seated ? !canDrive(mc) : mc.screen != null || !windowFocused(mc);
         if (seated && !blocked) {
+            RELOAD.filter(keys);
             keys.removeIf(key -> !CabHud.bound(key));
             for (int key : keys) KeyMapping.set(InputConstants.Type.KEYSYM.getOrCreate(key), false);
         }
@@ -271,6 +318,8 @@ public final class ControlClient {
         sessionLevel = null;
         sessionConnection = null;
         ticks = 0;
+        RELOAD.clear();
+        doorHeld=false;
         IGNORE_UNTIL_RELEASED.clear();
         lastKeys = Set.of();
         lastInputs = List.of();

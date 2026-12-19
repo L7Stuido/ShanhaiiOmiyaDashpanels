@@ -20,8 +20,10 @@ public final class BpHose {
     public static final double RADIUS=1./16;
     public static final class State {
         public UUID holder;
-        Vec3 position, velocity=Vec3.ZERO, lastAnchor, published;
-        Vec3 carriedLocal, lastMovement=Vec3.ZERO;
+        Vec3 velocity=Vec3.ZERO, lastAnchor, lastMovement=Vec3.ZERO;
+        // Endpoints are stored in the connector plot. Its pose may advance between
+        // the block-entity tick and chunk tracking, interaction or packet creation.
+        Vec3 tipLocal, publishedLocal;
         Vec3 fromLocal, toLocal;
         long received;
         public Vec3 velocity() { return velocity; }
@@ -64,7 +66,7 @@ public final class BpHose {
             double t=Math.clamp((root(c).getGameTime()-s.received+partial)/4.,0,1);
             return world(c,s.fromLocal.lerp(s.toLocal,t).add(Vec3.atLowerCornerOf(c.getBlockPos())),partial);
         }
-        return s.position==null?rest(c,partial):s.position;
+        return s.tipLocal==null?rest(c,partial):world(c,s.tipLocal,partial);
     }
     /** Both peers use the identical canonical curve; unequal lengths move the meeting point. */
     public static Vec3 joint(BpConnectorBlockEntity c,BpConnectorBlockEntity other,float partial) {
@@ -82,12 +84,13 @@ public final class BpHose {
         var s=c.hoseState();var level=root(c);
         if(!visible(c)||c.hoseJoined()){if(s.holder!=null){s.holder=null;c.sync();}return;}
         Vec3 a=anchor(c,1);
-        if(s.position==null||s.lastAnchor==null||s.lastAnchor.distanceToSqr(a)>16){s.position=rest(c,1);s.velocity=Vec3.ZERO;s.carriedLocal=null;s.lastMovement=Vec3.ZERO;}
-        var movement=s.lastAnchor==null?Vec3.ZERO:a.subtract(s.lastAnchor);
+        boolean reset=s.tipLocal==null||s.lastAnchor==null||s.lastAnchor.distanceToSqr(a)>16;
+        if(reset){s.tipLocal=local(c,rest(c,1));s.velocity=Vec3.ZERO;s.lastMovement=Vec3.ZERO;}
+        var movement=reset?Vec3.ZERO:a.subtract(s.lastAnchor);
         var acceleration=movement.subtract(s.lastMovement);s.lastMovement=movement;
         // Carry the old point with the full vehicle pose first. Relative inertia is bounded,
         // so fast translation/rotation cannot drag a world-space endpoint through its own wall.
-        var carried=s.carriedLocal==null?s.position:world(c,s.carriedLocal,1);
+        var carried=world(c,s.tipLocal,1);
         s.lastAnchor=a;
         var holder=s.holder==null?null:level.getPlayerByUUID(s.holder);
         boolean carryingItem = holder != null && hasHoseItem(holder);
@@ -148,7 +151,7 @@ public final class BpHose {
             }
         }
         next=world(c,resolved,1);
-        var displacement=next.subtract(carried);s.position=next;s.carriedLocal=local(c,next);
+        var displacement=next.subtract(carried);s.tipLocal=resolved;
         if(holder==null) {
             if(chainTaut) {
                 double outward=s.velocity.dot(chainDirection);
@@ -156,15 +159,16 @@ public final class BpHose {
                 s.velocity=s.velocity.scale(.98);
             } else s.velocity=displacement.scale(.98);
         }
-        if(level.getGameTime()%4==0&&(s.published==null||s.published.distanceToSqr(next)>.000025)) {
-            s.published=next;
+        if(level.getGameTime()%4==0&&(s.publishedLocal==null||s.publishedLocal.distanceToSqr(resolved)>.000025)) {
+            s.publishedLocal=resolved;
             c.getLevel().sendBlockUpdated(c.getBlockPos(),c.getBlockState(),c.getBlockState(),2);
         }
     }
     private static Vec3 constrain(Vec3 p,Vec3 a,double length){var d=p.subtract(a);return d.lengthSqr()>length*length?a.add(d.normalize().scale(length)):p;}
     public static void writeRuntime(BpConnectorBlockEntity c,CompoundTag tag) {
         var s=c.hoseState();if(s.holder!=null)tag.putUUID("hose_holder",s.holder);
-        var point=local(c,head(c,1)).subtract(Vec3.atLowerCornerOf(c.getBlockPos()));
+        var tip=!c.hoseJoined()&&s.tipLocal!=null?s.tipLocal:local(c,head(c,1));
+        var point=tip.subtract(Vec3.atLowerCornerOf(c.getBlockPos()));
         tag.putDouble("hose_tip_x",point.x);tag.putDouble("hose_tip_y",point.y);tag.putDouble("hose_tip_z",point.z);
     }
     public static void readRuntime(BpConnectorBlockEntity c,CompoundTag tag) {
@@ -182,7 +186,7 @@ public final class BpHose {
     }
     public static void detach(BpConnectorBlockEntity c) {
         if(!c.hoseJoined())return;
-        var s=c.hoseState();s.position=head(c,1);s.published=s.position;s.lastAnchor=anchor(c,1);s.velocity=Vec3.ZERO;s.carriedLocal=local(c,s.position);s.lastMovement=Vec3.ZERO;
+        var s=c.hoseState();s.tipLocal=local(c,head(c,1));s.publishedLocal=s.tipLocal;s.lastAnchor=anchor(c,1);s.velocity=Vec3.ZERO;s.lastMovement=Vec3.ZERO;
     }
     public static void drop(Player player){var c=held(player);if(c!=null){c.hoseState().holder=null;c.sync();}}
     /** A hose item may be held while the player is joining two heads. */
@@ -205,5 +209,5 @@ public final class BpHose {
         return true;
     }
     public static AABB headBox(BpConnectorBlockEntity c,float partial){return BpHoseHead.bounds(c,partial);}
-    public static AABB serverPickBox(BpConnectorBlockEntity c){var box=headBox(c,1);var old=c.hoseState().published;return (old==null||c.hoseJoined()?box:box.minmax(box.move(old.subtract(head(c,1))))).inflate(.04);}
+    public static AABB serverPickBox(BpConnectorBlockEntity c){var box=headBox(c,1);var old=c.hoseState().publishedLocal;return (old==null||c.hoseJoined()?box:box.minmax(box.move(world(c,old,1).subtract(head(c,1))))).inflate(.04);}
 }

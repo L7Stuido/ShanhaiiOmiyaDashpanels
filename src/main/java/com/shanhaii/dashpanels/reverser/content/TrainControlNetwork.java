@@ -17,6 +17,21 @@ import java.util.*;
 
 /** One authoritative transmitter per connected set of vehicle bodies, with no relay feedback. */
 public final class TrainControlNetwork {
+    private static final Map<ServerLevel, Map<UUID, Boolean>> PANTOGRAPHS = new WeakHashMap<>();
+
+    private static final Map<ServerLevel, Map<Long, Integer>> PANTOGRAPH_INPUTS = new WeakHashMap<>();
+
+    /** A connected block-face input with value zero is an explicit lower command. */
+    public static Integer pantographInput(ServerLevel level, long position) {
+        var inputs = PANTOGRAPH_INPUTS.get(level);
+        return inputs == null ? null : inputs.get(position);
+    }
+
+    public static Boolean pantographCommand(ServerLevel level, UUID body) {
+        var commands = PANTOGRAPHS.get(level);
+        return commands == null ? null : commands.get(body);
+    }
+
     private static final Map<ServerLevel, Set<Module>> DRIVEN = new WeakHashMap<>();
     public record View(List<Module> local, List<Module> source, Set<Module> controllable,
                        Set<Module> modeSelectors, TrainControlModule transmitter, TrainControlModule trainNumberSource, int vehicles, int doorAlignment) {
@@ -29,8 +44,8 @@ public final class TrainControlNetwork {
         final List<TrainControlModule> controllers = new ArrayList<>();
     }
     private TrainControlNetwork() { }
-    public static void clear() { CabOutputAuthority.clear(); com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.clear(); com.shanhaii.dashpanels.reverser.traction.TrainDynamicsSampler.clear(); com.shanhaii.omiyadashpanels.operations.AutomaticDriving.clear(); com.shanhaii.omiyadashpanels.operations.ControllerTrainIdentity.clear(); DRIVEN.clear(); VIEWS.clear(); TrainControlMonitor.clear(); }
-    public static void forget(ServerLevel level) { CabOutputAuthority.forget(level); com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.forget(level); com.shanhaii.dashpanels.reverser.traction.TrainDynamicsSampler.forget(level); DRIVEN.remove(level); VIEWS.remove(level); }
+    public static void clear() { CabOutputAuthority.clear(); com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.clear(); com.shanhaii.dashpanels.reverser.traction.TrainDynamicsSampler.clear(); com.shanhaii.omiyadashpanels.operations.AutomaticDriving.clear(); com.shanhaii.omiyadashpanels.operations.ControllerTrainIdentity.clear(); PANTOGRAPH_INPUTS.clear(); PANTOGRAPHS.clear(); DRIVEN.clear(); VIEWS.clear(); TrainControlMonitor.clear(); }
+    public static void forget(ServerLevel level) { CabOutputAuthority.forget(level); com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.forget(level); com.shanhaii.dashpanels.reverser.traction.TrainDynamicsSampler.forget(level); PANTOGRAPH_INPUTS.remove(level); PANTOGRAPHS.remove(level); DRIVEN.remove(level); VIEWS.remove(level); }
     public static View view(ServerLevel level, TrainControlModule controller) {
         return VIEWS.getOrDefault(level, Map.of()).get(controller);
     }
@@ -164,6 +179,8 @@ public final class TrainControlNetwork {
             var b = CouplingNetworkSavedData.resolve(level.getServer(), link.second());
             if (a == null || b == null || !a.isCoverOpen() || !b.isCoverOpen()) continue;
             String av = CouplingPanels.vehicle(a), bv = CouplingPanels.vehicle(b);
+            // A parked short lead occupies two real ports, but carries no inter-car command.
+            if (av.equals(bv)) continue;
             graph.computeIfAbsent(av, ignored -> new LinkedHashSet<>()).add(bv);
             graph.computeIfAbsent(bv, ignored -> new LinkedHashSet<>()).add(av);
         }
@@ -447,15 +464,20 @@ public final class TrainControlNetwork {
                 for (var car : allCars) for (var desk : car.controllers) desk.doors = feedback;
             }
             var roomLight = CouplingControls.agreedSource(sources.getOrDefault("name:客室灯",List.of()));
+            var pantograph = CouplingControls.agreedSource(sources.getOrDefault("name:受电弓",List.of()));
             for (String id : component) {
                 Vehicle vehicle = vehicles.get(id);
                 if (vehicle == null) continue;
                 if (vehicle.controllers.isEmpty()) {
-                    if (roomSwitch(roomLight)) {
+                    if (relaySwitch(roomLight) || relaySwitch(pantograph)) {
                         for (var target : vehicle.modules) {
-                            if (!"客室灯".equals(target.getName()) || modeSelectors.contains(target)
-                                    || !roomSwitch(target)) continue;
-                            if (CouplingControls.copyForNetwork(roomLight,target)) {
+                            if (modeSelectors.contains(target) || !relaySwitch(target)) continue;
+                            var leader = switch (target.getName()) {
+                                case "客室灯" -> roomLight;
+                                case "受电弓" -> pantograph;
+                                default -> null;
+                            };
+                            if (relaySwitch(leader) && CouplingControls.copyForNetwork(leader,target)) {
                                 permissions.put(target,CabOutputAuthority.Access.REMOTE);
                                 nextDriven.add(target);
                             }
@@ -575,6 +597,34 @@ public final class TrainControlNetwork {
                 if (!modeSelectors.contains(old)) releaseReceiver(old);
             }
         }
+        var commands = PANTOGRAPHS.computeIfAbsent(level, ignored -> new HashMap<>());
+        commands.clear();
+        var inputs = PANTOGRAPH_INPUTS.computeIfAbsent(level, ignored -> new HashMap<>());
+        inputs.clear();
+        var manager = CableNetworkManager.get(level);
+        for (var vehicle : vehicles.values()) {
+            for (var module : vehicle.modules) {
+                if (!"受电弓".equals(module.getName()) || !relaySwitch(module)) continue;
+                var channels = cables.get(module.getParentPos().asLong());
+                if (channels != null) {
+                    var channel = edn.lakeopossmc.drivebysable.compat.dashpanels.DashPanelCableBridge.channelName(
+                            module.getName(), module instanceof Instruments.Control ? "PANTO" : "signal");
+                    for (var sink : channels.getOrDefault(channel, Set.of())) {
+                        if (sink.isModule()) continue;
+                        var pos = net.minecraft.core.BlockPos.of(sink.position());
+                        var face = net.minecraft.core.Direction.from3DDataValue(sink.direction());
+                        inputs.merge(sink.position(), manager.getSignalAt(pos, face), Math::max);
+                    }
+                }
+                var body = CouplingPanels.body(module);
+                if (body == null) continue;
+                var access = permissions.get(module);
+                if (access == CabOutputAuthority.Access.LOCAL || access == CabOutputAuthority.Access.REMOTE) {
+                    // Mirrored switches may coexist. A disagreeing pair must not raise the collector.
+                    commands.merge(body.getUniqueId(), Boolean.TRUE.equals(CouplingControls.read(module)), Boolean::logicalAnd);
+                }
+            }
+        }
         CabAtsAudio.sync(level,atsAudio);
         DRIVEN.put(level, nextDriven);
         VIEWS.put(level, nextViews);
@@ -591,13 +641,15 @@ public final class TrainControlNetwork {
         boolean applied = false;
         for (var m : modules) {
             int position;
-            if (m instanceof MNotchControllerModule notch && !notch.isThrottle()) position = notch.getAnalog();
+            if (m instanceof Instruments.Control lever && lever.combined() != null)
+                position = lever.combined().signal(lever.position(), 1);
+            else if (m instanceof MNotchControllerModule notch && !notch.isThrottle()) position = notch.getAnalog();
             else if (m instanceof MultiValveModule valve) position = valve.getAnalog();
             else if (m instanceof SingleValveModule valve) position = valve.getAnalog();
             else continue;
             Integer old = previous.put(m, position);
             if (old == null || position == old) continue;
-            if (m instanceof MNotchControllerModule) applied |= position > old;
+            if (m instanceof MNotchControllerModule || m instanceof Instruments.Control) applied |= position > old;
             else applied |= position == (m instanceof MultiValveModule ? 13 : 11);
         }
         return applied;
@@ -678,7 +730,7 @@ public final class TrainControlNetwork {
         }
         permissions.put(module,CabOutputAuthority.Access.STANDBY);DoorControls.release(module);return false;
     }
-    private static boolean roomSwitch(Module module) {
+    private static boolean relaySwitch(Module module) {
         return module instanceof BlackSwitchModule || module instanceof SwitchModule
                 || module instanceof Instruments.Control custom
                 && custom.instrument().definition.template == com.shanhaii.omiyadashpanels.instrument.Instrument.Template.SWITCH;

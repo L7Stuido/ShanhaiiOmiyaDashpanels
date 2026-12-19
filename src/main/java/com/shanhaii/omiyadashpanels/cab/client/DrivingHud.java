@@ -110,7 +110,7 @@ final class DrivingHud {
             }
             if (row.key().equals("system/clock")) clock = row.state().getString();
             if (CONTROLS.contains(type(row)) || type(row).equals("instrument_lever")
-                    && row.keyHints().containsKey("increase")) controls.add(row);
+                    && (row.keyHints().containsKey("increase") || row.appearance().detail() > 0)) controls.add(row);
             else if (row.keyHints().containsKey("close") && !row.name().equals("自动驾驶")) {
                 String side = row.name().startsWith("左") ? "左门" : "右门";
                 var press = row.keyHints().get("press");

@@ -6,6 +6,8 @@ import cn.wanggong.railbrakes.api.BrakePressureSnapshot;
 import cn.wanggong.railbrakes.blockentity.AirBrakeBlockEntity;
 import cn.wanggong.railbrakes.compat.BlueprintReadiness;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import com.shanhaii.omiyadashpanels.instrument.CombinedHandle;
+import com.shanhaii.omiyadashpanels.instrument.Instruments;
 import moth.boxxed.panels.api.module.Module;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -189,9 +191,13 @@ public final class PhysicalTraction {
         cab.forward=Direction.getNearest((float)direction.x,0,(float)direction.z);
         CabBindings.get(player.serverLevel()).setDirty();return true;
     }
-    public static boolean throttle(Module m){return m instanceof ElectricControllerModule||m instanceof ThrottleModule||m instanceof MNotchControllerModule n&&n.isThrottle();}
-    public static int maxNotch(Module m){return m instanceof ElectricControllerModule?5:m instanceof MNotchControllerModule n?n.getMaxPosition():15;}
-    public static double request(Module m){Object value=CouplingControls.read(m);return value instanceof Number n?Math.clamp(n.doubleValue()/maxNotch(m),0,1):0;}
+    public static boolean throttle(Module m){return CombinedHandle.matches(m)||m instanceof ElectricControllerModule||m instanceof ThrottleModule||m instanceof MNotchControllerModule n&&n.isThrottle();}
+    public static int maxNotch(Module m){
+        if (m instanceof Instruments.Control lever && lever.combined() != null) return lever.combined().power.length;
+        return m instanceof ElectricControllerModule?5:m instanceof MNotchControllerModule n?n.getMaxPosition():15;}
+    public static double request(Module m){
+        if (m instanceof Instruments.Control lever && lever.combined() != null) return lever.getAnalog() / 15d;
+        Object value=CouplingControls.read(m);return value instanceof Number n?Math.clamp(n.doubleValue()/maxNotch(m),0,1):0;}
     public static List<Module> localModules(TrainControlModule c){
         if(!(CouplingPanels.root(c) instanceof ServerLevel level))return List.of();
         return CouplingPanels.loaded(level).stream().flatMap(p->p.getModules().values().stream())
@@ -205,12 +211,12 @@ public final class PhysicalTraction {
         return local.stream().filter(m->throttle(m)||automaticBrake(m)||m instanceof SingleValveModule
                         ||m instanceof KeyedReverserModule||m instanceof ReverserControllerModule)
                 .sorted(Comparator.comparing(Module::getName).thenComparing(m->m.getParentPos().asLong())).limit(256)
-                .map(m->new Handle(throttle(m)?"牵引":m instanceof SingleValveModule?"单阀":m instanceof MultiValveModule?"自阀":
+                .map(m->new Handle(CombinedHandle.matches(m)?"联合手柄":throttle(m)?"牵引":m instanceof SingleValveModule?"单阀":m instanceof MultiValveModule?"自阀":
                         m instanceof KeyedReverserModule||m instanceof ReverserControllerModule?"换向":"挡位制动",
                     m.getName(),m.getParentPos().toShortString(),m==throttle||m==brake||m==reverser,
                     CouplingControls.read(m) instanceof Number n?n.doubleValue():0,throttle(m)?c.traction().maxKmh()*request(m):0)).toList();
     }
-    public static boolean automaticBrake(Module m){return m instanceof MultiValveModule||m instanceof MNotchControllerModule n&&!n.isThrottle();}
+    public static boolean automaticBrake(Module m){return CombinedHandle.matches(m)||m instanceof MultiValveModule||m instanceof MNotchControllerModule n&&!n.isThrottle();}
     /** Query the real world biome, never the remote Sable storage plot. Snow is precipitation too. */
     public static double weatherAdhesion(ServerLevel level,net.minecraft.world.phys.Vec3 worldPosition){
         if(!level.isRaining()||!level.dimensionType().hasSkyLight())return 1;
