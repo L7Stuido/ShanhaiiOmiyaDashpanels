@@ -27,10 +27,14 @@ public final class SignalSectionService {
     private final Set<UUID> emergencySections = new HashSet<>();
     private final Map<UUID, List<Step>> paths = new HashMap<>();
     private final Map<UUID, SignalSection> sections = new LinkedHashMap<>();
+    /** Reverse index used by occupancy refreshes. Each physical edge only visits
+     * the sections that actually contain a span on that edge. */
+    private final Map<String, List<SectionSpan>> occupancyIndex = new HashMap<>();
     private DispatchSavedData data;
     private Map<String, Map<String, TrainOccupancy.Extent>> traffic = Map.of();
     private record DirectedSpan(UUID section, double start, double end) {}
     private record DirectionKey(String edge, String heading) {}
+    private record SectionSpan(UUID section, double low, double high) {}
     private final Map<DirectionKey,List<DirectedSpan>> spansByDirection = new HashMap<>();
     private boolean topologyChanged;
     private List<StationZone> stationZones = List.of();
@@ -330,6 +334,7 @@ public final class SignalSectionService {
         }
         if (spansChanged) rebuildDirectedSpans();
         stationOwners.keySet().retainAll(live);
+        if (spansChanged) rebuildOccupancyIndex();
         Map<String, Map<String, TrainOccupancy.Extent>> byEdge = new HashMap<>();
         for (var train : Create.RAILWAYS.trains.values()) {
             List<TravellingPoint> points = new ArrayList<>();
@@ -341,18 +346,32 @@ public final class SignalSectionService {
             for (String edge : train.occupiedEdges()) byEdge.computeIfAbsent(edge, k -> new HashMap<>())
                     .put(train.id(), train.occupiedSpans().getOrDefault(edge, new TrainOccupancy.Extent(0, 1)));
         }
-        for (SignalSection section : sections.values()) {
-            Set<String> found = new HashSet<>();
-            for (Step step : paths.getOrDefault(section.id(), List.of())) {
-                double low = step.low(), high = step.high();
-                byEdge.getOrDefault(step.edge.id, Map.of()).forEach((train, extent) -> {
-                    if (extent.intersects(low, high)) found.add(train);
+        Map<UUID, Set<String>> indexedOccupants = new HashMap<>();
+        for (UUID id : sections.keySet()) indexedOccupants.put(id, new HashSet<>());
+        for (var entry : byEdge.entrySet()) {
+            for (SectionSpan span : occupancyIndex.getOrDefault(entry.getKey(), List.of())) {
+                Set<String> found = indexedOccupants.get(span.section());
+                if (found == null) continue;
+                entry.getValue().forEach((train, extent) -> {
+                    if (extent.intersects(span.low(), span.high())) found.add(train);
                 });
             }
-            occupants.put(section.id(), found);
         }
+        occupants.clear();
+        occupants.putAll(indexedOccupants);
         traffic=byEdge;
         updateEmergencies();
+    }
+
+    private void rebuildOccupancyIndex() {
+        occupancyIndex.clear();
+        for (var entry : paths.entrySet()) {
+            for (Step step : entry.getValue()) {
+                occupancyIndex.computeIfAbsent(step.edge.id, ignored -> new ArrayList<>())
+                        .add(new SectionSpan(entry.getKey(), step.low(), step.high()));
+            }
+        }
+        occupancyIndex.replaceAll((edge, spans) -> List.copyOf(spans));
     }
 
     private void updateEmergencies() {

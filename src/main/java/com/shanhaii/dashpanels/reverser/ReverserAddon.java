@@ -24,6 +24,7 @@ public class ReverserAddon {
 
     public ReverserAddon(IEventBus modEventBus, net.neoforged.fml.ModContainer container) {
         container.registerConfig(net.neoforged.fml.config.ModConfig.Type.SERVER, com.shanhaii.omiyadashpanels.cab.CabConfig.SPEC);
+        container.registerConfig(net.neoforged.fml.config.ModConfig.Type.CLIENT, com.shanhaii.omiyadashpanels.crew.client.PassengerConfig.SPEC);
         com.shanhaii.omiyadashpanels.pantograph.PantographPositionRegistration.register(modEventBus);
         NeoForge.EVENT_BUS.addListener(com.shanhaii.omiyadashpanels.pantograph.PantographPositionRegistration::interact);
         com.shanhaii.omiyadashpanels.instrument.Workshop.register(modEventBus);

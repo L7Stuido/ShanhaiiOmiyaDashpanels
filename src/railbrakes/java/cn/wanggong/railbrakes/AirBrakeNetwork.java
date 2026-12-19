@@ -142,14 +142,24 @@ public final class AirBrakeNetwork {
 
         // Front/rear faces are the two physical cable ends. A port pair can belong to
         // different Sable sub-levels; world-space matching is intentional here.
+        // A small consist is cheaper to scan directly. Rebuild the grid with the current Sable poses.
+        final PortGrid grid = ports.size() > 32 ? new PortGrid(ports.size()) : null;
+        if (grid != null) {
+            for (int i = 0; i < ports.size(); i++) {
+                Vec3 point = ports.get(i).point;
+                grid.add(i, point.x, point.z);
+            }
+        }
         for (int i = 0; i < ports.size(); i++) {
-            for (int j = i + 1; j < ports.size(); j++) {
-                final Port a = ports.get(i);
-                final Port b = ports.get(j);
+            final Port a = ports.get(i);
+            final var nearby = grid == null ? null : grid.following(i, a.point.x, a.point.z);
+            int count = nearby == null ? ports.size() - i - 1 : nearby.size();
+            for (int j = 0; j < count; j++) {
+                final Port b = ports.get(nearby == null ? i + 1 + j : nearby.getInt(j));
                 if (a.nodeIndex == b.nodeIndex || a.direction == b.direction) continue;
-                if (!a.node.isPneumaticPortOpen(a.direction) || !b.node.isPneumaticPortOpen(b.direction)) continue;
                 if (a.point.distanceToSqr(b.point) > 0.09) continue;
                 if (a.normal.dot(b.normal) > -0.5) continue;
+                if (!a.node.isPneumaticPortOpen(a.direction) || !b.node.isPneumaticPortOpen(b.direction)) continue;
                 if (sameRootLevel(a.node, b.node)) {
                     groups.union(a.nodeIndex, b.nodeIndex);
                     links.add(new Link(a.nodeIndex, b.nodeIndex));
@@ -167,12 +177,17 @@ public final class AirBrakeNetwork {
             }
         }
 
-        final Map<Integer, List<AirBrakeBlockEntity>> components = new java.util.HashMap<>();
+        final Map<Integer, PipeComponent> components = new java.util.HashMap<>();
         for (int i = 0; i < nodes.size(); i++) {
-            components.computeIfAbsent(groups.find(i), ignored -> new ArrayList<>()).add(nodes.get(i));
+            components.computeIfAbsent(groups.find(i), ignored -> new PipeComponent()).nodes.add(nodes.get(i));
+        }
+        // All unions have completed. Retain repeated and reverse links in their original flow order.
+        for (Link link : links) {
+            components.get(groups.find(link.firstIndex)).links.add(link);
         }
 
-        for (final List<AirBrakeBlockEntity> component : components.values()) {
+        for (final PipeComponent pipe : components.values()) {
+            final List<AirBrakeBlockEntity> component = pipe.nodes;
             final List<LeadAudioIntent> audioIntents = simulateCommands(component);
             boolean leaking = containsAny(component, valveLeakNodes);
             if (leaking) applyOpenValveLeak(component);
@@ -180,7 +195,7 @@ public final class AirBrakeNetwork {
                     && component.stream().allMatch(AirBrakeBlockEntity::manualTrain)
                     && !audioIntents.getFirst().node().isSteppedAutomatic();
             if (train) distributeTrainPipe(component, audioIntents.getFirst().node());
-            else equalize(component, groups, links, nodes);
+            else if (!pipe.links.isEmpty()) equalize(pipe, nodes);
             boolean charged = !leaking && finishReleaseCharge(component, audioIntents);
             if (train) updateTrainCylinders(component);
             else updateCylinders(component);
@@ -481,14 +496,16 @@ public final class AirBrakeNetwork {
         if (wasRunning != running) node.sync();
     }
 
-    private static void equalize(final List<AirBrakeBlockEntity> component, final UnionFind groups,
-                                 final List<Link> links, final List<AirBrakeBlockEntity> nodes) {
-        final double chargeMultiplier = pressureChargeMultiplier(component);
-        for (final Link link : links) {
-            if (groups.find(link.firstIndex) != groups.find(link.secondIndex)) continue;
+    private static final class PipeComponent {
+        final List<AirBrakeBlockEntity> nodes = new ArrayList<>();
+        final List<Link> links = new ArrayList<>();
+    }
+
+    private static void equalize(final PipeComponent pipe, final List<AirBrakeBlockEntity> nodes) {
+        final double chargeMultiplier = pressureChargeMultiplier(pipe.nodes);
+        for (final Link link : pipe.links) {
             final AirBrakeBlockEntity first = nodes.get(link.firstIndex);
             final AirBrakeBlockEntity second = nodes.get(link.secondIndex);
-            if (!component.contains(first) || !component.contains(second)) continue;
             final double bpFlow = (first.getBpPressure() - second.getBpPressure())
                     * 0.18 * PRESSURE_RATE_SCALE * chargeMultiplier;
             first.applyBaseState(first.getMrPressure(), first.getBpPressure() - bpFlow,

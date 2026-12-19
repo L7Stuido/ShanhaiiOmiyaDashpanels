@@ -1,5 +1,6 @@
 package jp.omiyalab.omiyasignals.rail;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -9,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
@@ -309,11 +311,22 @@ public class RailSnapshotService {
                 createBySection.computeIfAbsent(group, ignored -> new ArrayList<>()).add(train.id.toString()));
         }
 
+        Map<UUID, List<UUID>> intersections = new HashMap<>();
+        Set<UUID> directlyOccupied = new HashSet<>();
+        for (SignalEdgeGroup group : Create.RAILWAYS.signalEdgeGroups.values()) {
+            intersections.put(group.id, group.intersecting.values().stream().filter(Objects::nonNull).toList());
+            if (!createBySection.getOrDefault(group.id, List.of()).isEmpty()
+                || !physicalBySection.getOrDefault(group.id, List.of()).isEmpty()) {
+                directlyOccupied.add(group.id);
+            }
+        }
+        Set<UUID> effectiveOccupancy = propagateEffectiveOccupancy(intersections, directlyOccupied);
         List<SectionView> sections = new ArrayList<>();
         for (SignalEdgeGroup group : Create.RAILWAYS.signalEdgeGroups.values()) {
             List<String> createTrains = createBySection.getOrDefault(group.id, List.of());
             List<String> physics = physicalBySection.getOrDefault(group.id, List.of());
-            boolean occupied = data.isEmergencyGroup(group.id) || isEffectivelyOccupied(group.id, createBySection, physicalBySection, new HashSet<>());
+            boolean occupied = data.isEmergencyGroup(group.id)
+                || effectiveOccupancy.contains(group.id);
             sections.add(new SectionView(
                 group.id.toString(), color(group), occupied, group.reserved != null,
                 data.isSectionClosed(group.id), data.isRouteSectionLocked(group.id), createTrains, physics, data.isEmergencyGroup(group.id)
@@ -381,29 +394,25 @@ public class RailSnapshotService {
         return count;
     }
 
-    private boolean isEffectivelyOccupied(
-        UUID id,
-        Map<UUID, List<String>> createBySection,
-        Map<UUID, List<String>> physicalBySection,
-        Set<UUID> visited
+    static Set<UUID> propagateEffectiveOccupancy(
+        Map<UUID, ? extends Collection<UUID>> intersections,
+        Set<UUID> directlyOccupied
     ) {
-        if (!visited.add(id)) {
-            return false;
-        }
-        SignalEdgeGroup group = Create.RAILWAYS.signalEdgeGroups.get(id);
-        if (group == null) {
-            return false;
-        }
-        if (!createBySection.getOrDefault(id, List.of()).isEmpty()
-            || !physicalBySection.getOrDefault(id, List.of()).isEmpty()) {
-            return true;
-        }
-        for (UUID intersecting : group.intersecting.values()) {
-            if (isEffectivelyOccupied(intersecting, createBySection, physicalBySection, visited)) {
-                return true;
+        Map<UUID, Set<UUID>> reverse = new HashMap<>();
+        for (var entry : intersections.entrySet()) {
+            for (UUID child : entry.getValue()) {
+                if (child != null) reverse.computeIfAbsent(child, ignored -> new HashSet<>()).add(entry.getKey());
             }
         }
-        return false;
+        Set<UUID> effective = new HashSet<>(directlyOccupied);
+        ArrayDeque<UUID> pending = new ArrayDeque<>(directlyOccupied);
+        while (!pending.isEmpty()) {
+            UUID occupied = pending.removeFirst();
+            for (UUID parent : reverse.getOrDefault(occupied, Set.of())) {
+                if (effective.add(parent)) pending.addLast(parent);
+            }
+        }
+        return effective;
     }
 
     public boolean hasTrain(String trainId) {

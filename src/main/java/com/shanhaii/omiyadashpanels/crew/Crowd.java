@@ -15,10 +15,12 @@ final class Crowd {
     static final int STEP = 4;
     final CabinCache cabins = new CabinCache();
     private record Car(UUID body, BlockPos anchor) {}
-    private record Group(Vec3 center,List<CrowdFrame.Person> people) {}
+    private record Group(Vec3 center,List<CrowdFrame.Person> people,List<CrowdFrame.Visual> visuals) {}
+    private record VisualKey(BlockPos anchor, boolean riding) {}
     private final Map<Car,CarPassengers> cars = new HashMap<>();
     private final List<Group> visible = new ArrayList<>();
     private final Set<UUID> watching = new HashSet<>();
+    private final Map<UUID,Map<VisualKey,Long>> layouts = new HashMap<>();
     private final List<PlatformPhotography> targets = new ArrayList<>();
     private final List<Platform> active = new ArrayList<>();
     private final List<Platform> remote = new ArrayList<>();
@@ -120,7 +122,10 @@ final class Crowd {
             if (!nearby(level,entry.center())) continue;
             var group = new ArrayList<CrowdFrame.Person>();
             manifest.append(group);
-            if (!group.isEmpty()) visible.add(new Group(body.logicalPose().transformPosition(car.anchor().getCenter()),group));
+            var visual=manifest.visual(CrowdFrame.groupId(car.anchor(),true),car,now);
+            if (!group.isEmpty() || visual!=null)
+                visible.add(new Group(body.logicalPose().transformPosition(car.anchor().getCenter()),group,
+                        visual==null ? List.of() : List.of(visual)));
         }
     }
 
@@ -134,19 +139,44 @@ final class Crowd {
             var origin = Vec3.atLowerCornerOf(platform.origin);
             var people = new ArrayList<CrowdFrame.Person>();
             platform.snapshot(now,people);
-            if (!people.isEmpty()) visible.add(new Group(origin,people));
+            var visual = platform.visual(CrowdFrame.groupId(platform.origin,false),now);
+            if (!people.isEmpty() || visual != null)
+                visible.add(new Group(origin,people,visual == null ? List.of() : List.of(visual)));
         }
         watching.removeIf(id -> level.getPlayerByUUID(id)==null);
+        layouts.keySet().removeIf(id -> level.getPlayerByUUID(id) == null);
         for (var p : level.players()) {
             if (!p.connection.hasChannel(CrowdFrame.TYPE)) continue;
             var people = new ArrayList<CrowdFrame.Person>();
+            var known = layouts.computeIfAbsent(p.getUUID(), ignored -> new HashMap<>());
+            var seen = new HashSet<VisualKey>();
+            var wireVisuals = new ArrayList<CrowdFrame.Visual>();
+            int remainingSlots = CrowdFrame.SLOT_BUDGET;
             for (var group : visible) {
-                if (p.distanceToSqr(group.center)<192*192 && people.size()+group.people.size()<=4096)
-                    people.addAll(group.people);
+                if (p.distanceToSqr(group.center) >= 192 * 192) continue;
+                if (people.size() + group.people.size() <= 4096) people.addAll(group.people);
+                for (var visual : group.visuals) {
+                    if (wireVisuals.size() >= 4096) break;
+                    var key = new VisualKey(visual.anchor(), visual.riding());
+                    Long previous = known.get(key);
+                    // Stagger refreshes so a clock reset or a dropped client frame can self-heal.
+                    boolean refresh = Math.floorMod(now / STEP + visual.id(), 50) == 0;
+                    if (previous != null && previous == visual.seed() && !refresh) {
+                        wireVisuals.add(visual.withoutSlots());
+                    } else {
+                        // A new layout that does not fit is retried on the next snapshot.
+                        if (visual.slots().size() > remainingSlots) continue;
+                        remainingSlots -= visual.slots().size();
+                        known.put(key, visual.seed());
+                        wireVisuals.add(visual);
+                    }
+                    seen.add(key);
+                }
             }
-            if (people.isEmpty() && !watching.remove(p.getUUID())) continue;
-            if (!people.isEmpty()) watching.add(p.getUUID());
-            PacketDistributor.sendToPlayer(p,new CrowdFrame(now,people));
+            known.keySet().removeIf(key -> !seen.contains(key));
+            if (people.isEmpty() && wireVisuals.isEmpty() && !watching.remove(p.getUUID())) continue;
+            if (!people.isEmpty() || !wireVisuals.isEmpty()) watching.add(p.getUUID());
+            PacketDistributor.sendToPlayer(p,new CrowdFrame(now,people,wireVisuals));
         }
     }
 }

@@ -443,15 +443,22 @@ public final class RailwayOperations extends SavedData {
 
         long now = (long) seconds, day = now / 86400;
         if(runs.size()>=1000) pruneCompleted(256);
+        // Build the active-service set once. The previous per-service stream
+        // scanned every run, which made a large timetable scale as services × runs.
+        Set<UUID> activeServices = new HashSet<>();
+        for (Run run : runs.values()) {
+            if (!Set.of("COMPLETE", "CANCELLED").contains(run.state)) activeServices.add(run.service);
+        }
         for (Service s : services.values()) {
             if(s.departureSecond<0)continue; // On-demand service is started by the dispatcher.
             long dueDay = now % 86400 >= s.departureSecond ? day : day - 1;
             if(dueDay>s.finalDay || (s.operatingDays&(1<<Math.floorMod(dueDay,7)))==0)continue;
             if (dueDay < s.effectiveDay || (!s.daily && dueDay != s.effectiveDay) || dueDay <= dispatched.getOrDefault(s.id, -1L)) continue;
             // Do not create a second concurrent run for the same service.
-            if (runs.values().stream().anyMatch(r -> r.service.equals(s.id) && !Set.of("COMPLETE","CANCELLED").contains(r.state))) continue;
+            if (activeServices.contains(s.id)) continue;
             if (runs.size() >= 1024) break; // Retention can be explicitly managed, never silently lose active runs.
             dispatch(s,dueDay);
+            activeServices.add(s.id);
         }
         for (Run run : runs.values()) {
             if (Set.of("COMPLETE","CANCELLED").contains(run.state)||run.controller!=null||run.paused) continue;

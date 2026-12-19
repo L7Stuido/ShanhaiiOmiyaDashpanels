@@ -20,6 +20,7 @@ import net.neoforged.fml.ModList;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -217,16 +218,25 @@ public final class SimurailCouplerLinkManager {
 
         List<BpConnectorBlockEntity> connectors = connectors(level);
         Map<BpConnectorBlockEntity, BlockEntity> couplers = new IdentityHashMap<>();
-        for (BpConnectorBlockEntity connector : connectors) {
+        Map<BlockPos, List<Integer>> byCoupler = new HashMap<>();
+        Map<BlockPos, List<BpConnectorBlockEntity>> byConnector = new HashMap<>();
+        for (int index = 0; index < connectors.size(); index++) {
+            BpConnectorBlockEntity connector = connectors.get(index);
+            byConnector.computeIfAbsent(connector.getBlockPos(), pos -> new ArrayList<>(1)).add(connector);
             var reference = connector.simurailCouplerReference();
             if (reference == null) continue;
             BlockEntity coupler = resolveCoupler(level, reference);
-            if (isSimurailCoupler(coupler) && coupler.getLevel() == level) couplers.put(connector, coupler);
+            if (isSimurailCoupler(coupler) && coupler.getLevel() == level) {
+                couplers.put(connector, coupler);
+                byCoupler.computeIfAbsent(reference.pos(), pos -> new ArrayList<>(1)).add(index);
+            }
         }
 
         for (BpConnectorBlockEntity connector : connectors) {
             if (!connector.automaticCouplingLinked()) continue;
-            BpConnectorBlockEntity peer = linkedPeer(connector, connectors);
+            var hose = connector.getLink(PneumaticEndpointBlock.getFront(connector.getBlockState()));
+            if (hose == null) continue;
+            BpConnectorBlockEntity peer = linkedPeer(connector, byConnector.getOrDefault(hose.pos(), List.of()));
             if (peer == null) continue;
             var connectorReference = connector.simurailCouplerReference();
             var peerReference = peer.simurailCouplerReference();
@@ -246,7 +256,11 @@ public final class SimurailCouplerLinkManager {
             BpConnectorBlockEntity first = connectors.get(firstIndex);
             var firstReference = first.simurailCouplerReference();
             if (!first.simurailCouplingEnabled() || firstReference == null || !couplers.containsKey(first)) continue;
-            for (int secondIndex = firstIndex + 1; secondIndex < connectors.size(); secondIndex++) {
+            // Positions narrow the search only. Recheck both body UUIDs and the live mechanical joint.
+            var partnerPos = partner(couplers.get(first));
+            if (partnerPos == null) continue;
+            for (int secondIndex : byCoupler.getOrDefault(partnerPos, List.of())) {
+                if (secondIndex <= firstIndex) continue;
                 BpConnectorBlockEntity second = connectors.get(secondIndex);
                 var secondReference = second.simurailCouplerReference();
                 if (!second.simurailCouplingEnabled() || secondReference == null || !couplers.containsKey(second)

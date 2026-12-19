@@ -10,6 +10,8 @@ import static com.shanhaii.omiyadashpanels.crew.PlatformPlan.Kind;
 
 /** A flat, painted platform graph. Walkers share paths and exits. Only final waiting and boarding targets are reserved. */
 final class Platform {
+    private static final int IDLE_WALKERS = 32;
+    private long busyUntil = Long.MIN_VALUE;
     final BlockPos origin;
     final UUID station;
     final PlatformPlan plan;
@@ -166,6 +168,7 @@ final class Platform {
     }
 
     static final class Cell {
+        final Platform platform;
         final BlockPos block;
         final double plane;
         Vec3 feet;
@@ -181,7 +184,8 @@ final class Platform {
         int visited;
         long checked = -1;
         boolean clear, waiting, patrol, walkZone, exit;
-        Cell(BlockPos block, double height) {
+        Cell(Platform platform, BlockPos block, double height) {
+            this.platform = platform;
             this.block = block;
             this.plane = height;
             square=this;
@@ -191,6 +195,7 @@ final class Platform {
 
         // Distinct door lanes share the painted square and its checked edges.
         private Cell(Cell base,double dx,double dz) {
+            platform = base.platform;
             square=base;
             block=base.block;
             plane=base.plane;
@@ -222,7 +227,10 @@ final class Platform {
                 checked = now+20;
                 double surface = WalkingSurface.height(level,block,plane);
                 clear = Double.isFinite(surface);
-                if (clear && surface!=feet.y) feet = new Vec3(feet.x,surface,feet.z);
+                if (clear && surface!=feet.y) {
+                    feet = new Vec3(feet.x,surface,feet.z);
+                    platform.visualSlots = null;
+                }
             }
             return clear;
         }
@@ -300,7 +308,7 @@ final class Platform {
             for (int x=a.x(); x<=a.endX(); x++) for (int z=a.z(); z<=a.endZ(); z++) {
                 var point = new BlockPos(origin.getX()+x,(int)Math.floor(height),origin.getZ()+z);
                 painted.get(a.kind()).add(point);
-                grid.computeIfAbsent(point,p -> new Cell(p,height));
+            grid.computeIfAbsent(point,p -> new Cell(this,p,height));
             }
         }
         excluded=painted.get(Kind.BLOCK);
@@ -361,6 +369,9 @@ final class Platform {
         long now = level.getGameTime();
         clock=now;
         dormant=false;
+        // Door and approach reports arrive after tick(). Keep the queue warm between reports.
+        if (serving) busyUntil = now + 40;
+        boolean busy = now <= busyUntil;
         boarding.clear();
         staging.clear();
         atPlatform.clear();
@@ -375,7 +386,22 @@ final class Platform {
             lastDemand=now;
         }
         // Spread restoration over several ticks. Unplaced passengers stay in the queue.
-        for (int i=0;i<32 && !waitingIds.isEmpty();i++) {
+        if (!busy && people.size() > IDLE_WALKERS) {
+            int keep = IDLE_WALKERS;
+            for (var it = people.iterator(); it.hasNext();) {
+                Walker walker = it.next();
+                if (walker.leaving || fan(walker)) continue;
+                if (keep > 0) {
+                    keep--;
+                    continue;
+                }
+                waitingIds.addLast(walker.id);
+                walker.release();
+                it.remove();
+            }
+        }
+        int materialize = busy ? 32 : Math.max(0, IDLE_WALKERS - activeOrdinary());
+        for (int i=0;i<materialize && !waitingIds.isEmpty();i++) {
             var cell=free(level,Kind.WAIT);
             if (cell==null) cell=free(level,Kind.SPAWN);
             if (cell==null) break;
@@ -384,9 +410,19 @@ final class Platform {
             people.add(walker);
         }
         while (credit>=1200 && waitingCount()<plan.capacity()) {
+            int id=random.nextInt();
+            if (!busy && activeOrdinary() >= IDLE_WALKERS) {
+                waitingIds.addLast(id);
+                credit-=1200;
+                continue;
+            }
             var cell = free(level,Kind.SPAWN);
-            if (cell==null) break;
-            var walker = new Walker(random.nextInt(),cell,false);
+            if (cell==null) {
+                waitingIds.addLast(id);
+                credit-=1200;
+                continue;
+            }
+            var walker = new Walker(id,cell,false);
             walker.target(waitingPlace(level,walker));
             people.add(walker);
             credit -= 1200;
@@ -418,6 +454,12 @@ final class Platform {
         }
         // Resume after the last search so blocked passengers cannot monopolize future updates.
         if (resumeAt>0) Collections.rotate(people,-resumeAt);
+    }
+
+    private int activeOrdinary() {
+        int count=0;
+        for (var walker:people) if (!walker.leaving && !fan(walker)) count++;
+        return count;
     }
 
     private Cell waitingPlace(ServerLevel level,Walker walker) {
@@ -607,6 +649,7 @@ final class Platform {
     void snapshot(long now,List<CrowdFrame.Person> output) {
         var base = Vec3.atLowerCornerOf(origin);
         for (var w : people) {
+            if (!fan(w) && !w.headingToDoor && w.stagingFor==null) continue;
             boolean idle = w.shooting || !fan(w) && (w.waiting() || w.stagingFor!=null && w.cell==w.goal && w.next==null);
             output.add(new CrowdFrame.Person(w.id,origin,w.position.subtract(base),w.yaw,0,false,idle,
                     w.shooting ? CrowdFrame.Person.FILM : CrowdFrame.Person.NORMAL));
@@ -615,6 +658,32 @@ final class Platform {
             int action = now<a.gestureUntil ? CrowdFrame.Person.WARN : CrowdFrame.Person.STAFF;
             output.add(new CrowdFrame.Person(a.id,origin,a.position.subtract(base),a.yaw,0,false,false,action));
         }
+    }
+
+    private List<CrowdFrame.Slot> visualSlots;
+    private long layoutSeed;
+
+    CrowdFrame.Visual visual(int id,long now) {
+        int count = waitingIds.size();
+        for (var walker : people) {
+            if (!walker.leaving && !fan(walker) && !walker.headingToDoor && walker.stagingFor == null) count++;
+        }
+        if (count == 0) return null;
+        // Repainting creates a new platform. Ground sampling invalidates changed heights.
+        if (visualSlots == null) {
+            var base = Vec3.atLowerCornerOf(origin);
+            var slots = new ArrayList<CrowdFrame.Slot>();
+            layoutSeed = origin.asLong() * 0x9E3779B97F4A7C15L;
+            for (var cell : grid.values()) {
+                if (!cell.walkZone && !cell.waiting) continue;
+                var point = cell.feet.subtract(base);
+                slots.add(new CrowdFrame.Slot(point, 0, false));
+                layoutSeed = layoutSeed * 31 + point.hashCode();
+            }
+            visualSlots = List.copyOf(slots);
+        }
+        return new CrowdFrame.Visual(id, origin, Vec3.ZERO, Vec3.ZERO, count, 0, false,
+                layoutSeed, visualSlots, 0);
     }
 
     private Cell free(ServerLevel level,Kind kind) {

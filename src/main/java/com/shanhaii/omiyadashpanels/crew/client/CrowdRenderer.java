@@ -32,6 +32,7 @@ final class CrowdRenderer {
         clock=new CrowdPlayback();
         frame = null;
         level = null;
+        LocalCrowd.clear();
     }
 
     static void accept(CrowdFrame next) {
@@ -52,6 +53,7 @@ final class CrowdRenderer {
     }
 
     private static void present(CrowdFrame next) {
+        next=LocalCrowd.expand(next);
         previous.clear();
         fromTick=frame==null ? next.tick() : frame.tick();
         if (frame!=null) {
@@ -74,7 +76,7 @@ final class CrowdRenderer {
         if (mc.level!=level || !mc.isPaused() && clock.stale(now)) { clear(); return; }
         double tick=clock.sample(now);
         while (!buffer.isEmpty() && tick>=frame.tick()) present(buffer.removeFirst());
-        if (frame.people().isEmpty()) return;
+        if (frame.people().isEmpty() && frame.visuals().isEmpty()) return;
         float blend=frame.tick()==fromTick ? 1 : (float)Math.clamp((tick-fromTick)/(frame.tick()-fromTick),0,1);
         var transforms = new HashMap<BlockPos,Matrix4f>();
         for (var p : frame.people()) {

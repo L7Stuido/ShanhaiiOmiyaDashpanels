@@ -37,6 +37,7 @@ final class CarPassengers {
 
     private final Map<Integer,Rider> riders = new LinkedHashMap<>();
     private final BitSet taken = new BitSet();
+    private final BitSet playerTaken = new BitSet();
     private UUID action;
     private final Map<Vec3,Long> admitUntil = new HashMap<>();
     private long lastSeen, lastRemote=Long.MIN_VALUE;
@@ -229,6 +230,7 @@ final class CarPassengers {
 
     private void reserve(ServerLevel level,ModelSeats car) {
         taken.clear();
+        playerTaken.clear();
         for (var player : level.players()) {
             var mount = player.getVehicle();
             if (mount==null) continue;
@@ -236,7 +238,10 @@ final class CarPassengers {
             var position=mount.position().subtract(Vec3.atLowerCornerOf(anchor));
             for (int i=0;i<layout.size();i++) {
                 int seat=layout.get(i).seat();
-                if (seat>=0 && position.distanceToSqr(car.seats.get(seat))<.04) taken.set(i);
+                if (seat>=0 && position.distanceToSqr(car.seats.get(seat))<.04) {
+                    taken.set(i);
+                    playerTaken.set(i);
+                }
             }
         }
         // Keep other passengers in their current seats when a player takes one.
@@ -468,8 +473,37 @@ final class CarPassengers {
 
     void append(List<CrowdFrame.Person> output) {
         for (var r : riders.values()) {
-            int action = r.film!=null && r.gate==null && r.sit==0 ? CrowdFrame.Person.FILM : CrowdFrame.Person.NORMAL;
-            output.add(new CrowdFrame.Person(r.id,anchor,r.at,r.yaw,r.sit,true,r.gate==null,action));
+            if (r.film!=null && r.gate==null && r.sit==0)
+                output.add(new CrowdFrame.Person(r.id,anchor,r.at,r.yaw,r.sit,true,true,CrowdFrame.Person.FILM));
+            else if (r.gate!=null)
+                output.add(new CrowdFrame.Person(r.id,anchor,r.at,r.yaw,r.sit,true,false,CrowdFrame.Person.NORMAL));
         }
+    }
+
+    CrowdFrame.Visual visual(int id,ModelSeats car,long now) {
+        int count=0,seated=0;
+        Vec3 min=new Vec3(Double.POSITIVE_INFINITY,Double.POSITIVE_INFINITY,Double.POSITIVE_INFINITY);
+        Vec3 max=new Vec3(Double.NEGATIVE_INFINITY,Double.NEGATIVE_INFINITY,Double.NEGATIVE_INFINITY);
+        var slots=new ArrayList<CrowdFrame.Slot>();
+        for (int i=0;i<layout.size();i++) {
+            if (playerTaken.get(i)) continue;
+            var place=layout.get(i);
+            slots.add(new CrowdFrame.Slot(place.point(),place.yaw(),!place.standing()));
+        }
+        for (var r:riders.values()) {
+            if (r.film!=null) continue;
+            if (r.gate!=null) continue;
+            count++;
+            if (r.gate==null && r.sit>=.95) seated++;
+            var point=r.at;
+            min=new Vec3(Math.min(min.x,point.x),Math.min(min.y,point.y),Math.min(min.z,point.z));
+            max=new Vec3(Math.max(max.x,point.x),Math.max(max.y,point.y),Math.max(max.z,point.z));
+        }
+        if (count==0) return null;
+        int doorMask=0;
+        for (int i=0;i<car.doors.size();i++) if (car.open(car.doors.get(i),now)) doorMask|=1<<Math.min(i,30);
+        long seed=anchor.asLong()*0xC2B2AE3D27D4EB4FL;
+        for (var slot:slots) seed=seed*31+slot.point().hashCode();
+        return new CrowdFrame.Visual(id,anchor,min,max,count,seated,true,seed,slots,doorMask);
     }
 }

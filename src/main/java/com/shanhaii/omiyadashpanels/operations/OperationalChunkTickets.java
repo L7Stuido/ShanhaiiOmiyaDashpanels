@@ -27,7 +27,9 @@ public final class OperationalChunkTickets {
     private static final Map<RailwayOperations.Run,Approach> APPROACHES=new WeakHashMap<>();
     public static void register(RegisterTicketControllersEvent event){event.register(TICKETS);}
     public static void observe(ServerLevel level,RailwayOperations.Run run,BlockPos controller){
-        var chunks=new HashSet<Long>();add(chunks,Sable.HELPER.projectOutOfSubLevel(level,controller.getCenter()));
+        var chunks=new HashSet<Long>();
+        var centers=new HashSet<Long>();
+        add(chunks,centers,Sable.HELPER.projectOutOfSubLevel(level,controller.getCenter()));
         // Walk the socket graph too: trailers need no total controller to stay in the loaded consist.
         var start=com.shanhaii.dashpanels.reverser.compat.SableDashpanelsAccess.findBlockEntity(level,controller);
         Set<String> vehicles=new HashSet<>();if(start instanceof moth.boxxed.panels.api.panel.AbstractPanelBlockEntity panel)
@@ -36,11 +38,21 @@ public final class OperationalChunkTickets {
         do{added=false;for(var link:links){var a=CouplingNetworkSavedData.resolve(level.getServer(),link.first());var b=CouplingNetworkSavedData.resolve(level.getServer(),link.second());
             if(a!=null&&b!=null&&(vehicles.contains(CouplingPanels.vehicle(a))||vehicles.contains(CouplingPanels.vehicle(b)))){added|=vehicles.add(CouplingPanels.vehicle(a));added|=vehicles.add(CouplingPanels.vehicle(b));}
         }}while(added);
-        for(var panel:CouplingPanels.loaded(level))for(var module:panel.getModules().values())if(vehicles.contains(CouplingPanels.vehicle(module)))add(chunks,CouplingPanels.worldPoint(module));
-        var step=run.route.steps().get(run.step);for(UUID id:new UUID[]{step.vehicleEndId(),step.targetEndId()}){var end=VehicleEnds.resolve(level,id);if(end!=null)add(chunks,end.port().worldPoint());}
+        for(var panel:CouplingPanels.loaded(level))for(var module:panel.getModules().values())if(vehicles.contains(CouplingPanels.vehicle(module)))add(chunks,centers,CouplingPanels.worldPoint(module));
+        var step=run.route.steps().get(run.step);for(UUID id:new UUID[]{step.vehicleEndId(),step.targetEndId()}){var end=VehicleEnds.resolve(level,id);if(end!=null)add(chunks,centers,end.port().worldPoint());}
         if(!run.loadingChunks.equals(chunks)){run.loadingChunks=chunks;RailwayOperations.get(level.getServer()).setDirty();}
     }
-    private static void add(Set<Long> chunks,Vec3 point){int x=((int)Math.floor(point.x))>>4,z=((int)Math.floor(point.z))>>4;for(int dx=-2;dx<=2;dx++)for(int dz=-2;dz<=2;dz++)chunks.add(ChunkPos.asLong(x+dx,z+dz));}
+    private static void add(Set<Long> chunks,Set<Long> centers,Vec3 point){
+        int x=((int)Math.floor(point.x))>>4,z=((int)Math.floor(point.z))>>4;
+        long center=ChunkPos.asLong(x,z);
+        if(!centers.add(center))return;
+        for(int dx=-2;dx<=2;dx++)for(int dz=-2;dz<=2;dz++)chunks.add(ChunkPos.asLong(x+dx,z+dz));
+    }
+    private static void addCenter(Set<Long> chunks,Set<Long> centers,Vec3 point){
+        int x=((int)Math.floor(point.x))>>4,z=((int)Math.floor(point.z))>>4;
+        long center=ChunkPos.asLong(x,z);
+        if(centers.add(center))chunks.add(center);
+    }
 
     // A Create curve is stored in block entities at its two ends. Either one can be
     // outside the train's normal ticking radius while an axle is still on the curve.
@@ -56,6 +68,7 @@ public final class OperationalChunkTickets {
         long now=level.getGameTime();
         if(previous!=null && now-previous.tick<10 && Objects.equals(previous.train,train))return;
         var chunks=new HashSet<Long>();
+        var centers=new HashSet<Long>();
         double ahead=Math.clamp(Math.abs(position.speed())*3+32,96,256);
         double start=position.position();
         for(var edge:path){
@@ -66,7 +79,7 @@ public final class OperationalChunkTickets {
             double end=Math.min(length,start+ahead);
             for(double at=start;at<end;at+=8){
                 var point=edge.getPosition(position.graph(),at/length);
-                chunks.add(ChunkPos.asLong(BlockPos.containing(point)));
+                addCenter(chunks,centers,point);
             }
             ahead-=end-start;
             if(ahead<=0)break;
@@ -90,7 +103,8 @@ public final class OperationalChunkTickets {
         }else if(approach.train!=null){
             var train=trains.get(approach.train);
             if(train!=null && train.dimension().equals(run.dimension)){
-                for(var car:train.cars())add(chunks,new Vec3(car.x(),car.y(),car.z()));
+                var centers=new HashSet<Long>();
+                for(var car:train.cars())add(chunks,centers,new Vec3(car.x(),car.y(),car.z()));
                 for(var edge:train.occupiedEdges())addCurveEnds(chunks,topology.trackForLoading(level,edge));
             }
         }

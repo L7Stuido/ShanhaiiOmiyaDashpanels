@@ -28,6 +28,7 @@ public class PhysicalTrainChunkLoader {
 
     public void update(MinecraftServer server, Iterable<PhysicalTrainView> trains, int radius) {
         Map<TicketKey, Set<Long>> desired = new HashMap<>();
+        Map<TicketKey, Set<Long>> centers = new HashMap<>();
         for (PhysicalTrainView train : trains) {
             ServerLevel level = server.getLevel(levelKey(train.dimension()));
             if (level == null) {
@@ -35,13 +36,14 @@ public class PhysicalTrainChunkLoader {
             }
             TicketKey key = new TicketKey(level, train.ticketOwner());
             Set<Long> chunks = desired.computeIfAbsent(key, ignored -> new HashSet<>());
-            addAround(chunks, train.x(), train.z(), radius);
-            addAround(chunks, train.headX(), train.headZ(), radius);
-            addAround(chunks, train.tailX(), train.tailZ(), radius);
+            Set<Long> trainCenters = centers.computeIfAbsent(key, ignored -> new HashSet<>());
+            addAround(chunks, trainCenters, train.x(), train.z(), radius);
+            addAround(chunks, trainCenters, train.headX(), train.headZ(), radius);
+            addAround(chunks, trainCenters, train.tailX(), train.tailZ(), radius);
             for (var car : train.cars()) {
-                addAround(chunks, car.x(), car.z(), radius);
-                addAround(chunks, car.frontX(), car.frontZ(), radius);
-                addAround(chunks, car.backX(), car.backZ(), radius);
+                addAround(chunks, trainCenters, car.x(), car.z(), radius);
+                addAround(chunks, trainCenters, car.frontX(), car.frontZ(), radius);
+                addAround(chunks, trainCenters, car.backX(), car.backZ(), radius);
             }
         }
 
@@ -71,9 +73,10 @@ public class PhysicalTrainChunkLoader {
         active.clear();
     }
 
-    private void addAround(Set<Long> chunks, double x, double z, int radius) {
+    private void addAround(Set<Long> chunks, Set<Long> centers, double x, double z, int radius) {
         int centerX = ((int) Math.floor(x)) >> 4;
         int centerZ = ((int) Math.floor(z)) >> 4;
+        if (!centers.add(ChunkPos.asLong(centerX, centerZ))) return;
         for (int chunkX = centerX - radius; chunkX <= centerX + radius; chunkX++) {
             for (int chunkZ = centerZ - radius; chunkZ <= centerZ + radius; chunkZ++) {
                 chunks.add(ChunkPos.asLong(chunkX, chunkZ));
