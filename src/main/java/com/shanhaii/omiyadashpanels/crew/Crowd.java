@@ -13,6 +13,7 @@ import java.util.*;
 /** Server tick owner. No entities, chunk tickets or passenger AI tasks. */
 final class Crowd {
     static final int STEP = 4;
+    final CabinCache cabins = new CabinCache();
     private record Car(UUID body, BlockPos anchor) {}
     private record Group(Vec3 center,List<CrowdFrame.Person> people) {}
     private final Map<Car,CarPassengers> cars = new HashMap<>();

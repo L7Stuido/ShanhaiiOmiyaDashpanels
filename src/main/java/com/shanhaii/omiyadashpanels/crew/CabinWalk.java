@@ -2,6 +2,7 @@ package com.shanhaii.omiyadashpanels.crew;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -13,7 +14,8 @@ public final class CabinWalk {
     private final BlockPos anchor;
     private final double floor;
     private final Object owner;
-    private final Map<BlockPos,List<AABB>> collision = new HashMap<>();
+    private record Sample(BlockState state, List<AABB> boxes) {}
+    private final Map<BlockPos,Sample> collision = new HashMap<>();
     private final Map<Grid,Boolean> passable = new HashMap<>();
 
     public CabinWalk(Level level,BlockPos anchor,int offset) {
@@ -23,6 +25,18 @@ public final class CabinWalk {
         floor=1+offset/16d;
     }
 
+    boolean unchanged() {
+        for (var entry : collision.entrySet()) {
+            var pos = entry.getKey();
+            if (!level.hasChunkAt(pos) || level.getBlockState(pos) != entry.getValue().state) return false;
+        }
+        return true;
+    }
+
+    private Sample sample(BlockPos pos) {
+        return new Sample(level.getBlockState(pos), WalkingSurface.boxes(level,pos,owner));
+    }
+
     public boolean clear(Vec3 at) {
         double radius=.19;
         boolean support=false;
@@ -30,7 +44,7 @@ public final class CabinWalk {
             for (int z=(int)Math.floor(at.z-radius); z<=Math.floor(at.z+radius); z++) {
                 for (int y=(int)Math.floor(floor-.13); y<=Math.floor(floor+1.78); y++) {
                     var pos=anchor.offset(x,y,z);
-                    var boxes=collision.computeIfAbsent(pos,p->WalkingSurface.boxes(level,p,owner));
+                    var boxes=collision.computeIfAbsent(pos,this::sample).boxes;
                     for (var box:boxes) {
                         if (box.maxY+y<floor-.13 || box.minY+y>=floor+1.78) continue;
                         double dx=at.x-x, dz=at.z-z;

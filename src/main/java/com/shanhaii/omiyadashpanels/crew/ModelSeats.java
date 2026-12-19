@@ -216,20 +216,7 @@ final class ModelSeats {
     }
 
     static List<ModelSeats> find(ServerLevel level,ServerSubLevel body) {
-        if (MODEL==null || body.getPlot()==null) return List.of();
-        var cars = new ArrayList<ModelSeats>();
-        for (var holder : body.getPlot().getLoadedChunks()) {
-            for (var owner : holder.getChunk().getBlockEntities().values()) {
-                if (!owner.getClass().getName().endsWith(".SkinnableBlockEntity")) continue;
-                try {
-                    if (owner.getClass().getMethod("getParent").invoke(owner)!=owner) continue;
-                    var car = new ModelSeats(level,owner,CabinPlan.read(owner));
-                    if (car.cab!=null || !car.doors.isEmpty()) cars.add(car);
-                } catch (ReflectiveOperationException | LinkageError | IllegalArgumentException | com.google.gson.JsonParseException ignored) {
-                    // Unrelated Workshop props and incompatible layouts do not supply passenger routes.
-                }
-            }
-        }
-        return cars;
+        if (MODEL == null) return List.of();
+        return CrewService.cabins(level).find(level, body);
     }
 }

@@ -9,6 +9,7 @@ import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.Vec3;
@@ -152,6 +153,7 @@ public record CabinPlan(int floor, List<Point> aisle, List<Point> doors, List<Po
         if (!isWorkshop(owner)) throw new IllegalArgumentException("缺少工坊车体");
         owner.getPersistentData().putString(KEY,decode(json).encoded());
         owner.setChanged();
+        if (owner.getLevel() instanceof ServerLevel level) CrewService.edited(level,owner.getBlockPos());
     }
 
     private static boolean nearby(ServerPlayer player,BlockPos anchor) {
@@ -232,7 +234,7 @@ public record CabinPlan(int floor, List<Point> aisle, List<Point> doors, List<Po
                 var updated = withUniforms(read(owner),uniforms);
                 owner.getPersistentData().putString(KEY,updated.encoded());
                 owner.setChanged();
-                CrewService.refreshModels(level);
+                CrewService.edited(level,anchor);
                 player.sendSystemMessage(Component.literal("已应用制服 · 司机 "+uniforms.driver().label
                         +" · 车掌 "+uniforms.conductor().label));
             } catch (IllegalArgumentException | com.google.gson.JsonParseException | NullPointerException invalid) {
@@ -278,7 +280,7 @@ public record CabinPlan(int floor, List<Point> aisle, List<Point> doors, List<Po
                             +" · 座位 "+plan.seats.size()+" · 站位 "+plan.stands.size()));
                 }
                 owner.setChanged();
-                CrewService.refreshModels(level);
+                CrewService.edited(level,anchor);
             } catch (IllegalArgumentException invalid) {
                 player.sendSystemMessage(Component.literal("车厢路线无效 · "+invalid.getMessage()));
             } catch (ReflectiveOperationException | LinkageError | com.google.gson.JsonParseException | NullPointerException invalid) {

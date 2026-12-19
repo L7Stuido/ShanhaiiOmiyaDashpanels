@@ -12,6 +12,7 @@ import jp.omiyalab.omiyasignals.SignalRuntimeAccess;
 import jp.omiyalab.omiyasignals.block.OmiyaSignalBlockEntity;
 import jp.omiyalab.omiyasignals.data.DispatchSavedData;
 import jp.omiyalab.omiyasignals.rail.RailIds;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.phys.Vec3;
@@ -26,7 +27,23 @@ public final class CrewService {
     private CrewConsist consist;
     private Direction facingCab;
 
-    static void refreshModels(ServerLevel level) {
+    static CabinCache cabins(ServerLevel level) {
+        return CROWDS.computeIfAbsent(level, ignored -> new Crowd()).cabins;
+    }
+
+    static void edited(ServerLevel level, BlockPos anchor) {
+        var crowd = CROWDS.get(level);
+        if (crowd == null) return;
+        crowd.cabins.invalidate(anchor);
+        refreshModels(level);
+    }
+
+    public static void unload(ServerLevel level) {
+        CROWDS.remove(level);
+        ACTIVE.remove(level);
+    }
+
+    private static void refreshModels(ServerLevel level) {
         var services = ACTIVE.get(level);
         if (services!=null) services.values().forEach(s -> s.nextLookup = 0);
     }
@@ -51,6 +68,7 @@ public final class CrewService {
     public static void tick(ServerLevel level, Set<TrainControlModule> controllers) {
         var active = ACTIVE.computeIfAbsent(level, ignored -> new HashMap<>());
         var crowd = CROWDS.computeIfAbsent(level, ignored -> new Crowd());
+        if (crowd.cabins.tick(level)) refreshModels(level);
         crowd.start(level);
         FiremanFrame.tick(level,controllers);
         Set<UUID> seen = new HashSet<>();

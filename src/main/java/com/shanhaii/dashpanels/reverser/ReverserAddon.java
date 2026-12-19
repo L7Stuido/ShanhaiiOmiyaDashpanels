@@ -30,6 +30,10 @@ public class ReverserAddon {
         modEventBus.addListener(com.shanhaii.omiyadashpanels.crew.CrewFrame::register);
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.server.ServerStoppedEvent e) ->
                 com.shanhaii.omiyadashpanels.crew.CrewService.clear());
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.level.LevelEvent.Unload event) -> {
+            if (event.getLevel() instanceof ServerLevel level)
+                com.shanhaii.omiyadashpanels.crew.CrewService.unload(level);
+        });
         ReverserBlocks.register(modEventBus);
         ReverserBlockEntities.register(modEventBus);
         ReverserEntityTypes.register(modEventBus);
