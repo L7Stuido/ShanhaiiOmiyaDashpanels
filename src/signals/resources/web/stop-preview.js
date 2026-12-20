@@ -80,17 +80,27 @@ window.StopPreview = (() => {
     return {at: distance => distance >= 0 ? ahead(distance) : behind(-distance), warnings};
   }
 
-  function coordinatesOnEdge(parts, from, fraction) {
+  function coordinatesOnEdge(parts, from, fraction, withDirection=false) {
     for (const part of parts) {
       const f = from === part.fromNodeId ? fraction : 1 - fraction;
       const a = part.startFraction ?? 0, b = part.endFraction ?? 1;
       if (b <= a || f < a-epsilon || f > b+epsilon || !part.points.length) continue;
-      if (part.points.length === 1) return part.points[0];
+      if (part.points.length === 1) {
+        if (withDirection) continue;
+        return part.points[0];
+      }
       const n = part.points.length - 1;
       const t = Math.max(0, Math.min(1, (f-a)/(b-a))) * n;
       const i = Math.min(n-1, Math.floor(t));
       const p = part.points[i], q = part.points[i+1];
-      return {x:p.x+(q.x-p.x)*(t-i), z:p.z+(q.z-p.z)*(t-i)};
+      const point = {x:p.x+(q.x-p.x)*(t-i), z:p.z+(q.z-p.z)*(t-i)};
+      if (!withDirection) return point;
+      const length = Math.hypot(q.x-p.x,q.z-p.z);
+      if (!(length > epsilon) || !Number.isFinite(p.y) || !Number.isFinite(q.y) ||
+          ![part.fromNodeId,part.toNodeId].includes(from)) continue;
+      const sign = from === part.fromNodeId ? 1 : -1;
+      return {...point, y:p.y+(q.y-p.y)*(t-i), dimension:part.dimension,
+        dx:sign*(q.x-p.x)/length, dz:sign*(q.z-p.z)/length};
     }
     return null;
   }
@@ -124,6 +134,23 @@ window.StopPreview = (() => {
       head = cars.slice(0,cars.indexOf(master)).reduce((sum,c) => sum+c.length,0) + fromNose(desk) - offset;
       if (desks.length > 1 && !requested) warnings.add("按前端驾驶台估算");
     } else warnings.add("本务无总控，按车头对标估算");
+    return projectCars(cars, master.number, head, reversed, at, warnings);
+  }
+
+  // RailX anchors the first bogie of car 1. Changing the active cab or an earlier
+  // reversal in the timetable must not move the initial placement.
+  function placement(stock, steps, index, edges, reverse, lead) {
+    const step = steps[index];
+    const {at,warnings} = projection(steps,index,edges,step.position??.5,step.action);
+    const cars = stock.cars.map((car,i)=>({...car,number:i+1}));
+    const first = cars[0];
+    const head = first?.reverse ? first.rearOverhang : first?.frontOverhang;
+    if (!Number.isFinite(head) || cars.some(c=>!Number.isFinite(c.length) || c.length<=0))
+      throw new Error("缺少车长或首车前架尺寸，请核对车辆库版本");
+    return projectCars(cars,lead+1,head,false,reverse ? distance=>at(-distance) : at,warnings);
+  }
+
+  function projectCars(cars, lead, head, reversed, at, warnings) {
     const bodies = [];
     let cursor = head;
     for (const car of cars) {
@@ -141,7 +168,7 @@ window.StopPreview = (() => {
       } else if (front && back) bodies.push({number:car.number,front,back});
       cursor -= car.length;
     }
-    return {bodies, head, tail:cursor, first:cars[0].number, last:cars.at(-1).number, lead:master.number, warnings:[...warnings]};
+    return {bodies, head, tail:cursor, first:cars[0].number, last:cars.at(-1).number, lead, warnings:[...warnings]};
   }
 
   function paint(preview) {
@@ -180,5 +207,5 @@ window.StopPreview = (() => {
     ctx.restore();
   }
 
-  return {layout,paint,coordinatesOnEdge};
+  return {layout,placement,paint,coordinatesOnEdge};
 })();

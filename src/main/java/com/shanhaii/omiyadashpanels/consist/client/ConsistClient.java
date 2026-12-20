@@ -111,8 +111,7 @@ public final class ConsistClient {
             if (request.length > MAX_REQUEST || !JsonParser.parseString(json).isJsonObject())
                 throw new IllegalArgumentException("请求须为不超过 512 KiB 的 JSON 对象");
             Map<String, byte[]> attached = files == null ? Map.of() : files;
-            if (attached.size() > MAX_FILES || (!attached.isEmpty() && !"place".equals(action)))
-                throw new IllegalArgumentException("仅放车操作可附带最多 64 个文件");
+            if (attached.size() > MAX_FILES) throw new IllegalArgumentException("最多附带 64 个文件");
 
             var refs = new ArrayList<Ref>();
             var contents = new HashMap<String, byte[]>();

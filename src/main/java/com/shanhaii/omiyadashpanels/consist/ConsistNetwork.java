@@ -61,6 +61,8 @@ public final class ConsistNetwork {
     private static Backend backend(ServerPlayer player) {
         return new Backend() {
             @Override public void authorize(String action) {
+                if ("upload".equals(action) && !player.hasPermissions(2))
+                    throw new IllegalStateException("写入服务器车辆库需要 OP2 权限");
                 // Reject ineligible direct placement before probing the library or requesting files.
                 // PlacementGuard rechecks these conditions at reservation and during actual placement.
                 if (!"place".equals(action)) return;

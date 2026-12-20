@@ -35,8 +35,8 @@ public final class ConsistTransfers {
                 throw new IllegalArgumentException("无效操作名");
             if (refs.isEmpty() || refs.size() > MAX_FILES + 1)
                 throw new IllegalArgumentException("文件数量超过限制");
-            if (refs.size() > 1 && !action.equals("place"))
-                throw new IllegalArgumentException("仅放车操作可附带蓝图");
+            if (refs.size() > 1 && !action.equals("place") && !action.equals("upload"))
+                throw new IllegalArgumentException("仅放车和入库操作可附带蓝图");
             Set<String> keys = new HashSet<>();
             Map<String, Integer> sizes = new HashMap<>();
             for (int i = 0; i < refs.size(); i++) {

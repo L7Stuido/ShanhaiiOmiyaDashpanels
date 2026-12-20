@@ -115,6 +115,15 @@ public final class ConsistService {
                     yield reply;
                 }
                 case "side" -> service.library.side(request, player.hasPermissions(2));
+                case "upload" -> {
+                    if (!player.hasPermissions(2)) yield result("failed", "写入服务器车辆库需要 OP2 权限");
+                    var item = service.library.upload(player.getGameProfile().getName(), request, files);
+                    var reply = result("ready", "已入库 · " + item.get("name").getAsString()
+                            + " · v" + item.get("version").getAsInt());
+                    reply.addProperty("catalogId", item.get("id").getAsString());
+                    reply.add("catalog", catalog(player.server));
+                    yield reply;
+                }
                 case "point" -> {
                     if (!player.hasPermissions(2)) yield result("failed", "登记调度点需要调度权限");
                     var point = anchor(level, request);

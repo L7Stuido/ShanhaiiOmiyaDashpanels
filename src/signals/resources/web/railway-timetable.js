@@ -25,6 +25,8 @@ window.RailwayTimetable = (() => {
   const selectedForSpeed=new WeakSet();
   let insertion=null,showGeometry=false;
   const preview = {catalog:null, stock:null, id:"", request:0, result:null, error:""};
+  let servicePreview=null;
+  const serviceRoute=()=>publications(model.snapshot).find(r=>r.id===el("opServiceRoute")?.value);
   const doorActions=new Set(["ORIGIN","STOP","REVERSE","TERMINATE"]);
   const couplingActions=new Set(["ATTACH","DETACH"]);
   const operationStages={
@@ -233,7 +235,7 @@ window.RailwayTimetable = (() => {
       el("opDeparture").labels[0].textContent=untimed?"启动时间（留空由调度发车）":"发车时间";
     }
     el("opDeparture").step="1";
-    el("opServiceRoute").onchange=()=>{selectServiceTiming();segmentEditor();};
+    el("opServiceRoute").onchange=()=>{selectServiceTiming();segmentEditor();refreshServicePoints();};
     el("opServiceReset").onclick=()=>editService();
     placementEditor();
     el("opServiceForm").onsubmit=async e=>{
@@ -257,6 +259,30 @@ window.RailwayTimetable = (() => {
   const sources={existing:"指定现车",blueprint:"服务器蓝图库",consist:"服务器编组库",continue:"接续上一班"};
   const modes={cab:"跟随现有驾驶台",manual:"手动按表",auto:"自动驾驶"};
   const placementAxes={x:"X",y:"Y",z:"Z",dx:"方向 X",dz:"方向 Z"};
+  function servicePoint(step){
+    if(!step)return null;
+    return StopPreview.coordinatesOnEdge(trackIndex().get(step.edgeId)||[],step.fromNodeId,step.position??.5,true);
+  }
+  function refreshServicePoints(){
+    const box=el("opPointName");
+    if(!box)return;
+    const steps=serviceRoute()?.steps||[];
+    const group=document.createElement("optgroup");
+    group.label="时刻表位置";
+    for(const [n,i] of controlPoints(steps).entries()){
+      const s=steps[i];
+      group.append(new Option(`${n+1} · ${labels[s.action]||"节点"} ${s.station||""}`, "step:"+i));
+    }
+    if(box.value.startsWith("step:")){
+      for(const key of ["x","y","z"])el("opCoord"+key).value="";
+      box.value="";
+    }
+    box.querySelector("optgroup")?.remove();
+    box.options[0].after(group);
+    servicePreview=null;
+    el("opPlacementStatus").textContent="";
+    draw();
+  }
   function editService(service){
     const s=service||{}, form=el("opServiceForm"), snap=model.snapshot;
     form.dataset.service=s.id||"";
@@ -286,6 +312,7 @@ window.RailwayTimetable = (() => {
     }).join("");
   }
   function placementEditor(service={}){
+    servicePreview=null;
     const plan=service.placement||{}, source=plan.source||"existing";
     const choices=(model.snapshot?.services||[]).filter(s=>s.id!==service.id).map(s=>[s.id,
       s.trainNumber+" · "+(s.departureSecond<0?"调度发车":clock(s.departureSecond))+" · "+(publications(model.snapshot).find(r=>r.id===s.route)?.name||"")]);
@@ -300,10 +327,14 @@ window.RailwayTimetable = (() => {
         <div class="action-row"><button type="button" class="secondary" id="opRefreshLibrary">刷新库与点位</button></div>
         ${select("opCatalog","固定版本",[],"")}<div id="opStock"></div>
         ${select("opLead","本务车位",[],"")}
-        ${select("opPointName","首车前架放车点",[],"")}
+        ${select("opPointName","首车前架放车点",[["","手动录入坐标"]],"")}
+        <div class="action-row">
+          <button type="button" class="secondary" id="opFlip">反转车首方向</button>
+          <button type="button" class="secondary" id="opPlacementFit">定位整列</button>
+        </div>
+        <small id="opPlacementStatus" aria-live="polite"></small>
         ${field("opDimension","维度",plan.dimension||"minecraft:overworld")}
         <div class="op-coordinates">${Object.entries(placementAxes).map(([key,name])=>field("opCoord"+key,name,plan.catalogId?plan[key]:key==="dx"?0:key==="dz"?1:"","number")).join("")}</div>
-        <button type="button" class="secondary" id="opFlip">反转车首方向</button>
       </div>
       ${select("opMode","驾驶方式",Object.entries(modes),plan.mode||"cab")}
       <label id="opUnattendedRow"><input type="checkbox" id="opUnattended" ${plan.unattended?"checked":""}> 允许无人值守自动驾驶</label>
@@ -321,10 +352,52 @@ window.RailwayTimetable = (() => {
     segmentEditor(plan.segments);
     let catalog=[], points=[], pinned=plan.catalogId||"", loaded=false, requestId=0;
     const selector=el("opCatalog"), sourceBox=el("opSource"), mode=el("opMode");
+    const pointBox=el("opPointName"), leadBox=el("opLead"), dimension=el("opDimension");
+    const note=el("opPlacementStatus");
+    refreshServicePoints();
     const coordinateInputs=Object.keys(placementAxes).map(key=>el("opCoord"+key));
-    for(const input of coordinateInputs){
-      input.step="any";
-      input.oninput=()=>{el("opPointName").value="";};
+    for(const input of coordinateInputs)input.step="any";
+    for(const input of [dimension,...coordinateInputs]){
+      input.oninput=()=>{pointBox.value="";previewPlacement();};
+    }
+    const geometry=new Map();
+    let pendingGeometry="";
+    function previewPlacement(fit=false){
+      servicePreview=null;
+      note.textContent="";
+      if(!el("opLibrary").hidden && pointBox.value.startsWith("step:")){
+        const index=Number(pointBox.value.slice(5));
+        const steps=serviceRoute()?.steps||[];
+        const point=servicePoint(steps[index]);
+        const row=catalog.find(v=>v.id===selector.value && v.kind===sourceBox.value);
+        if(!point)note.textContent="该节点轨道或高度未加载，请重新选择放车点";
+        else if(!row)note.textContent="选择车辆版本后可查看放置方向";
+        else {
+          const reverse=point.dx*el("opCoorddx").valueAsNumber+point.dz*el("opCoorddz").valueAsNumber<0;
+          const cars=geometry.get(row.id) || row.cars.map(car=>({...catalog.find(v=>v.id===car.id),...car}));
+          if(!geometry.has(row.id) && cars.some(c=>!Number.isFinite(c.frontOverhang) || !Number.isFinite(c.rearOverhang))){
+            note.textContent="正在读取旧版蓝图尺寸…";
+            if(pendingGeometry!==row.id){
+              pendingGeometry=row.id;
+              api("/api/v1/operations/placement?preview="+encodeURIComponent(row.id)).then(stock=>{
+                geometry.set(row.id,stock.cars);
+                if(selector.isConnected && selector.value===row.id)previewPlacement(true);
+              }).catch(error=>{
+                if(selector.value===row.id && pointBox.value.startsWith("step:"))note.textContent=error.message;
+              }).finally(()=>{if(pendingGeometry===row.id)pendingGeometry="";});
+            }
+            draw();
+            return;
+          }
+          try{
+            const result=StopPreview.placement({cars},steps,index,trackIndex(),reverse,Number(leadBox.value));
+            servicePreview={index,result};
+            note.textContent=[reverse?"逆时刻表方向":"顺时刻表方向","首车前架对准节点",result.bodies.length+"/"+cars.length+" 节",...result.warnings].join(" · ");
+          }catch(error){note.textContent=error.message;}
+        }
+      }
+      if(fit && servicePreview)focusPreview();
+      else draw();
     }
     function stockInfo(){
       const row=catalog.find(v=>v.kind===sourceBox.value && v.id===selector.value);
@@ -332,6 +405,7 @@ window.RailwayTimetable = (() => {
       if(!row){
         stock.textContent=selector.value?"找不到绑定版本 "+selector.value+"，请核对库内容。":loaded?"请选择一个可用版本。":"正在读取服务器车辆库…";
         el("opLead").replaceChildren();
+        previewPlacement();
         return;
       }
       const cars=row.cars||[], defaultLead=row.id===plan.catalogId?plan.lead:row.cab?.lead;
@@ -345,6 +419,7 @@ window.RailwayTimetable = (() => {
         <small>首车在左 · ${esc(cars.map(c=>(c.reverse?"←":"→")+(c.name||c.id)).join(" / "))}</small>
         <small>DP 电显 · ${row.displaySupport==null?"库中未标注":row.displaySupport?"支持":"未配置"}</small>
         ${missing.length?`<div class="op-cause">缺少资源 · ${esc(missing.join("、"))}</div>`:""}`;
+      previewPlacement(true);
     }
     function filterCatalog(){
       const q=el("opSearch").value.trim().toLowerCase();
@@ -360,7 +435,21 @@ window.RailwayTimetable = (() => {
         const data=await api("/api/v1/operations/placement");
         if(!selector.isConnected || seq!==requestId)return;
         catalog=data.catalog||[];points=data.points||[];loaded=true;
-        el("opPointName").innerHTML=options([["","手动录入坐标"],...points.map((p,i)=>[String(i),p.name+" · "+p.dimension])],"");
+        for(const option of pointBox.querySelectorAll("option[data-registered]"))option.remove();
+        points.forEach((p,i)=>{
+          const option=new Option(p.name+" · "+p.dimension,String(i));
+          option.dataset.registered="true";
+          pointBox.append(option);
+        });
+        if(!pointBox.value && plan.catalogId){
+          const steps=serviceRoute()?.steps||[];
+          const match=controlPoints(steps).find(i=>{
+            const p=servicePoint(steps[i]);
+            return p && p.dimension===dimension.value && ["x","y","z"].every(k=>Math.abs(p[k]-el("opCoord"+k).valueAsNumber)<1e-5)
+              && Math.abs(p.dx*el("opCoorddz").valueAsNumber-p.dz*el("opCoorddx").valueAsNumber)<1e-5;
+          });
+          if(match!=null)pointBox.value="step:"+match;
+        }
         filterCatalog();
       }catch(e){if(selector.isConnected && seq===requestId)el("opStock").textContent=e.message;}
     }
@@ -375,21 +464,31 @@ window.RailwayTimetable = (() => {
       mode.innerHTML=options(Object.entries(modes).filter(([id])=>!library || id!=="cab"),library && mode.value==="cab"?"manual":mode.value);
       mode.onchange();
       if(library){filterCatalog();if(!loaded)reload();}
+      else previewPlacement();
     }
     sourceBox.onchange=()=>{pinned=sourceBox.value===source?plan.catalogId||"":"";changeSource();};
     mode.onchange=()=>{el("opUnattendedRow").hidden=mode.value!=="auto";};
     selector.onchange=()=>{pinned=selector.value;stockInfo();};
     el("opRefreshLibrary").onclick=reload;
     el("opSearch").oninput=filterCatalog;
-    el("opPointName").onchange=e=>{
-      if(!e.target.value)return;
-      const point=points[Number(e.target.value)];
+    leadBox.onchange=()=>previewPlacement();
+    el("opPlacementFit").onclick=()=>previewPlacement(true);
+    pointBox.onchange=()=>{
+      if(!pointBox.value){previewPlacement();return;}
+      const point=pointBox.value.startsWith("step:") ? servicePoint(serviceRoute()?.steps[Number(pointBox.value.slice(5))]) : points[Number(pointBox.value)];
+      if(!point){
+        for(const input of coordinateInputs)input.value="";
+        previewPlacement();
+        return;
+      }
       for(const key of Object.keys(placementAxes))el("opCoord"+key).value=point[key];
-      el("opDimension").value=point.dimension;
+      dimension.value=point.dimension;
+      previewPlacement(true);
     };
     el("opFlip").onclick=()=>{
       for(const key of ["dx","dz"])el("opCoord"+key).value=-Number(el("opCoord"+key).value);
-      el("opPointName").value="";
+      if(!pointBox.value.startsWith("step:"))pointBox.value="";
+      previewPlacement(true);
     };
     changeSource();
   }
@@ -734,6 +833,15 @@ window.RailwayTimetable = (() => {
       minimumDwell:0,speedLimit:80,loopTo:0};
   }
   async function click(p) {
+    if(model.tab==="service" && writable() && !el("opLibrary")?.hidden){
+      const pin=routePins(serviceRoute()?.steps||[]).find(v=>Math.hypot(v.x-p.x,v.y-p.y)<=11);
+      if(pin){
+        const box=el("opPointName");
+        box.value="step:"+pin.i;
+        box.onchange();
+      }
+      return;
+    }
     if(model.busy||model.tab!=="route")return;
     if(preview.stock && !insertion){
       const pin=routePins().find(v=>Math.hypot(v.x-p.x,v.y-p.y)<=11);
@@ -1050,12 +1158,16 @@ window.RailwayTimetable = (() => {
     }
     for(const marker of model.snapshot?.parkingMarkers||[]){const point=coordinates(marker);if(!point)continue;const p=worldToScreen(point.x,point.z);ctx.fillStyle="#e0ba63";ctx.fillRect(p.x-3,p.y-7,6,14);ctx.font="11px sans-serif";queueMapLabel(marker.name,p,6,-6);}
     const byEdge=trackIndex();
-    const shown=model.tab==="running"&&model.focusRun?model.snapshot?.runs.find(r=>r.id===model.focusRun)?.route.steps??model.draft.steps:model.draft.steps;
+    const shown=model.tab==="service" ? serviceRoute()?.steps||[] :
+      model.tab==="running"&&model.focusRun?model.snapshot?.runs.find(r=>r.id===model.focusRun)?.route.steps??model.draft.steps:model.draft.steps;
     for(const visit of visits(shown,byEdge))drawVisit(visit,byEdge.get(visit.id));
     preview.result=null;
     if(model.tab==="route"){
       updatePreview();
       if(preview.result)StopPreview.paint(preview.result);
+    }else if(model.tab==="service" && servicePreview){
+      preview.result=servicePreview.result;
+      StopPreview.paint(preview.result);
     }
     if(model.tab==="route"&&showGeometry&&writable())drawPickNodes();
     const pins=routePins(shown);
@@ -1066,7 +1178,7 @@ window.RailwayTimetable = (() => {
     }
     for(const {x,y,i,n} of pins){
       mapLabelObstacles.push({x:x-10,y:y-10,w:20,h:20});
-      const selected=model.tab==="route"&&i===model.index;
+      const selected=model.tab==="route" && i===model.index || model.tab==="service" && i===servicePreview?.index;
       ctx.lineWidth=2;ctx.strokeStyle=selected?"#ffde85":"#67c89a";
       ctx.beginPath();ctx.arc(x,y,10,0,Math.PI*2);ctx.fillStyle=selected?"#f2c969":"#111a15";ctx.fill();ctx.stroke();
       ctx.fillStyle=selected?"#111":"#fff";ctx.textAlign="center";ctx.textBaseline="middle";ctx.font="11px sans-serif";ctx.fillText(String(n+1),x,y);

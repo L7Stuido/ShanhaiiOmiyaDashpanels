@@ -105,9 +105,14 @@ public final class PlacementWorld {
             for(var pos:BlockPos.betweenClosed(BlockPos.containing(bounds.minX,bounds.minY,bounds.minZ),BlockPos.containing(bounds.maxX,bounds.maxY,bounds.maxZ))) {
                 if(++count>MAX_CELLS)throw new IllegalStateException("世界扫描超出预算");
                 if(!level.hasChunkAt(pos))throw new IllegalStateException("放车区块尚未就绪，请稍后重试");
-                if(player!=null&&!level.mayInteract(player,pos))throw new IllegalStateException("放车区域受到服务器保护："+pos.toShortString());
+                if (player != null) {
+                    if (!level.mayInteract(player, pos))
+                        throw new IllegalStateException("放车区域受到服务器保护：" + pos.toShortString());
+                    // A manual placement's bounding box can overlap platforms and overhead fixtures.
+                    // Only unattended placements and fleet restores require block clearance.
+                    continue;
+                }
                 var state=level.getBlockState(pos);
-                // Only real rails are exempt. Do not blanket-ignore their supporting blocks.
                 if(state.getBlock() instanceof ITrackBlock||state.getBlock() instanceof BaseRailBlock)continue;
                 for(var b:state.getCollisionShape(level,pos).toAabbs())if(b.move(pos).intersects(bounds))
                     throw new IllegalStateException("放车包络遇到障碍方块："+pos.toShortString());

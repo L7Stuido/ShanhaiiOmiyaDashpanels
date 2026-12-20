@@ -19,7 +19,7 @@ import static java.nio.file.StandardCopyOption.*;
 final class ConsistLibrary {
     private final Path root;
     private JsonObject index;
-    private final Map<String, JsonArray> legacyDesks = new HashMap<>();
+    private final Map<String, JsonObject> legacyGeometry = new HashMap<>();
     private static final int MAX_CARS = 64;
     private static final int MAX_SIDE = 128 * 1024;
     private static final List<String> CONNECTIONS = List.of("mu", "bp", "inside", "outside");
@@ -123,19 +123,19 @@ final class ConsistLibrary {
             String hash = car.get("id").getAsString();
             var blueprint = entries.getAsJsonObject(hash);
             if (blueprint == null || !exists(hash)) throw new IOException("第 " + (i+1) + " 车蓝图缺失");
-            for (String key : List.of("frontOverhang", "rearOverhang", "bogeySpan"))
-                if (blueprint.has(key)) car.add(key, blueprint.get(key));
-            if (i != 0 && i != lead && i != cars.size() - 1) continue;
-            // Old libraries predate desk metadata. Resolve only candidate cabs, once per hash.
-            JsonArray desks = blueprint.getAsJsonArray("desks");
-            if (desks == null) {
-                desks = legacyDesks.get(hash);
-                if (desks == null) {
-                    desks = ConsistGeometry.describe(decode(read(hash))).getAsJsonArray("desks");
-                    legacyDesks.put(hash, desks);
+            boolean cab = i == 0 || i == lead || i == cars.size() - 1;
+            // Earlier catalogs only stored length. Resolve the missing geometry once per blueprint.
+            if (!blueprint.has("frontOverhang") || !blueprint.has("rearOverhang")
+                    || !blueprint.has("bogeySpan") || (cab && !blueprint.has("desks"))) {
+                blueprint = legacyGeometry.get(hash);
+                if (blueprint == null) {
+                    blueprint = ConsistGeometry.describe(decode(read(hash)));
+                    legacyGeometry.put(hash, blueprint);
                 }
             }
-            car.add("desks", desks.deepCopy());
+            for (String key : List.of("length", "frontOverhang", "rearOverhang", "bogeySpan"))
+                car.add(key, blueprint.get(key));
+            if (cab) car.add("desks", blueprint.getAsJsonArray("desks").deepCopy());
         }
         return stock;
     }
@@ -348,6 +348,29 @@ final class ConsistLibrary {
         spec.addProperty("id", id);
         if (!useSaved && !entries.has(id)) pending.put(id, spec.deepCopy());
         return new Draft(spec, vehicles, files, pending, verified);
+    }
+
+    JsonObject upload(String author, JsonObject request, Map<String, byte[]> files) throws IOException {
+        var cars = request.getAsJsonArray("cars");
+        if (cars == null || cars.isEmpty()) throw new IllegalArgumentException("请选择本地单节或编组");
+        String id;
+        switch (text(request, "kind", "")) {
+            case "blueprint" -> {
+                if (cars.size() != 1 || files.size() != 1) throw new IllegalArgumentException("单节入库需要一份蓝图");
+                var car = cars.get(0).getAsJsonObject();
+                byte[] bytes = files.get(text(car, "id", ""));
+                if (bytes == null) throw new IllegalArgumentException("单节蓝图与清单不符");
+                record(text(car, "name", "单节蓝图"), author, bytes);
+                id = digest(bytes);
+            }
+            case "consist" -> {
+                Draft draft = prepare(request, files, false);
+                commit(author, draft.files(), draft.entries());
+                id = draft.spec().get("id").getAsString();
+            }
+            default -> throw new IllegalArgumentException("未知的车辆库类型");
+        }
+        return index.getAsJsonObject("entries").getAsJsonObject(id);
     }
 
     void record(String name, String author, byte[] bytes) throws IOException {
