@@ -275,6 +275,14 @@ public class OmiyaWebServer {
             return GSON.toJson(operationsSnapshot());
         }
         if(path.equals("/api/v1/operations/placement") && method.equals("GET")){
+            String preview = query(uri).get("preview");
+            if (preview != null) {
+                try {
+                    return GSON.toJson(ConsistService.preview(minecraftServer, preview));
+                } catch (IOException | IllegalArgumentException e) {
+                    throw new ApiException(400, e.getMessage());
+                }
+            }
             var result=new JsonObject();
             result.add("catalog",ConsistService.catalog(minecraftServer));
             result.add("points",ConsistService.points(minecraftServer));
@@ -894,6 +902,7 @@ public class OmiyaWebServer {
             case "/", "/index.html" -> resource(exchange, "/web/index.html", "text/html; charset=utf-8");
             case "/operations" -> resource(exchange, "/web/index.html", "text/html; charset=utf-8");
             case "/railway-timetable.js" -> resource(exchange, "/web/railway-timetable.js", "text/javascript; charset=utf-8");
+            case "/stop-preview.js" -> resource(exchange, "/web/stop-preview.js", "text/javascript; charset=utf-8");
             case "/operations.js" -> resource(exchange, "/web/operations.js", "text/javascript; charset=utf-8");
             case "/operations.css" -> resource(exchange, "/web/operations.css", "text/css; charset=utf-8");
             case "/app.css" -> resource(exchange, "/web/app.css", "text/css; charset=utf-8");

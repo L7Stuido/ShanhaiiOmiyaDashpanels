@@ -60,6 +60,39 @@ public final class ConsistGeometry {
         result.addProperty("bogeySpan", car.span);
         result.addProperty("bogeyCount", car.bogeys.size());
         result.addProperty("frontFacing", car.front.hook.facing.getName());
+        result.add("desks", desks(car));
+        return result;
+    }
+
+    // SimurailPositionProvider projects the centre of the panel block, then
+    // advances by the controller offset in the direction of travel.
+    private static JsonArray desks(Car car) {
+        JsonArray result = new JsonArray();
+        Vector3d forward = axis(car.front.hook.facing);
+        for (var block : car.body.blocks()) {
+            if (!block.hasBlockEntityData()) continue;
+            var tag = car.body.blockEntities().get(block.blockEntityDataId());
+            var modules = tag.getList("modules", Tag.TAG_COMPOUND);
+            for (int i = 0; i < modules.size(); i++) {
+                var module = modules.getCompound(i);
+                if (!"reverser_addon:train_control".equals(module.getString("type"))) continue;
+                var pos = block.localPos();
+                var center = new Vector3d(pos.getX() + .5, pos.getY() + .5, pos.getZ() + .5);
+                double distance = car.front.overhang + new Vector3d(car.front.bogey).sub(center).dot(forward);
+                double offset = module.contains("vehicle_parameters", Tag.TAG_COMPOUND)
+                        ? module.getCompound("vehicle_parameters").getDouble("front_offset")
+                        : module.getCompound("config").getCompound("front_offset").getDouble("value");
+                var desk = new JsonObject();
+                desk.addProperty("fromFront", distance);
+                desk.addProperty("offset", Double.isFinite(offset) ? offset : 0);
+                double rear = module.getDouble("rear_offset");
+                if (module.contains("rear_offset", Tag.TAG_ANY_NUMERIC) && Double.isFinite(rear))
+                    desk.addProperty("rearOffset", rear);
+                desk.addProperty("name", module.getString("name"));
+                desk.addProperty("steam", module.contains("steam", Tag.TAG_COMPOUND));
+                result.add(desk);
+            }
+        }
         return result;
     }
 

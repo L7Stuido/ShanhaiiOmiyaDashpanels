@@ -19,6 +19,7 @@ import static java.nio.file.StandardCopyOption.*;
 final class ConsistLibrary {
     private final Path root;
     private JsonObject index;
+    private final Map<String, JsonArray> legacyDesks = new HashMap<>();
     private static final int MAX_CARS = 64;
     private static final int MAX_SIDE = 128 * 1024;
     private static final List<String> CONNECTIONS = List.of("mu", "bp", "inside", "outside");
@@ -109,6 +110,34 @@ final class ConsistLibrary {
         Path file = objectPath(hash);
         if (Files.size(file) > VehiclePack.MAX_BLUEPRINT) throw new IOException("单节蓝图超出限制");
         return Files.readAllBytes(file);
+    }
+
+    JsonObject preview(String id) throws IOException {
+        var entries = index.getAsJsonObject("entries");
+        if (!entries.has(id)) throw new IllegalArgumentException("请选择服务器车辆库中的版本");
+        var stock = entries.getAsJsonObject(id).deepCopy();
+        var cars = stock.getAsJsonArray("cars");
+        int lead = stock.getAsJsonObject("cab").get("lead").getAsInt();
+        for (int i = 0; i < cars.size(); i++) {
+            var car = cars.get(i).getAsJsonObject();
+            String hash = car.get("id").getAsString();
+            var blueprint = entries.getAsJsonObject(hash);
+            if (blueprint == null || !exists(hash)) throw new IOException("第 " + (i+1) + " 车蓝图缺失");
+            for (String key : List.of("frontOverhang", "rearOverhang", "bogeySpan"))
+                if (blueprint.has(key)) car.add(key, blueprint.get(key));
+            if (i != 0 && i != lead && i != cars.size() - 1) continue;
+            // Old libraries predate desk metadata. Resolve only candidate cabs, once per hash.
+            JsonArray desks = blueprint.getAsJsonArray("desks");
+            if (desks == null) {
+                desks = legacyDesks.get(hash);
+                if (desks == null) {
+                    desks = ConsistGeometry.describe(decode(read(hash))).getAsJsonArray("desks");
+                    legacyDesks.put(hash, desks);
+                }
+            }
+            car.add("desks", desks.deepCopy());
+        }
+        return stock;
     }
 
     JsonArray list(String section) {

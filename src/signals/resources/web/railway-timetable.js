@@ -24,6 +24,7 @@ window.RailwayTimetable = (() => {
   }
   const selectedForSpeed=new WeakSet();
   let insertion=null,showGeometry=false;
+  const preview = {catalog:null, stock:null, id:"", request:0, result:null, error:""};
   const doorActions=new Set(["ORIGIN","STOP","REVERSE","TERMINATE"]);
   const couplingActions=new Set(["ATTACH","DETACH"]);
   const operationStages={
@@ -152,6 +153,14 @@ window.RailwayTimetable = (() => {
         ${field("opDeceleration","常用减速度 m/s²",performanceProfile.deceleration,"number")}
         ${field("opMaxKmh","车辆最高速度 km/h",performanceProfile.maxKmh,"number")}
         <button class="secondary" id="opEstimate">按车辆性能重算到发时刻</button></details>
+      <section id="opPreview">
+        <label for="opPreviewStock">预览编组</label>
+        <div class="action-row">
+          <select id="opPreviewStock"></select>
+          <button type="button" class="secondary" id="opPreviewReload">刷新车辆库</button>
+        </div>
+        <small role="status" id="opPreviewStatus"></small>
+      </section>
       <label><input type="checkbox" id="opGeometry" ${showGeometry?"checked":""}> 显示中间轨段明细</label>
       ${indices.length && writable()?`<form id="opBatchLimit">
         <label><input id="opBatchAll" type="checkbox"> 全选路径点</label><output id="opBatchCount"></output>
@@ -212,7 +221,8 @@ window.RailwayTimetable = (() => {
       if(!d.untimed && d.steps.length)await estimateTimes();
     };
     el("opName").oninput=()=>{d.name=el("opName").value;model.dirty=true;};
-    inspector.querySelectorAll("[data-step]").forEach(b=>b.onclick=()=>{insertion=null;model.index=Number(b.dataset.step);pointEditor();el("opPoint").scrollIntoView({block:"nearest"});draw();});
+    inspector.querySelectorAll("[data-step]").forEach(b=>b.onclick=()=>selectPoint(Number(b.dataset.step)));
+    bindPreview();
     bindBatchLimit(d,indices);
     el("opSave").onclick=save;
     el("opValidate").onclick=()=>validate(false);el("opPublish").onclick=()=>validate(true);
@@ -409,7 +419,7 @@ window.RailwayTimetable = (() => {
   function permissions() {
     if (!el("operationEditor"))return;
     for(const control of el("operationEditor").querySelectorAll("input,select,button"))
-      if(!["opRoute","opReload","opGeometry","opApplyLimit","opOverviewLine","opOverview"].includes(control.id)&&!control.hasAttribute("data-locate")&&!control.hasAttribute("data-validation-step")&&!control.hasAttribute("data-op-tab")&&!control.hasAttribute("data-step")&&!control.hasAttribute("data-recording")&&!control.hasAttribute("data-recording-page")&&!control.hasAttribute("data-recording-route")) control.disabled=!writable();
+      if(!control.id.startsWith("opPreview")&&!["opRoute","opReload","opGeometry","opApplyLimit","opOverviewLine","opOverview"].includes(control.id)&&!control.hasAttribute("data-locate")&&!control.hasAttribute("data-validation-step")&&!control.hasAttribute("data-op-tab")&&!control.hasAttribute("data-step")&&!control.hasAttribute("data-recording")&&!control.hasAttribute("data-recording-page")&&!control.hasAttribute("data-recording-route")) control.disabled=!writable();
   }
   function load(id) {
     if(model.dirty&&!window.confirm("放弃当前未保存的路径修改？")){el("opRoute").value=model.draft.id;return;}
@@ -513,6 +523,112 @@ window.RailwayTimetable = (() => {
       !ends.length?"未发现可用端部。请加载车辆，在插座扳手配置中开启端部自动作业。":
       "两端须在插座中配置自动作业。最短停站为 5 运营秒，作业完成后才可发车。");
   }
+  function selectPoint(index) {
+    if(preview.stock && !insertion && index===model.index && el("opPointForm")){
+      el("opPoint").scrollIntoView({block:"nearest"});
+      focusPreview();
+      return;
+    }
+    insertion=null;
+    model.index=index;
+    pointEditor();
+    el("opPoint").scrollIntoView({block:"nearest"});
+    if(preview.stock)focusPreview();
+    else draw();
+  }
+
+  function bindPreview() {
+    const box=el("opPreviewStock"), status=el("opPreviewStatus");
+    function populate(){
+      const rows=preview.catalog||[];
+      box.replaceChildren(new Option("关闭预览",""));
+      for(const kind of ["consist","blueprint"]){
+        const group=document.createElement("optgroup");
+        group.label=kind==="consist"?"整列编组":"单节蓝图";
+        for(const row of rows.filter(r=>r.kind===kind))
+          group.append(new Option(`${row.name} · v${row.version} · ${row.cars.length} 节 · ${Number(row.length).toFixed(1)} m`,row.id));
+        if(group.children.length)box.append(group);
+      }
+      box.value=preview.id;
+      if(!rows.length)status.textContent="服务器车辆库为空，请先登记车辆。";
+    }
+    async function reload(){
+      const seq=++preview.request;
+      box.disabled=true;
+      status.textContent="正在读取车辆库…";
+      try{
+        const data=await api("/api/v1/operations/placement");
+        if(!box.isConnected||seq!==preview.request)return;
+        preview.catalog=data.catalog||[];
+        status.textContent="";
+        populate();
+        if(preview.id)await choose(box.value);
+      }catch(error){
+        if(box.isConnected && seq===preview.request)status.textContent=error.message;
+      }finally{if(seq===preview.request || preview.catalog)box.disabled=false;}
+    }
+    async function choose(id){
+      const seq=++preview.request;
+      preview.id=id;preview.stock=null;preview.error="";
+      status.textContent=id?"正在读取车辆尺寸…":"";
+      draw();
+      if(!id)return;
+      try{
+        const stock=await api("/api/v1/operations/placement?preview="+encodeURIComponent(id));
+        if(seq!==preview.request)return;
+        preview.stock=stock;
+        if(state.mode!=="operations" || !el("opPreviewStock"))return;
+        if(model.index<0 && model.draft.steps.length){model.index=0;pointEditor();}
+        if(model.tab==="route")focusPreview();
+      }catch(error){
+        if(seq!==preview.request)return;
+        preview.error=error.message;
+        if(el("opPreviewStatus"))el("opPreviewStatus").textContent=preview.error;
+      }
+    }
+    box.onchange=()=>choose(box.value);
+    el("opPreviewReload").onclick=reload;
+    if(preview.catalog)populate();
+    else reload();
+    if(preview.error)status.textContent=preview.error;
+  }
+
+  function previewStep(){
+    const step=model.draft.steps[model.index];
+    const field=el("opPosition");
+    return step && field && preview.stock ? {...step,position:field.valueAsNumber,action:el("opAction").value} : step;
+  }
+  function updatePreview(){
+    const status=el("opPreviewStatus"), detail=el("opPreviewInfo");
+    if(!status)return;
+    const stock=preview.stock, step=previewStep();
+    if(detail)detail.hidden=!stock;
+    if(!stock)return;
+    let message="选择路径点查看停靠位置";
+    if(step){
+      try{
+        const result=StopPreview.layout(stock,model.draft.steps,model.index,trackIndex(),step.position??.5,step.action);
+        preview.result=result;
+        const distance=m=>Math.abs(m)<.005?"对标":(m>0?"前":"后")+Math.abs(m).toFixed(2)+" m";
+        message=`${step.action==="PASS"?"通过":"到达"} · 本务 ${result.lead} 车 · 车头${distance(result.head)} · 车尾${distance(result.tail)}`;
+        if(result.warnings.length)message+=" · "+result.warnings.join(" · ");
+      }catch(error){message=error.message;}
+    }
+    if(status.textContent!==message)status.textContent=message;
+    if(detail){
+      const text=stock.name+" · "+message;
+      if(el("opPreviewNote").textContent!==text)el("opPreviewNote").textContent=text;
+    }
+  }
+  function focusPreview(){
+    draw();
+    const points=preview.result?.bodies.flatMap(car=>[car.front,car.back])||[];
+    if(!points.length)return;
+    const xs=points.map(p=>p.x), zs=points.map(p=>p.z), rect=shell.getBoundingClientRect();
+    const x=Math.min(...xs),z=Math.min(...zs),w=Math.max(...xs)-x,h=Math.max(...zs)-z;
+    centerOn(x+w/2,z+h/2,Math.min((rect.width-140)/Math.max(1,w),(rect.height-166)/Math.max(1,h)));
+  }
+
   function pointEditor() {
     inspector.querySelectorAll("[data-step]").forEach(b=>b.setAttribute("aria-pressed",String(Number(b.dataset.step)===model.index)));
     const container=el("opPoint"),s=model.draft.steps[model.index];if(!container)return;if(!s){container.replaceChildren();return;}
@@ -521,6 +637,7 @@ window.RailwayTimetable = (() => {
     const canInsert=ordinal>=0 && model.index!==controls.at(-1);
     const station=(state.live.stations||[]).find(t=>t.id===s.stationId);
     container.innerHTML=`<form id="opPointForm" class="station-subform"><div class="station-section-title"><b>路径点 ${ordinal>=0?ordinal+1:"（中间轨段）"}</b><span>${esc(shortId(s.edgeId||""))}</span></div>
+      <div id="opPreviewInfo" hidden><small id="opPreviewNote"></small><button type="button" class="secondary" id="opPreviewFit">定位整列</button></div>
       ${select("opAction","作业类型",Object.entries(labels),s.action)}${select("opStation","站点",stationOptions(),s.stationId||"")}
       <section id="opCoupling" hidden>
         ${select("opVehicleEnd","本务车端部",[],"")}<small id="opVehicleEndInfo"></small>
@@ -565,6 +682,8 @@ window.RailwayTimetable = (() => {
     el("opLoop").disabled=s.action!=="LOOP";
     el("opLimit").min="0";el("opLimit").max="400";el("opLimit").step="any";el("opLimit").required=true;
     el("opPosition").step="any";el("opPosition").min="0";el("opPosition").max="1";
+    el("opPosition").oninput=()=>{if(preview.stock)draw();};
+    el("opPreviewFit").onclick=focusPreview;
     el("opStation").onchange=()=>{
       const selected=(state.live.stations||[]).find(t=>t.id===el("opStation").value);
       for (const [id,items] of [["opTrack",selected?.tracks],["opApproach",selected?.approaches]])
@@ -592,7 +711,7 @@ window.RailwayTimetable = (() => {
         checkCoupling();
       }else target.setCustomValidity("");
     };
-    el("opAction").onchange=actionFields;actionFields();
+    el("opAction").onchange=()=>{actionFields();if(preview.stock)draw();};actionFields();
     el("opPointForm").onsubmit=async e=>{e.preventDefault();
       const newTime=readElapsed("opArrival")!==s.offsetSeconds || readElapsed("opLeave")!==(s.departureOffsetSeconds??s.offsetSeconds);
       const replan=s.action!==el("opAction").value || s.minimumDwell!==Number(el("opDwell").value) || s.speedLimit!==Number(el("opLimit").value) || s.position!==Number(el("opPosition").value);
@@ -615,7 +734,12 @@ window.RailwayTimetable = (() => {
       minimumDwell:0,speedLimit:80,loopTo:0};
   }
   async function click(p) {
-    if(!writable()||model.busy||model.tab!=="route")return;
+    if(model.busy||model.tab!=="route")return;
+    if(preview.stock && !insertion){
+      const pin=routePins().find(v=>Math.hypot(v.x-p.x,v.y-p.y)<=11);
+      if(pin){selectPoint(pin.i);return;}
+    }
+    if(!writable())return;
     const pick=routePick(p);if(!pick){notify("请点选亮起的轨道或节点");return;}
     const target={...pointFor(pick.seg.edgeId),fromNodeId:pick.seg.fromNodeId,position:pick.position,transit:false};
     if(!insertion)return appendPoint({...target,action:"TERMINATE"},false);
@@ -825,15 +949,7 @@ window.RailwayTimetable = (() => {
     return edgeIndex;
   }
   function coordinates(s){
-    const seg=trackIndex().get(s.edgeId)?.find(e=>{
-      const position=s.fromNodeId===e.fromNodeId?(s.position??.5):1-(s.position??.5);
-      return e.edgeId===s.edgeId&&position>=(e.startFraction??0)-1e-8&&position<=(e.endFraction??1)+1e-8;
-    });
-    if(!seg||!seg.points.length)return null;
-    const fraction=s.fromNodeId===seg.fromNodeId?(s.position??.5):1-(s.position??.5);
-    const t=Math.max(0,Math.min(1,(fraction-(seg.startFraction??0))/((seg.endFraction??1)-(seg.startFraction??0)||1)))*(seg.points.length-1);
-    const i=Math.min(Math.floor(t),seg.points.length-1),a=seg.points[i],b=seg.points[Math.min(i+1,seg.points.length-1)];
-    return {x:a.x+(b.x-a.x)*(t-i),z:a.z+(b.z-a.z)*(t-i)};
+    return StopPreview.coordinatesOnEdge(trackIndex().get(s.edgeId)||[],s.fromNodeId,s.position??.5);
   }
   // Build only the portions actually travelled between successive timetable points.
   function visits(steps,byEdge){
@@ -897,7 +1013,8 @@ window.RailwayTimetable = (() => {
   function routePins(steps=model.draft.steps){
     const pins=[];
     controlPoints(steps).forEach((i,n)=>{
-      const step=steps[i];
+      const step=steps===model.draft.steps && model.tab==="route" && i===model.index ? previewStep() : steps[i];
+      if(!Number.isFinite(step.position??.5))return;
       const world=coordinates(step);if(!world)return;
       const anchor=worldToScreen(world.x,world.z);
       let x=anchor.x,y=anchor.y;
@@ -911,7 +1028,7 @@ window.RailwayTimetable = (() => {
   function context(p){
     const pins=routePins(),hit=pins.find(v=>Math.hypot(v.x-p.x,v.y-p.y)<=13);
     if(!hit)return;
-    showTab("route");insertion=null;model.index=hit.i;pointEditor();el("opPoint")?.scrollIntoView({block:"start",behavior:"smooth"});draw();
+    showTab("route");selectPoint(hit.i);
   }
   function drawRoute() {
     if(state.mode!=="operations"||!model.draft)return;
@@ -935,6 +1052,11 @@ window.RailwayTimetable = (() => {
     const byEdge=trackIndex();
     const shown=model.tab==="running"&&model.focusRun?model.snapshot?.runs.find(r=>r.id===model.focusRun)?.route.steps??model.draft.steps:model.draft.steps;
     for(const visit of visits(shown,byEdge))drawVisit(visit,byEdge.get(visit.id));
+    preview.result=null;
+    if(model.tab==="route"){
+      updatePreview();
+      if(preview.result)StopPreview.paint(preview.result);
+    }
     if(model.tab==="route"&&showGeometry&&writable())drawPickNodes();
     const pins=routePins(shown);
     for(const pin of pins){

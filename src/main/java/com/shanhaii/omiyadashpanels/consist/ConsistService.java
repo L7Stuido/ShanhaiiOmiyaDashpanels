@@ -51,6 +51,10 @@ public final class ConsistService {
         return get(server).library.list("entries");
     }
 
+    public static JsonObject preview(MinecraftServer server, String id) throws IOException {
+        return get(server).library.preview(id);
+    }
+
     public static JsonArray points(MinecraftServer server) {
         return get(server).library.list("points");
     }
