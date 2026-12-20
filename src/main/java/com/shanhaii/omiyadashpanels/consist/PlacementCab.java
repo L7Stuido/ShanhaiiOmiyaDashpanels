@@ -116,11 +116,14 @@ final class PlacementCab {
         var outputs=new LinkedHashMap<Module,Boolean>();
         for(var car:cars) for(var desk:car.desks()) {
             boolean tx=desk==selected;
-            desired(outputs,source(level,car,desk,TrainControlModule.SWITCH),tx,car.label+" 主发");
+            var master=source(level,car,desk,TrainControlModule.SWITCH);
+            desired(outputs,master,tx,car.label+" 主发");
             desired(outputs,source(level,car,desk,TrainControlModule.AUTO_MODE),tx && "auto".equals(string(cab,"mode","standby")),car.label+" 自动驾驶");
             if(tx && cab.has("ats")) {
                 var ats=source(level,car,desk,TrainControlModule.ATS_ENABLE);
-                if (ats!=null) desired(outputs,ats,flag(cab,"ats",false),car.label+" ATS");
+                // A shared master switch powers both inputs. Verify the resulting ATS signal after activation.
+                if (ats!=null && ats==master) job.putBoolean("atsFollowsMaster",true);
+                else if (ats!=null) desired(outputs,ats,flag(cab,"ats",false),car.label+" ATS");
             }
         }
         for (var car:cars) for(var m:car.modules) if(outputs.containsKey(m)) toggle(car,m,outputs.get(m),job);
@@ -202,7 +205,8 @@ final class PlacementCab {
         var scope=PlacementLinks.electricalScope(cars,lead,job);
         if (!selected.isTransmitter() || selected.status()!=TrainControlModule.TRANSMITTING) return cars.get(lead).label+" · 等待唯一主发回读";
         if (selected.automatic()!="auto".equals(string(cab,"mode","standby"))) return cars.get(lead).label+" · 自动驾驶输入回读不符";
-        if (cab.has("ats") && flag(cab,"ats",false)!=selected.atsEnabled()) return cars.get(lead).label+" · 等待 ATS 开关输入回读";
+        boolean expectedAts=job.getBoolean("atsFollowsMaster") || flag(cab,"ats",false);
+        if (cab.has("ats") && expectedAts!=selected.atsEnabled()) return cars.get(lead).label+" · 等待 ATS 开关输入回读";
         for(var car:cars) {
             boolean mu=scope.contains(car.id());
             if(mu && !selected.trainlineCars.contains("body:"+car.id())) return car.label+" · 主发尚未电气可达";
@@ -219,6 +223,7 @@ final class PlacementCab {
     static String feedback(ServerLevel level,List<Car> cars,TrainControlModule selected,JsonObject cab,CompoundTag job) {
         var lines=new ArrayList<String>();
         lines.add(selected==null ? "单节无驾驶台，手动放置完成" : "主发与编组结构就绪");
+        if (job.getBoolean("atsFollowsMaster") && !flag(cab,"ats",false)) lines.add("ATS 与本务开关联动，已随本务开启");
         if (job.getBoolean("perJoint")) for (var entry:PlacementLinks.journal(job,"pairs")) {
             var row=(CompoundTag)entry;
             if (!row.contains("mx") || !row.contains("bx")) lines.add(PlacementLinks.summary(row));
