@@ -89,6 +89,19 @@ public class RailSnapshotService {
         return routeId == null || routes != null && routes.contains(routeId);
     }
 
+    public boolean placementLocksTurnout(DispatchSavedData data, String nodeId) {
+        int delimiter=nodeId.indexOf('@');
+        if (delimiter<=0) return false;
+        var edges=new HashSet<String>();
+        for (var route:validRoutes.getOrDefault(nodeId,Set.of())) {
+            int separator=route.indexOf('|');
+            if(separator<0)continue;
+            edges.add(route.substring(0,separator));
+            edges.add(route.substring(separator+1));
+        }
+        return !edges.isEmpty() && data.placementBlocks(nodeId.substring(0,delimiter),edges);
+    }
+
     public void rebuildTopology() {
         signalSections.rebuildTopology();
         List<TrackSegmentView> segments = new ArrayList<>();

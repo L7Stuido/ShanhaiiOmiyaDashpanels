@@ -1,5 +1,7 @@
 package jp.omiyalab.omiyasignals.web;
 
+import com.shanhaii.omiyadashpanels.consist.ConsistService;
+
 import jp.omiyalab.omiyasignals.network.WebUiPackets;
 import java.io.IOException;
 import java.io.InputStream;
@@ -272,6 +274,12 @@ public class OmiyaWebServer {
         if (path.equals("/api/v1/operations") && method.equals("GET")) {
             return GSON.toJson(operationsSnapshot());
         }
+        if(path.equals("/api/v1/operations/placement") && method.equals("GET")){
+            var result=new JsonObject();
+            result.add("catalog",ConsistService.catalog(minecraftServer));
+            result.add("points",ConsistService.points(minecraftServer));
+            return GSON.toJson(result);
+        }
         if(path.startsWith("/api/v1/operations/recordings/")&&method.equals("GET")){
             UUID id=uuid(path.substring("/api/v1/operations/recordings/".length()),"recording id");
             int page;try{page=Integer.parseInt(query(uri).getOrDefault("page","0"));}catch(NumberFormatException invalid){throw new ApiException(400,"录制页码无效");}
@@ -474,7 +482,11 @@ public class OmiyaWebServer {
                 case "/api/v1/operations/depart-now" -> operations.departNow(UUID.fromString(request.get("id").getAsString()));
                 case "/api/v1/operations/run" -> operations.controlRun(UUID.fromString(request.get("id").getAsString()),request.get("action").getAsString());
                 case "/api/v1/operations/prune" -> operations.pruneCompleted(request.get("keep").getAsInt());
-                case "/api/v1/operations/services" -> operations.putService(request);
+                case "/api/v1/operations/services" -> {
+                    var plan=request.getAsJsonObject("placement");
+                    boolean library=plan!=null && plan.has("source") && java.util.Set.of("blueprint","consist").contains(plan.get("source").getAsString());
+                    operations.putService(request,library ? ConsistService.catalog(minecraftServer) : new com.google.gson.JsonArray());
+                }
                 case "/api/v1/operations/remove-service" -> operations.removeService(UUID.fromString(request.get("id").getAsString()));
                 default -> throw new ApiException(404, "Operation endpoint not found");
             }
@@ -575,6 +587,8 @@ public class OmiyaWebServer {
         if (data.activeStationRoutes().values().stream().anyMatch(r->r.switches().containsKey(nodeId)
                 && !java.util.Objects.equals(routeId,r.switches().get(nodeId))))
             throw new ApiException(409,"道岔被已开通进路锁闭 "+nodeId);
+        if (!java.util.Objects.equals(routeId,data.getSwitchRoute(nodeId)) && snapshots.placementLocksTurnout(data,nodeId))
+            throw new ApiException(409,"道岔所在轨段正在整列放车，请等待作业释放 "+nodeId);
         data.setSwitchRoute(nodeId, routeId);
         DispatchLog.record(data, minecraftServer, DispatchLog.ACTOR_WEBUI, routeId == null ? "switch.auto" : "switch.set", nodeId, routeId == null ? "恢复自动" : routeId);
         DispatchManager.rerouteCreateTrains();
@@ -590,7 +604,7 @@ public class OmiyaWebServer {
     }
 
     private JsonObject resetSwitches() {
-        int resetCount = data.resetUnlockedSwitchRoutes();
+        int resetCount = data.resetUnlockedSwitchRoutes(node -> snapshots.placementLocksTurnout(data,node));
         int lockedCount = data.switchRoutes().size();
         if (resetCount > 0) {
             DispatchLog.record(data, minecraftServer, DispatchLog.ACTOR_WEBUI, "switch.reset", "all",

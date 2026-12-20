@@ -34,6 +34,7 @@ import net.minecraft.world.level.saveddata.SavedData;
 public class DispatchSavedData extends SavedData {
     private static final String DATA_NAME = "omiyasignals_dispatch";
     private static final int MAX_LOGS = 400;
+    private transient MinecraftServer server;
 
     private final Set<UUID> closedSections = new LinkedHashSet<>();
     private final Map<String, String> switchRoutes = new LinkedHashMap<>();
@@ -55,7 +56,20 @@ public class DispatchSavedData extends SavedData {
     }
 
     public static DispatchSavedData get(MinecraftServer server) {
-        return server.overworld().getDataStorage().computeIfAbsent(factory(), DATA_NAME);
+        var data=server.overworld().getDataStorage().computeIfAbsent(factory(), DATA_NAME);
+        data.server=server;
+        return data;
+    }
+
+    /** Check the live placement reservation on the simulation thread, never a WebUI snapshot. */
+    public boolean placementBlocks(String dimension, Collection<String> edges) {
+        if (edges.isEmpty()) return false;
+        if (server==null) throw new IllegalStateException("调度数据未关联服务器");
+        for (var level:server.getAllLevels()) {
+            if (level.dimension().location().toString().equals(dimension))
+                return com.shanhaii.omiyadashpanels.consist.PlacementGuard.blocksEdges(level,edges);
+        }
+        throw new IllegalArgumentException("无法核对放车预留，维度未加载 "+dimension);
     }
 
     public boolean isSectionClosed(UUID id) {
@@ -89,11 +103,15 @@ public class DispatchSavedData extends SavedData {
     }
 
     public int resetUnlockedSwitchRoutes() {
+        return resetUnlockedSwitchRoutes(node -> false);
+    }
+
+    public int resetUnlockedSwitchRoutes(java.util.function.Predicate<String> placementLocked) {
         Set<String> lockedNodes = activeStationRoutes.values().stream()
             .flatMap(route -> route.switches().keySet().stream())
             .collect(java.util.stream.Collectors.toSet());
         int previousCount = switchRoutes.size();
-        switchRoutes.keySet().removeIf(node -> !lockedNodes.contains(node));
+        switchRoutes.keySet().removeIf(node -> !lockedNodes.contains(node) && !placementLocked.test(node));
         int resetCount = previousCount - switchRoutes.size();
         if (resetCount > 0) setDirty();
         return resetCount;

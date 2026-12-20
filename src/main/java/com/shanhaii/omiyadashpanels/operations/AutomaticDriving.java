@@ -2,6 +2,7 @@ package com.shanhaii.omiyadashpanels.operations;
 
 import com.shanhaii.dashpanels.reverser.content.*;
 import com.shanhaii.omiyadashpanels.cab.CabTelemetry;
+import com.shanhaii.omiyadashpanels.consist.CabTurnback;
 import com.shanhaii.dashpanels.reverser.traction.PhysicalTraction;
 import com.shanhaii.dashpanels.reverser.traction.TrainDynamicsSampler;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
@@ -26,7 +27,10 @@ public final class AutomaticDriving {
      * SimuRail backend before it reads any cab handle, so a delayed valve or
      * throttle packet cannot add a tick of latency to the consist command.
      */
-    public record DirectCommand(double request,double brakeDemand,int direction) {
+    public record DirectCommand(double request,double brakeDemand,int direction,boolean charging) {
+        public DirectCommand(double request,double brakeDemand,int direction) {
+            this(request,brakeDemand,direction,false);
+        }
         public DirectCommand {
             request=Math.clamp(request,0,1);
             brakeDemand=Math.clamp(brakeDemand,0,1);
@@ -69,7 +73,7 @@ public final class AutomaticDriving {
             return Math.sqrt(endSpeed*endSpeed+2*deceleration*Math.max(0,meters-reserve));
         }
     }
-    private static BrakingCurve brakingCurve(ServerLevel level,TrainControlModule cab,RailPosition p,boolean direct,BrakeObservation observed){
+    private static BrakingCurve brakingCurve(ServerLevel level,TrainControlModule cab,RailPosition p,boolean direct,BrakeObservation observed,double brakedFraction){
         double configured=cab.serviceDeceleration.get();
         var edge=p.edge();
         double fraction=Math.clamp(p.position()/edge.getLength(),0,1);
@@ -78,10 +82,10 @@ public final class AutomaticDriving {
         double gravity=dev.ryanhcode.sable.physics.config.dimension_physics.DimensionPhysicsData.getGravity(level).length();
         double weather=PhysicalTraction.weatherAdhesion(level,CouplingPanels.worldPoint(cab));
         double grip=cab.traction().adhesion()*gravity*weather*Math.sqrt(Math.max(0,1-tangent.y*tangent.y));
-        double net=Math.min(configured,grip)+Math.min(0,tangent.y*gravity);
+        double net=Math.min(configured,grip)*brakedFraction+Math.min(0,tangent.y*gravity);
         if(Double.isFinite(observed.capacity))net=Math.min(net,observed.capacity);
         double response=direct?.8:2.0;
-        return new BrakingCurve(Math.max(Math.min(configured*.5,.035),net*(direct?.72:.60)),
+        return new BrakingCurve(Math.max(Math.min(configured*brakedFraction*.5,.035),net*(direct?.72:.60)),
                 response,cab.traction().maxAcceleration());
     }
     private static boolean berthAction(RailwayOperations.Action action){
@@ -165,6 +169,11 @@ public final class AutomaticDriving {
                 if(bound.size()>1)continue;
                 if(bound.size()==1){
                     run=bound.getFirst();
+                    // CabTurnback alone commits the new identity after both transmitters are read back.
+                    if (run.operationStage.startsWith("CAB_")) {
+                        if (controller.automatic()) halt(controller,throttle,brake);
+                        continue;
+                    }
                     if(controller.selectedRun(run.id))run.numberVehicle=controller.numberVehicle();
                     run.controller=id;run.vehicle=currentBody.getUniqueId();ManualTimetable.forget(run);ops.setDirty();
                 }
@@ -204,7 +213,36 @@ public final class AutomaticDriving {
                 var body=CouplingPanels.body(controller);
                 if(body!=null){run.lastSpeed=dev.ryanhcode.sable.Sable.HELPER.getVelocity(level,body,controller.getParentPos().getCenter()).length();run.lastObserved=(long)ops.seconds();OperationalChunkTickets.observe(level,run,controller.getParentPos());}
             }
+            if (run.operationStage.startsWith("CAB_")) {
+                if (controller.automatic()) halt(controller,throttle,brake);
+                continue;
+            }
+            if ((run.awaitingCab || run.placementJob!=null) && lead && currentBody!=null && !run.paused
+                    && !Set.of("COMPLETE","CANCELLED","FAULT","EMERGENCY").contains(run.state)) {
+                String mode=run.placement.mode();
+                String waiting="";
+                if (run.awaitingCab && "manual".equals(mode) && controller.automatic()) waiting="本班为手动驾驶，请关闭自动驾驶并入座";
+                else if (run.awaitingCab && "auto".equals(mode) && !controller.automatic()) waiting="等待本务开启自动驾驶";
+                else if ((!controller.automatic() || !mode.equals("cab") && (!run.placement.unattended() || !controller.allowUnattended))
+                        && !ManualTimetable.occupied(level,controller)) waiting="等待司机入座接管本班";
+                if (!waiting.isEmpty()) {
+                    if (controller.automatic()) halt(controller,throttle,brake);
+                    state(ops,run,"WAITING_DRIVER",waiting);
+                    continue;
+                }
+                if (run.awaitingCab) {
+                    if (run.previousRun!=null) TrainControlNetwork.assignTrainNumber(controller,run.trainNumber,false);
+                    if (run.controller!=null) StationRouteService.handOverCompletedRoutes(level.getServer(),run,
+                            jp.omiyalab.omiyasignals.compat.PhysicalSignalBridge.trainId(level,controller.getParentPos()));
+                    run.awaitingCab=false;
+                    ops.setDirty();
+                }
+            }
             if(!controller.automatic()) {
+                if (run.departureAirPending && lead && !RailwayOperations.stopped(run.lastSpeed)) {
+                    run.departureAirPending=false;
+                    ops.setDirty();
+                }
                 if(run.automaticDirection!=0 || run.returnDirection!=0){
                     run.automaticDirection=0;run.returnDirection=0;run.returnMoving=false;ops.setDirty();
                 }
@@ -301,8 +339,41 @@ public final class AutomaticDriving {
                 state(ops,run,"BRAKING","正在回零牵引并停车，等待总控确认行车方向");
                 continue;
             }
+            if (directMode && run.departureAirPending) {
+                // Hold the bogeys independently while the steam train's actual pneumatic circuit charges.
+                if (controller.traction().steam()) {
+                    var trainValve=PhysicalTraction.unique(local,PhysicalTraction::automaticBrake,controller.autoBrake.get());
+                    if (trainValve instanceof MultiValveModule && CouplingControls.ready(trainValve))
+                        CouplingControls.command(trainValve,5);
+                    var engineValve=PhysicalTraction.unique(local,m->m instanceof SingleValveModule,"");
+                    if (engineValve!=null && CouplingControls.ready(engineValve)) commandBrake(engineValve,0,false);
+                }
+                String problem=DepartureAir.waiting(level,run);
+                if (!controller.atsEnabled() || !problem.isEmpty()) {
+                    DIRECT.put(controller,new DirectCommand(0,1,0,true));
+                    if (!controller.atsEnabled()) state(ops,run,"BLOCKED","自动放车等待本务 ATS 开启");
+                    else state(ops,run,"CHARGING",problem);
+                    continue;
+                }
+            }
             execute(level,ops,run,controller,local,p,throttle,brake,reverser);
             var movement=directMode?directCommand(controller):null;
+            if (run.departureAirPending && movement!=null && movement.request()==0 && controller.traction().steam()) {
+                DIRECT.put(controller,new DirectCommand(0,1,movement.direction(),true));
+            }
+            // ORIGIN can complete before power is requested. Retain the check across doors, dwell and signals.
+            if (run.departureAirPending && (directMode ? movement!=null && movement.request()>0 : PhysicalTraction.request(throttle)>0)) {
+                if (!directMode) {
+                    String problem=DepartureAir.waiting(level,run);
+                    if (!problem.isEmpty()) {
+                        CouplingControls.command(throttle,0);
+                        state(ops,run,"CHARGING",problem);
+                        continue;
+                    }
+                }
+                run.departureAirPending=false;
+                ops.setDirty();
+            }
             int lightDirection=directMode?travelSign:reverserSign(reverser);
             if(movement!=null){
                 if(movement.direction()!=0)lightDirection=movement.direction();
@@ -334,6 +405,11 @@ public final class AutomaticDriving {
 
     private static boolean reverseAtStop(RailwayOperations ops,RailwayOperations.Run run,TrainControlModule controller,
             List<Module> modules,Module brake,Module reverser,int direction,boolean directMode) {
+        if (CabTurnback.begin(ops,run,controller)) {
+            if (directMode) direct(controller,0,1,0);
+            else commandBrake(brake,1,false);
+            return false;
+        }
         if(run.reversalTarget==null){
             run.reversalTarget=direction<0?1:-1;
             ops.setDirty();
@@ -427,17 +503,27 @@ public final class AutomaticDriving {
         }
         return ids;
     }
-    /** Project the assembled train's leading extent onto the current rail tangent.
-     * The timetable position already includes front_offset. Do not add it a second time. */
-    private static double leadingExtent(ServerLevel level, TrainControlModule controller, RailPosition position) {
-        if (!(CouplingPanels.body(controller) instanceof ServerSubLevel seed)) return 0;
+    private record ConsistLimits(double front, double brakedFraction) {}
+
+    /** The timetable position already includes front_offset. Measure the remaining nose extent and
+     * the share of mechanical mass which receives the direct brake command in this physics step.
+     * BP-only trailers contribute inertia immediately but their pneumatic response takes time. */
+    private static ConsistLimits consistLimits(ServerLevel level, TrainControlModule controller, RailPosition position, boolean direct) {
+        if (!(CouplingPanels.body(controller) instanceof ServerSubLevel seed)) return new ConsistLimits(0,1);
         var edge = position.edge();
         double fraction = position.position() / edge.getLength();
         var center = edge.getPosition(position.graph(), fraction);
         var tangent = edge.getPosition(position.graph(), Math.min(1, fraction + .01))
                 .subtract(edge.getPosition(position.graph(), Math.max(0, fraction - .01))).normalize();
-        double front = 0;
+        double front = 0, totalMass = 0, directMass = 0;
         for (var body : TrainDynamicsSampler.connectedBodies(level, seed)) {
+            if (direct) {
+                double mass = body.getMassTracker().getMass();
+                if (Double.isFinite(mass) && mass > 0) {
+                    totalMass += mass;
+                    if (controller.trainlineCars.contains("body:" + body.getUniqueId())) directMass += mass;
+                }
+            }
             var box = body.boundingBox();
             double x = tangent.x < 0 ? box.minX() : box.maxX();
             double y = tangent.y < 0 ? box.minY() : box.maxY();
@@ -445,13 +531,26 @@ public final class AutomaticDriving {
             double distance = tangent.dot(new net.minecraft.world.phys.Vec3(x, y, z).subtract(center));
             if (Double.isFinite(distance)) front = Math.max(front, distance);
         }
-        return front;
+        return new ConsistLimits(front,directMass>0 ? directMass/totalMass : 1);
     }
 
     private static void execute(ServerLevel level,RailwayOperations ops,RailwayOperations.Run run,TrainControlModule controller,List<Module> modules,
                                 RailPosition position,Module throttle,Module brake,Module reverser) {
         var step=run.route.steps().get(run.step);long now=(long)ops.seconds();var signals=DispatchSavedData.get(level.getServer());
         boolean directMode=controller.automatic()&&controller.traction().full();
+        if (run.placementJob!=null && !run.departureAirPending && run.step==0 && run.cycle==0 && run.doorsOpenedAt==null && directMode) {
+            if (!controller.atsEnabled()) {
+                halt(controller,throttle,brake);
+                state(ops,run,"BLOCKED","自动放车等待本务 ATS 开启");
+                return;
+            }
+            var air=pressures(modules);
+            if (air==null || air[0]<300) {
+                halt(controller,throttle,brake);
+                state(ops,run,"CHARGING",air==null?"等待本务 BP / BC 有效反馈":"列车管低于 300 kPa，等待充风");
+                return;
+            }
+        }
         int driveDirection=directMode && run.automaticDirection!=0?run.automaticDirection:travelDirection(reverser);
         if(run.returnDirection!=0)driveDirection=run.returnDirection;
         var observed=BRAKES.computeIfAbsent(run,k->new BrakeObservation());
@@ -498,8 +597,9 @@ public final class AutomaticDriving {
         }
         // Route requests must cover the signal stopping horizon measured
         // from the leading end, even with the master desk in the last car.
-        var curve=brakingCurve(level,controller,position,directMode,observed);
-        double nose=leadingExtent(level,controller,position);
+        var limits=consistLimits(level,controller,position,directMode);
+        var curve=brakingCurve(level,controller,position,directMode,observed,limits.brakedFraction());
+        double nose=limits.front();
         double approachHorizon=curve.signalHorizon(Math.abs(position.speed()))+nose;
         List<com.simibubi.create.content.trains.graph.TrackEdge> planned;
         try {
@@ -612,7 +712,11 @@ public final class AutomaticDriving {
             state(ops,run,"DEPARTING","等待车头实际驶离停车点");return;
         }
         boolean stopped=RailwayOperations.stopped(speed);
-        if(platform==null && step.action()!=RailwayOperations.Action.PASS&&Math.abs(distance)<=.75&&stopped) {
+        // Allow for the steam train settling against its couplers after the last brake application.
+        boolean approachingTerminal = directMode && controller.traction().steam()
+                && step.action()==RailwayOperations.Action.TERMINATE && run.arrived<0 && speed>.01;
+        if(platform==null && step.action()!=RailwayOperations.Action.PASS
+                && distance>=-.75 && distance<=(approachingTerminal?.60:.75) && stopped) {
             if(!directMode)CouplingControls.command(throttle,0);
             if(run.arrived<0){run.arrived=now;ops.setDirty();}
             if(!run.departureDue(now)){if(directMode)direct(controller,0,1,run.reversalTarget==null?driveDirection:run.reversalTarget);else commandBrake(brake,1,false);state(ops,run,"DWELL","等待出发时间与最小停站时间");return;}
@@ -648,7 +752,7 @@ public final class AutomaticDriving {
         int signalPower=signal==null?0:signal.power();
         if(signal!=null && signal.coupling())limit=Math.min(limit,SignalRuntimeAccess.TrainSignal.COUPLING_KMH/3.6);
         else if(signalPower>=4)limit=Math.min(limit,25/3.6);else if(signalPower>=3)limit=Math.min(limit,45/3.6);
-        double maxBrake=controller.serviceDeceleration.get();
+        double maxBrake=controller.serviceDeceleration.get()*limits.brakedFraction();
         boolean passPoint=step.action()==RailwayOperations.Action.PASS;
         double target=passPoint?limit:Math.min(limit,curve.ceiling(distance,speed,0));
         double brakeDistance=distance, endSpeed=passPoint?limit:0;
@@ -677,7 +781,12 @@ public final class AutomaticDriving {
         boolean brakingForSignal = false;
         if (stop != null) {
             double available = stop.meters() - nose - SIGNAL_CLEARANCE_METERS;
-            if (available <= .75) {
+            // Slack settling on a grade must not re-apply power at the edge of the stop band.
+            // Re-evaluate the authority every tick so a new stop further ahead can be approached.
+            boolean holding = "BLOCKED".equals(run.state) && run.issue != null
+                    && "信号".equals(run.issue.group()) && !stop.section().isEmpty()
+                    && stop.section().equals(run.issue.section());
+            if (available <= .75 || holding && available <= 1.25) {
                 halt(controller, throttle, brake);
                 state(ops, run, "BLOCKED", "等待前方信号开放 · " + stop.name(),
                         new RailwayOperations.Issue("信号", stop.edge(), "", stop.section(), "", "", false));
@@ -690,6 +799,14 @@ public final class AutomaticDriving {
                 endSpeed = 0;
                 brakingForSignal = true;
             }
+        }
+        if (com.shanhaii.omiyadashpanels.operations.shadow.ShadowComparison.ENABLED
+                && controller.automatic() && !controller.traction().steam()
+                && berthAction(step.action()) && run.returnDirection == 0 && run.reversalTarget == null
+                && authority != null && distance > 0 && limit > 0) {
+            com.shanhaii.omiyadashpanels.operations.shadow.ShadowComparison.observe(
+                    run, level.getGameTime(), distance, speed, limit, brakeDistance,
+                    curve.acceleration(), curve.deceleration());
         }
         if(!directMode&&reverserSign(reverser)==0 && RailwayOperations.stopped(speed))commandReverser(reverser,1);
         double error=target-speed;
@@ -704,6 +821,21 @@ public final class AutomaticDriving {
             if(directMode)direct(controller,0,demand,directDirection);
             else {CouplingControls.command(throttle,0);commandServiceBrake(brake,Math.max(.15,demand),pressure);}
         } else if(error>.05){
+            // Recheck the current mechanical consist on a green after a signal stop. Trailers
+            // can still have service pressure even though the engine is ready to pull.
+            boolean restarting = "BLOCKED".equals(run.state) && run.issue!=null && "信号".equals(run.issue.group())
+                    || "CHARGING".equals(run.state);
+            if (directMode && controller.traction().steam() && restarting && RailwayOperations.stopped(speed)
+                    && CouplingPanels.body(controller) instanceof ServerSubLevel engine) {
+                var bodies=TrainDynamicsSampler.connectedBodies(level,engine).stream()
+                        .map(ServerSubLevel::getUniqueId).toList();
+                String waiting=DepartureAir.waiting(level,bodies,engine.getUniqueId());
+                if (!waiting.isEmpty()) {
+                    DIRECT.put(controller,new DirectCommand(0,1,0,true));
+                    state(ops,run,"CHARGING",waiting);
+                    return;
+                }
+            }
             observed.command(0,speed);
             if(directMode)direct(controller,Math.clamp(target/(controller.traction().maxKmh()/3.6),0,1),0,directDirection);
             else {commandBrake(brake,0,false);if(charged(modules))CouplingControls.command(throttle,(int)Math.clamp(Math.ceil(controller.traction().enabled()?target*3.6/controller.traction().maxKmh()*maxThrottle(throttle):error),1,maxThrottle(throttle)));else CouplingControls.command(throttle,0);}
@@ -844,7 +976,7 @@ public final class AutomaticDriving {
         }
         var authority=controller.atsEnabled()?directedSignal(level,controller,path.reverse()):null;
         if(!departurePermitted(level,ops,run,controller,throttle,brake,authority))return true;
-        double decel=controller.serviceDeceleration.get();
+        double decel=controller.serviceDeceleration.get()*consistLimits(level,controller,p,directMode).brakedFraction();
         double target=Math.min(Math.min(3,step.speedLimit())/3.6,stopSpeed(meters,speed,.6*decel));
         double demand=speed>target ? Math.max(.15,brakingDemand(speed,0,meters,decel)) : 0;
         if(directMode)direct(controller,speed<target-.015?target*3.6/controller.traction().maxKmh():0,demand,-run.returnDirection);
@@ -1052,7 +1184,7 @@ public final class AutomaticDriving {
                     && !air.isSingleValveOnly() && air.getAuxiliaryPressure()<400)return false;
         return true;
     }
-    public static boolean charged(List<Module> modules) {var p=pressures(modules);return p!=null&&p[0]>=450&&p[1]<=30;}
+    public static boolean charged(List<Module> modules) {var p=pressures(modules);return p!=null&&DepartureAir.released(p[0],p[1]);}
     public static double[] pressures(List<Module> modules) {
         for(var m:modules)if(m instanceof TrainControlModule c&&c.traction().enabled()&&CouplingPanels.body(c) instanceof dev.ryanhcode.sable.sublevel.ServerSubLevel body){
             var p=PhysicalTraction.pressures(body);return p.valid()&&p.masters()==1?new double[]{p.bp(),p.bc()}:null;

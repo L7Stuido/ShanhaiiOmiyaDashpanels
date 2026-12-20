@@ -87,7 +87,7 @@ public final class ControllerTrainIdentity {
         var result=new com.google.gson.JsonObject();
         var ops=RailwayOperations.get(server);
         var runs=ops.runs();
-        var pending=runs.stream().filter(r->r.controller==null && !r.paused
+        var pending=runs.stream().filter(r->!r.pendingPlacement && r.controller==null && !r.paused
                 && !Set.of("COMPLETE","CANCELLED").contains(r.state)).toList();
         if(pending.isEmpty())return result;
         record Cab(UUID vehicle,String number,String reported,TrainControlModule control){}

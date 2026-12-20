@@ -151,6 +151,49 @@ public class StationRouteService {
             issue=new com.shanhaii.omiyadashpanels.operations.RailwayOperations.Issue("进路",edge,node,"",station==null?"":station.toString(),owner);
         }
     }
+    static void checkPlacement(DispatchSavedData data, String dimension, UUID station,
+                               java.util.Collection<String> path, java.util.Collection<String> crossings) {
+        boolean onPath=data.placementBlocks(dimension,path);
+        if (!onPath && (crossings.isEmpty() || !data.placementBlocks(dimension,crossings))) return;
+        var blocked=onPath ? path : crossings;
+        // Only the conflict path needs a second pass to pinpoint the edge in the inspector.
+        for (String edge:blocked) {
+            if (data.placementBlocks(dimension,List.of(edge)))
+                throw new RouteBlocked("整列放车已预留"+(onPath?"进路":"交叉")+"轨段，等待作业释放 · "+edge,
+                        edge,"",station,"placement");
+        }
+        throw new RouteBlocked("整列放车正在占用进路，等待作业释放","","",station,"placement");
+    }
+
+    private void checkAutomaticPlacement(DispatchSavedData data, TrackGraph graph, List<TrackEdge> itinerary,
+                                         double horizon, double startPosition) {
+        // Check the horizon before any turnout can move, including the outgoing leg of the last switch.
+        double distance=-startPosition;
+        String dimension=null;
+        var path=new LinkedHashSet<String>();
+        var crossings=new LinkedHashSet<String>();
+        for (int i=0;i<itinerary.size() && distance<=horizon;i++) {
+            var edge=itinerary.get(i);
+            var key=edge.node1.getLocation().getDimension();
+            if (key==null) throw new RouteBlocked("无法确定自动进路维度",RailIds.edge(edge),"",null,"");
+            String next=key.location().toString();
+            if (dimension!=null && !dimension.equals(next)) {
+                checkPlacement(data,dimension,null,path,crossings);
+                path.clear();
+                crossings.clear();
+            }
+            dimension=next;
+            path.add(RailIds.edge(edge));
+            addCrossings(crossings,edge);
+            distance+=edge.getLength();
+            if (distance>horizon && i+1<itinerary.size() && graph.getConnectionsFrom(edge.node2).size()>2) {
+                var outgoing=itinerary.get(i+1);
+                path.add(RailIds.edge(outgoing));
+                addCrossings(crossings,outgoing);
+            }
+        }
+        if (dimension!=null) checkPlacement(data,dimension,null,path,crossings);
+    }
     /** Reserve the directed portion of this itinerary that the train is approaching. */
     public void lineAutomatic(DispatchSavedData data,TrackGraph graph,List<TrackEdge> itinerary,
             com.shanhaii.omiyadashpanels.operations.RailwayOperations.Run run,long tick,String trainId,double horizon,double startPosition) {
@@ -166,6 +209,7 @@ public class StationRouteService {
     public void lineAutomatic(DispatchSavedData data,TrackGraph graph,List<TrackEdge> itinerary,
             RailwayOperations.Run run,long tick,String trainId,double horizon,double startPosition,
             String couplingTrain,RailwayOperations.Step operation) {
+        checkAutomaticPlacement(data,graph,itinerary,horizon,startPosition);
         reconcileConsist(data, run, trainId);
         double distance=-startPosition;
         var stations=data.stations();
@@ -254,6 +298,7 @@ public class StationRouteService {
             }).findFirst();
             if(existing.isPresent()){
                 var authority=existing.get();
+                checkPlacement(data,station.dimension(),station.id(),authority.pathEdgeIds(),authority.crossingEdges());
                 if(authority.occupyingTrainId().isEmpty())data.replaceStationRoute(authority.withPhase(authority.phase(),tick,trainId));
                 if(authority.source().equals(owner)){
                     REQUESTED.computeIfAbsent(data,k->new HashMap<>()).put(authority.id(),tick);
@@ -411,6 +456,8 @@ public class StationRouteService {
 
     private ActiveStationRoute reserve(DispatchSavedData data, UUID stationId, UUID approachId, UUID trackId,
             String source,long tick,RoutePlan plan,String allowedTrain,boolean commit,boolean coupling,String requestedTarget,SignalPoint origin,SignalPoint terminal,String movement) {
+        var station = data.getStation(stationId);
+        checkPlacement(data,station.dimension(),stationId,plan.pathEdgeIds(),plan.crossingEdges());
         if(origin==null && source.startsWith("run:"))origin=boundOrigin(data.getStation(stationId),approachId,trackId,plan,movement);
 
         for (var existing : data.routesForStation(stationId)) {
@@ -421,7 +468,6 @@ public class StationRouteService {
         }
         var traffic = TRAFFIC.getOrDefault(data, List.of());
         String entryEdge = plan.pathEdgeIds().getFirst();
-        var station = data.getStation(stationId);
         var destination = station.tracks().stream().filter(t -> t.id().equals(trackId)).findFirst();
         List<String> departureBerth=source.equals("departure")?destination.map(StationTrack::edgeIds).orElse(List.of()):List.of();
         String entrance=origin!=null?origin.edge():station.approaches().stream().filter(a->a.id().equals(approachId))

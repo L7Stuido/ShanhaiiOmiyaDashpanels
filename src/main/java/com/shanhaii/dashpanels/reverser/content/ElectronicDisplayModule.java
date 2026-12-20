@@ -4,6 +4,9 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 import com.shanhaii.dashpanels.reverser.content.electronic.DisplayTextureManager;
 import com.shanhaii.dashpanels.reverser.index.ReverserModules;
+import com.shanhaii.omiyadashpanels.signs.SignLayout;
+import com.shanhaii.omiyadashpanels.signs.SignRenderer;
+import com.shanhaii.omiyadashpanels.signs.SignStrip;
 import moth.boxxed.panels.api.module.config.ModuleConfig;
 import moth.boxxed.panels.api.module.config.ModuleConfigValue;
 import moth.boxxed.panels.api.module.io.IOutput;
@@ -96,6 +99,11 @@ public class ElectronicDisplayModule extends TransformableModule implements IOut
     private int previousSignal;
     private int requestedSignal;
     private int stableSignalTicks;
+    private String signJson = "";
+    private SignLayout sign;
+
+    public SignLayout signLayout() { return sign; }
+    public boolean signPowered() { return previousSignal > 0; }
 
     /** Client-only animation state. */
     private float renderPosition;
@@ -155,6 +163,7 @@ public class ElectronicDisplayModule extends TransformableModule implements IOut
 
     @Override
     public boolean saveData(CompoundTag tag, HolderLookup.Provider registries) {
+        if (!signJson.isEmpty()) tag.putString("omiya_sign", signJson);
         tag.putInt("frame", frame);
         tag.putInt("target_frame", targetFrame);
         tag.putInt("previous_signal", previousSignal);
@@ -165,6 +174,11 @@ public class ElectronicDisplayModule extends TransformableModule implements IOut
 
     @Override
     public boolean loadData(CompoundTag tag, HolderLookup.Provider registries) {
+        String layout = tag.getString("omiya_sign");
+        if (!layout.equals(signJson)) {
+            signJson = layout;
+            sign = SignLayout.parse(layout);
+        }
         int oldTargetFrame = targetFrame;
         boolean wasClientInitialized = clientAnimationInitialized;
         String oldUrlsSignature = clientUrlsSignature;
@@ -175,6 +189,7 @@ public class ElectronicDisplayModule extends TransformableModule implements IOut
                 ? tag.getInt("requested_signal") : previousSignal, 0, 15);
         stableSignalTicks = Math.clamp(tag.getInt("stable_signal_ticks"), 0, SIGNAL_SETTLE_TICKS);
         boolean loaded = super.loadData(tag, registries);
+        if (sign != null) return loaded;
         List<String> currentUrls = urls();
         if (!currentUrls.isEmpty()) {
             frame %= currentUrls.size();
@@ -259,6 +274,10 @@ public class ElectronicDisplayModule extends TransformableModule implements IOut
     @Override
     public void setAnalog(int signal) {
         signal = Math.clamp(signal, 0, 15);
+        if (sign != null) {
+            previousSignal = signal;
+            return;
+        }
         if (signal != requestedSignal) {
             requestedSignal = signal;
             stableSignalTicks = 0;
@@ -274,6 +293,7 @@ public class ElectronicDisplayModule extends TransformableModule implements IOut
 
     @Override
     public void tick(Level level, BlockPos blockPos, BlockState blockState) {
+        if (sign != null) return;
         if (!level.isClientSide) {
             if (!risingEdgeScroll.get()) {
                 stableSignalTicks = Math.min(SIGNAL_SETTLE_TICKS, stableSignalTicks + 1);
@@ -381,6 +401,15 @@ public class ElectronicDisplayModule extends TransformableModule implements IOut
     @Override
     public void render(AbstractPanelBlockEntity panelBlockEntity, PoseStack poseStack, float partialTick,
                        MultiBufferSource bufferSource, int packedLight, int packedOverlay) {
+        if (sign != null) {
+            beginDisplay(poseStack, width.get().floatValue()/16f, height.get().floatValue()/16f);
+            try {
+                SignRenderer.draw(this, poseStack, partialTick, bufferSource, packedLight, packedOverlay);
+            } finally {
+                poseStack.popPose();
+            }
+            return;
+        }
         List<String> values = urls();
         String diagnosticSignature = values.toString() + "|" + formatSize(width.get()) + "x" + formatSize(height.get())
                 + "|" + slideDirection.get() + "|" + emissiveRender.get();
@@ -403,18 +432,7 @@ public class ElectronicDisplayModule extends TransformableModule implements IOut
         float displayHeight = height.get().floatValue() / 16f;
         int frameWidthPixels = Math.max(1, (int) Math.round(width.get() * 16.0D));
         int frameHeightPixels = Math.max(1, (int) Math.round(height.get() * 16.0D));
-        // This renderer applies its own transform; resolve the same draft as the shared geometry.
-        var preview = (ModuleTransformAccess) com.shanhaii.dashpanels.reverser.content.client.ModuleTransformGizmo.previewTransform(this);
-        Vec3 displayOffset = preview.offsetConfig().get();
-        Vec3 displayRotation = preview.rotationConfig().get();
-        poseStack.pushPose();
-        poseStack.translate((float) displayOffset.x(), (float) displayOffset.y(), (float) displayOffset.z());
-        float centerX = displayWidth / 2.0F;
-        float centerZ = displayHeight / 2.0F;
-        poseStack.rotateAround(Axis.YP.rotationDegrees(180.0F), centerX, 0.0F, centerZ);
-        poseStack.rotateAround(Axis.XP.rotationDegrees((float) displayRotation.x()), centerX, 0.0F, centerZ);
-        poseStack.rotateAround(Axis.YP.rotationDegrees((float) displayRotation.y()), centerX, 0.0F, centerZ);
-        poseStack.rotateAround(Axis.ZP.rotationDegrees((float) displayRotation.z()), centerX, 0.0F, centerZ);
+        beginDisplay(poseStack,displayWidth,displayHeight);
         float position = renderPosition;
         if (transitionTicks >= 0) {
             float rawProgress = Math.clamp(
@@ -429,10 +447,28 @@ public class ElectronicDisplayModule extends TransformableModule implements IOut
         poseStack.popPose();
     }
 
+    private void beginDisplay(PoseStack poseStack, float displayWidth, float displayHeight) {
+        var preview = (ModuleTransformAccess) com.shanhaii.dashpanels.reverser.content.client.ModuleTransformGizmo.previewTransform(this);
+        Vec3 displayOffset = preview.offsetConfig().get();
+        Vec3 displayRotation = preview.rotationConfig().get();
+        poseStack.pushPose();
+        poseStack.translate((float) displayOffset.x(), (float) displayOffset.y(), (float) displayOffset.z());
+        float centerX = displayWidth / 2.0F;
+        float centerZ = displayHeight / 2.0F;
+        poseStack.rotateAround(Axis.YP.rotationDegrees(180.0F), centerX, 0.0F, centerZ);
+        poseStack.rotateAround(Axis.XP.rotationDegrees((float) displayRotation.x()), centerX, 0.0F, centerZ);
+        poseStack.rotateAround(Axis.YP.rotationDegrees((float) displayRotation.y()), centerX, 0.0F, centerZ);
+        poseStack.rotateAround(Axis.ZP.rotationDegrees((float) displayRotation.z()), centerX, 0.0F, centerZ);
+    }
+
+    public String signImage(int slot) {
+        List<String> values = urls();
+        return slot > 0 && slot <= values.size() ? values.get(slot-1) : "";
+    }
+
     /** Cubic Bezier-style smoothstep: slow at both ends and fastest in the middle. */
     private static float bezierEase(float progress) {
-        progress = Math.clamp(progress, 0.0F, 1.0F);
-        return progress * progress * (3.0F - 2.0F * progress);
+        return SignStrip.ease(progress);
     }
 
     @Override

@@ -4,7 +4,9 @@ import com.shanhaii.omiyadashpanels.operations.RailwayOperations;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.network.PacketDistributor;
 
@@ -13,6 +15,8 @@ import java.util.*;
 /** Server tick owner. No entities, chunk tickets or passenger AI tasks. */
 final class Crowd {
     static final int STEP = 4;
+    private static final boolean TIERED = Boolean.getBoolean("omiya.local.tieredCrowd");
+    private static final int NEAR_SQUARED = 192 * 192;
     final CabinCache cabins = new CabinCache();
     private record Car(UUID body, BlockPos anchor) {}
     private record Visible(Vec3 center, CrowdPlan.Coach car) {}
@@ -21,6 +25,8 @@ final class Crowd {
     private final List<Visible> visible = new ArrayList<>();
     private final Set<UUID> watching = new HashSet<>();
     private final Map<UUID,Map<Key,Object>> layouts = new HashMap<>();
+    // A reconnect or respawn can reuse a UUID. Never inherit another client world's baseline.
+    private final Map<ServerPlayer,CrowdStream> streams = new IdentityHashMap<>();
     private final List<PlatformPhotography> targets = new ArrayList<>();
     private final List<Platform> active = new ArrayList<>();
     private Collection<Platform> all = List.of();
@@ -58,7 +64,7 @@ final class Crowd {
     }
 
     private static boolean nearby(ServerLevel level,Vec3 center) {
-        for (var player:level.players()) if (player.distanceToSqr(center)<192*192) return true;
+        for (var player:level.players()) if (player.distanceToSqr(center)<NEAR_SQUARED) return true;
         return false;
     }
 
@@ -146,44 +152,58 @@ final class Crowd {
 
     void send(ServerLevel level) {
         long now = level.getGameTime();
-        if (now%STEP!=0 || !configured && watching.isEmpty()) return;
+        if (now%STEP!=0 || !configured && watching.isEmpty() && streams.isEmpty()) return;
         cars.values().removeIf(car -> car.stale(now));
         watching.removeIf(id -> level.getPlayerByUUID(id)==null);
         layouts.keySet().removeIf(id -> level.getPlayerByUUID(id)==null);
+        streams.keySet().removeIf(player -> level.getPlayerByUUID(player.getUUID()) != player);
         for (var player : level.players()) {
+            boolean delta = TIERED && player.connection.hasChannel(CrowdDelta.TYPE);
+            if (!delta) streams.remove(player);
+            else if (!configured && !streams.containsKey(player)) continue;
+            if (delta) {
+                var stream = streams.computeIfAbsent(player, ignored -> new CrowdStream());
+                var packet = snapshot(player.getUUID(),player.position(),now,stream);
+                if (packet != null) PacketDistributor.sendToPlayer(player,packet);
+                if (!stream.active()) streams.remove(player);
+                continue;
+            }
             if (!player.connection.hasChannel(CrowdPlan.TYPE)) {
                 if (player.connection.hasChannel(CrowdFrame.TYPE)) sendLegacy(player,now);
                 continue;
             }
-            var id = player.getUUID();
-            var budget = new LayoutBudget(layouts.computeIfAbsent(id,ignored -> new HashMap<>()));
-            var stations = new ArrayList<CrowdPlan.Station>();
-            var coaches = new ArrayList<CrowdPlan.Coach>();
-            for (var p : active) {
-                if (stations.size() >= CrowdPlan.MAX_GROUPS) break;
-                if (player.distanceToSqr(p.origin.getCenter()) >= 192*192) continue;
-                var key = new Key(p.origin,null);
-                boolean full = budget.send(key,p.plan,32+9*p.plan.areas().size(),now);
-                stations.add(p.summary(full));
-            }
-            for (var entry : visible) {
-                if (coaches.size() >= CrowdPlan.MAX_GROUPS) break;
-                if (player.distanceToSqr(entry.center) >= 192*192) continue;
-                var c = entry.car;
-                var layout = c.layout();
-                int bytes = 32+layout.aisle().size()*12+layout.places().size()*32+layout.doors().size()*244;
-                boolean full = budget.send(new Key(c.anchor(),c.body()),layout,bytes,now);
-                coaches.add(full ? c : new CrowdPlan.Coach(c.anchor(),c.body(),c.forward(),c.front(),c.rear(),c.count(),
-                        c.occupied(),c.call(),null));
-            }
+            var packet = snapshot(player.getUUID(),player.position(),now,null);
+            if (packet != null) PacketDistributor.sendToPlayer(player,packet);
+        }
+    }
+
+    CustomPacketPayload snapshot(UUID id, Vec3 eye, long now, CrowdStream stream) {
+        var budget = stream == null ? new LayoutBudget(layouts.computeIfAbsent(id,ignored -> new HashMap<>())) : null;
+        var stations = new ArrayList<CrowdPlan.Station>();
+        var coaches = new ArrayList<CrowdPlan.Coach>();
+        for (var p : active) {
+            if (stations.size() >= CrowdPlan.MAX_GROUPS) break;
+            if (eye.distanceToSqr(p.origin.getCenter()) >= NEAR_SQUARED) continue;
+            boolean full = budget == null || budget.send(new Key(p.origin,null),p.plan,32+9*p.plan.areas().size(),now);
+            stations.add(p.summary(full));
+        }
+        for (var entry : visible) {
+            if (coaches.size() >= CrowdPlan.MAX_GROUPS) break;
+            if (eye.distanceToSqr(entry.center) >= NEAR_SQUARED) continue;
+            var c = entry.car;
+            boolean full = budget == null || budget.send(new Key(c.anchor(),c.body()),c.layout(),c.layoutBytes(),now);
+            coaches.add(full ? c : c.withLayoutOf(null));
+        }
+        if (budget != null) {
             budget.known.keySet().retainAll(budget.seen);
             if (stations.isEmpty() && coaches.isEmpty()) {
-                if (!watching.remove(id)) continue;
+                if (!watching.remove(id)) return null;
             } else watching.add(id);
-            var photos = stations.isEmpty() ? List.<PlatformPhotography>of() : targets.stream()
-                    .filter(t -> player.distanceToSqr(t.center()) < 256*256).limit(CrowdPlan.MAX_GROUPS).toList();
-            PacketDistributor.sendToPlayer(player,new CrowdPlan(now,stations,coaches,photos));
         }
+        var photos = stations.isEmpty() ? List.<PlatformPhotography>of() : targets.stream()
+                .filter(t -> eye.distanceToSqr(t.center()) < 256*256).limit(CrowdPlan.MAX_GROUPS).toList();
+        var plan = new CrowdPlan(now,stations,coaches,photos);
+        return stream == null ? plan : stream.next(plan);
     }
 
     // Older clients can still show an aggregate crowd without server-side pathfinding.

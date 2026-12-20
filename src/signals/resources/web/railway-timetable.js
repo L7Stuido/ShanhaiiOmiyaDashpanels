@@ -173,11 +173,12 @@ window.RailwayTimetable = (() => {
       </section><section data-op-pane="service"><div class="station-section-title"><b>时间排班</b></div>
       <form id="opServiceForm">${select("opServiceRoute","路径",publications(snapshot).map(r=>[r.id,r.name]),d.id)}
       ${field("opTrain","车次（保留前导零）","")}${field("opDeparture","发车时间","06:00","time")}
-      <details><summary>运营日、循环与指定车辆</summary>${field("opEffectiveDay","开始运营日（从 1 起）",Math.floor((snapshot.seconds||0)/86400)+1,"number")}
+      <details><summary>运营日与循环</summary>${field("opEffectiveDay","开始运营日（从 1 起）",Math.floor((snapshot.seconds||0)/86400)+1,"number")}
       ${field("opFinalDay","结束运营日（留空不限）","")}${field("opOperatingDays","每周运行日（1–7，逗号分隔）","1,2,3,4,5,6,7")}
       ${field("opCycles","循环次数（0 为持续循环）",0,"number")}${field("opCycleInterval","循环最小周期（运营秒）",0,"number")}
-      ${field("opRequiredVehicle","限定本务物理体 UUID（可空）","")}
-      <div class="field"><label><input id="opDaily" type="checkbox" checked> 每日运行</label></div></details><button class="action wide-action">添加班次</button></form>
+      <div class="field"><label><input id="opDaily" type="checkbox" checked> 按所选运行日重复</label></div></details>
+      <div id="opPlacement"></div>
+      <div class="action-row"><button id="opServiceSave" class="action">添加班次</button><button type="button" id="opServiceReset" class="secondary">新建班次</button></div></form>
       <div id="opServices" class="station-config-list"></div>
       </section><section data-op-pane="running"><details><summary>停车标管理</summary><div id="opMarkers"></div><div id="opMarkerEdit"></div></details>
       <div class="station-section-title"><b>运行监视</b></div><div id="opRuns" class="station-config-list"></div>
@@ -222,15 +223,19 @@ window.RailwayTimetable = (() => {
       el("opDeparture").labels[0].textContent=untimed?"启动时间（留空由调度发车）":"发车时间";
     }
     el("opDeparture").step="1";
-    el("opServiceRoute").onchange=selectServiceTiming;
+    el("opServiceRoute").onchange=()=>{selectServiceTiming();segmentEditor();};
+    el("opServiceReset").onclick=()=>editService();
+    placementEditor();
     el("opServiceForm").onsubmit=async e=>{
       e.preventDefault(); const parts=el("opDeparture").value.split(":").map(Number);
-      const result=await post("services",{route:el("opServiceRoute").value,trainNumber:el("opTrain").value,
+      const placement=readPlacement();
+      if(!placement)return;
+      const result=await post("services",{id:el("opServiceForm").dataset.service||"",route:el("opServiceRoute").value,trainNumber:el("opTrain").value,placement,
         departureSecond:el("opDeparture").value?parts[0]*3600+parts[1]*60+(parts[2]||0):-1,daily:el("opDaily").checked,
         effectiveDay:Number(el("opEffectiveDay").value)-1,finalDay:el("opFinalDay").value?Number(el("opFinalDay").value)-1:9007199254740991,
         operatingDays:el("opOperatingDays").value.split(",").reduce((mask,v)=>{const n=Number(v.trim());return n>=1&&n<=7?mask|(1<<(n-1)):mask;},0),
         maxCycles:Number(el("opCycles").value),minimumCycleInterval:Number(el("opCycleInterval").value),requiredVehicle:el("opRequiredVehicle").value||null});
-      if(result){model.snapshot=result;live();notify("排班已保存");}
+      if(result){model.snapshot=result;live();editService();notify("排班已保存，已提交放车的作业沿用原计划");}
     };
     el("opPrune").onclick=async()=>{const r=await post("prune",{keep:256});if(r){model.snapshot=r;live();}};
     for(const [id,key] of [["opAcceleration","acceleration"],["opDeceleration","deceleration"],["opMaxKmh","maxKmh"]]){
@@ -238,6 +243,168 @@ window.RailwayTimetable = (() => {
     }
     el("opEstimate").onclick=()=>estimateTimes();
     pointEditor();live();selectServiceTiming();recordingDetail();permissions();
+  }
+  const sources={existing:"指定现车",blueprint:"服务器蓝图库",consist:"服务器编组库",continue:"接续上一班"};
+  const modes={cab:"跟随现有驾驶台",manual:"手动按表",auto:"自动驾驶"};
+  const placementAxes={x:"X",y:"Y",z:"Z",dx:"方向 X",dz:"方向 Z"};
+  function editService(service){
+    const s=service||{}, form=el("opServiceForm"), snap=model.snapshot;
+    form.dataset.service=s.id||"";
+    el("opServiceSave").textContent=s.id?"保存班次":"添加班次";
+    if(s.route)el("opServiceRoute").value=s.route;
+    el("opServiceRoute").onchange();
+    if(service)el("opDeparture").value=s.departureSecond>=0?clock(s.departureSecond):"";
+    el("opTrain").value=s.trainNumber||"";
+    el("opEffectiveDay").value=(s.effectiveDay??Math.floor(snap.seconds/86400))+1;
+    el("opFinalDay").value=s.finalDay<Number.MAX_SAFE_INTEGER?s.finalDay+1:"";
+    el("opOperatingDays").value=[1,2,3,4,5,6,7].filter(n=>(s.operatingDays??127)&(1<<(n-1))).join(",");
+    el("opDaily").checked=s.daily??true;
+    el("opCycles").value=s.maxCycles||0;
+    el("opCycleInterval").value=s.minimumCycleInterval||0;
+    placementEditor(s);
+    permissions();
+    form.scrollIntoView({block:"start"});
+  }
+  function segmentEditor(overrides={}){
+    const route=publications(model.snapshot).find(r=>r.id===el("opServiceRoute").value);
+    el("opSegments").innerHTML=(route?.steps||[]).map((step,i)=>{
+      if(!["LOOP","TERMINATE"].includes(step.action) && !(step.action==="REVERSE" && step.doorSide && step.doorSide!=="NONE"))return "";
+      const endpoint=step.action+"/"+(step.stationId||step.station||"");
+      const value=overrides[i]?.endpoint===endpoint?overrides[i]:{};
+      return `<div data-endpoint="${attr(endpoint)}" data-segment="${i}"><small>${labels[step.action]} · ${esc(step.station||"环线")}</small>
+        <div class="op-pair">${field("opText"+i,"本段主文",value.destination)}${field("opLatin"+i,"本段拉丁",value.latin)}</div></div>`;
+    }).join("");
+  }
+  function placementEditor(service={}){
+    const plan=service.placement||{}, source=plan.source||"existing";
+    const choices=(model.snapshot?.services||[]).filter(s=>s.id!==service.id).map(s=>[s.id,
+      s.trainNumber+" · "+(s.departureSecond<0?"调度发车":clock(s.departureSecond))+" · "+(publications(model.snapshot).find(r=>r.id===s.route)?.name||"")]);
+    const panel=el("opPlacement");
+    panel.innerHTML=`<div class="station-section-title"><b>车辆与放车</b></div>
+      ${select("opSource","车辆来源",Object.entries(sources),source)}
+      <div id="opExisting">${field("opRequiredVehicle","本务物理体 UUID（留空按车次匹配）",service.requiredVehicle)}</div>
+      <div id="opContinuation">${select("opPrevious","终到后接续这班列车",[["","选择上一班"],...choices],plan.previousService)}
+        <small>复用上班整列，始发方向按本班路径对齐。终到默认留车。</small></div>
+      <div id="opLibrary">
+        ${field("opSearch","搜索车名、作者或车型","","search")}
+        <div class="action-row"><button type="button" class="secondary" id="opRefreshLibrary">刷新库与点位</button></div>
+        ${select("opCatalog","固定版本",[],"")}<div id="opStock"></div>
+        ${select("opLead","本务车位",[],"")}
+        ${select("opPointName","首车前架放车点",[],"")}
+        ${field("opDimension","维度",plan.dimension||"minecraft:overworld")}
+        <div class="op-coordinates">${Object.entries(placementAxes).map(([key,name])=>field("opCoord"+key,name,plan.catalogId?plan[key]:key==="dx"?0:key==="dz"?1:"","number")).join("")}</div>
+        <button type="button" class="secondary" id="opFlip">反转车首方向</button>
+      </div>
+      ${select("opMode","驾驶方式",Object.entries(modes),plan.mode||"cab")}
+      <label id="opUnattendedRow"><input type="checkbox" id="opUnattended" ${plan.unattended?"checked":""}> 允许无人值守自动驾驶</label>
+      <div id="opPreparation">
+        <div class="op-pair">${field("opAdvance","提前量（运营秒）",plan.advanceSeconds??300,"number")}${field("opRetry","重试窗口（游戏刻）",plan.retryTicks??2400,"number")}</div>
+        <div class="op-pair">${field("opExpiry","允许迟到（运营秒）",plan.expirySeconds??300,"number")}${select("opExpired","错过放车窗口",[["manual","转人工"],["skip","跳过"]],plan.expired)}</div>
+        <small>运营时钟决定放车与发车，准备过程按服务器游戏刻计时。</small>
+      </div>
+      <details><summary>运行显示号与行先</summary>
+        ${field("opDisplayCode","运行显示号（留空沿用车次）",plan.displayCode)}
+        ${field("opLoopDirection","环线方向",plan.loopDirection)}
+        <small>留空按客运终点推导。分段文字优先于全班设置。</small>
+        <div class="op-pair">${field("opDestination","全班主文",plan.destination)}${field("opLatin","全班拉丁",plan.latin)}</div>
+        <div id="opSegments"></div></details>`;
+    segmentEditor(plan.segments);
+    let catalog=[], points=[], pinned=plan.catalogId||"", loaded=false, requestId=0;
+    const selector=el("opCatalog"), sourceBox=el("opSource"), mode=el("opMode");
+    const coordinateInputs=Object.keys(placementAxes).map(key=>el("opCoord"+key));
+    for(const input of coordinateInputs){
+      input.step="any";
+      input.oninput=()=>{el("opPointName").value="";};
+    }
+    function stockInfo(){
+      const row=catalog.find(v=>v.kind===sourceBox.value && v.id===selector.value);
+      const stock=el("opStock");
+      if(!row){
+        stock.textContent=selector.value?"找不到绑定版本 "+selector.value+"，请核对库内容。":loaded?"请选择一个可用版本。":"正在读取服务器车辆库…";
+        el("opLead").replaceChildren();
+        return;
+      }
+      const cars=row.cars||[], defaultLead=row.id===plan.catalogId?plan.lead:row.cab?.lead;
+      const positions=cars.map((c,i)=>[String(i),`${i+1} · ${c.name||c.id} ${c.reverse?"反向":"正向"}`]);
+      el("opLead").innerHTML=options(positions,String(defaultLead??0));
+      const side=row.sideView||row.thumbnail;
+      const missing=[...(Array.isArray(row.missing)?row.missing:[]),...cars.flatMap((c,i)=>Array.isArray(c.missing)?c.missing.map(m=>`${i+1} 车 · ${m}`):[])];
+      stock.innerHTML=`${typeof side==="string" && /^data:image\/(?:png|webp|jpeg);base64,/.test(side)?`<img alt="车辆侧视图" src="${attr(side)}">`:""}
+        <b>${esc(row.name)} · v${esc(String(row.version))}</b>
+        <small>${esc(row.author||"作者未登记")} · ${cars.length} 辆 · ${Number(row.length).toFixed(2)} m</small>
+        <small>首车在左 · ${esc(cars.map(c=>(c.reverse?"←":"→")+(c.name||c.id)).join(" / "))}</small>
+        <small>DP 电显 · ${row.displaySupport==null?"库中未标注":row.displaySupport?"支持":"未配置"}</small>
+        ${missing.length?`<div class="op-cause">缺少资源 · ${esc(missing.join("、"))}</div>`:""}`;
+    }
+    function filterCatalog(){
+      const q=el("opSearch").value.trim().toLowerCase();
+      const rows=catalog.filter(v=>v.kind===sourceBox.value && [v.name,v.author,v.type,v.id,...(v.cars||[]).flatMap(c=>[c.name,c.type,c.id])].join(" ").toLowerCase().includes(q));
+      const items=rows.map(v=>[v.id,`${v.name} · v${v.version} · ${v.author||"—"}`]);
+      if(pinned && !items.some(([id])=>id===pinned))items.unshift([pinned,"当前绑定 · "+pinned]);
+      selector.innerHTML=options([["","请选择版本"],...items],pinned);
+      stockInfo();
+    }
+    async function reload(){
+      const seq=++requestId;
+      try{
+        const data=await api("/api/v1/operations/placement");
+        if(!selector.isConnected || seq!==requestId)return;
+        catalog=data.catalog||[];points=data.points||[];loaded=true;
+        el("opPointName").innerHTML=options([["","手动录入坐标"],...points.map((p,i)=>[String(i),p.name+" · "+p.dimension])],"");
+        filterCatalog();
+      }catch(e){if(selector.isConnected && seq===requestId)el("opStock").textContent=e.message;}
+    }
+    function changeSource(){
+      const type=sourceBox.value, library=["blueprint","consist"].includes(type);
+      el("opExisting").hidden=type!=="existing";
+      el("opContinuation").hidden=type!=="continue";
+      el("opLibrary").hidden=!library;
+      el("opPreparation").hidden=type==="existing";
+      el("opPrevious").required=type==="continue";
+      for(const control of [selector,el("opLead"),el("opDimension"),...coordinateInputs])control.required=library;
+      mode.innerHTML=options(Object.entries(modes).filter(([id])=>!library || id!=="cab"),library && mode.value==="cab"?"manual":mode.value);
+      mode.onchange();
+      if(library){filterCatalog();if(!loaded)reload();}
+    }
+    sourceBox.onchange=()=>{pinned=sourceBox.value===source?plan.catalogId||"":"";changeSource();};
+    mode.onchange=()=>{el("opUnattendedRow").hidden=mode.value!=="auto";};
+    selector.onchange=()=>{pinned=selector.value;stockInfo();};
+    el("opRefreshLibrary").onclick=reload;
+    el("opSearch").oninput=filterCatalog;
+    el("opPointName").onchange=e=>{
+      if(!e.target.value)return;
+      const point=points[Number(e.target.value)];
+      for(const key of Object.keys(placementAxes))el("opCoord"+key).value=point[key];
+      el("opDimension").value=point.dimension;
+    };
+    el("opFlip").onclick=()=>{
+      for(const key of ["dx","dz"])el("opCoord"+key).value=-Number(el("opCoord"+key).value);
+      el("opPointName").value="";
+    };
+    changeSource();
+  }
+  function readPlacement(){
+    const value=id=>el("op"+id).value;
+    const plan={source:value("Source"),mode:value("Mode"),unattended:value("Mode")==="auto" && el("opUnattended").checked,
+      displayCode:value("DisplayCode"),destination:value("Destination"),latin:value("Latin"),loopDirection:value("LoopDirection"),segments:{}};
+    for(const node of el("opSegments").querySelectorAll("[data-segment]")){
+      const i=node.dataset.segment,destination=value("Text"+i),latin=value("Latin"+i);
+      if(destination||latin)plan.segments[i]={destination,latin,endpoint:node.dataset.endpoint};
+    }
+    if(plan.source==="existing")return plan;
+    plan.advanceSeconds=Number(value("Advance"));
+    plan.retryTicks=Number(value("Retry"));
+    plan.expirySeconds=Number(value("Expiry"));
+    plan.expired=value("Expired");
+    if(plan.source==="continue")plan.previousService=value("Previous");
+    else{
+      if(!value("Catalog") || !value("Lead")){notify("请选择有效库版本和本务车位",true);return null;}
+      plan.catalogId=value("Catalog");
+      plan.lead=Number(value("Lead"));
+      plan.dimension=value("Dimension");
+      for(const key of Object.keys(placementAxes))plan[key]=Number(value("Coord"+key));
+    }
+    return plan;
   }
   function permissions() {
     if (!el("operationEditor"))return;
@@ -808,6 +975,7 @@ window.RailwayTimetable = (() => {
     };permissions();
   }
   const runStates={
+    WAITING_PLACEMENT:["等待放车或接续","wait"],PLACING:["正在落轨","wait"],PLACEMENT_FAILED:["放车转人工","stop"],WAITING_DRIVER:["等待司机","wait"],
     WAITING_TIME:["等待发车","wait"],WAITING_ADAPTER:["待车辆接管","wait"],APPROACH_ORIGIN:["驶向始发点","go"],
     RUNNING:["运行中","go"],DWELL:["停站","wait"],BLOCKED:["受阻","warn"],FAULT:["故障","stop"],EMERGENCY:["紧急制动","stop"],
     PAUSED:["已暂停","muted"],MANUAL:["手动按表","wait"],DEPARTING:["正在发车","info"],CHARGING:["充风","wait"],BRAKING:["制动确认","wait"],
@@ -853,6 +1021,8 @@ window.RailwayTimetable = (() => {
     const act=(action,title)=>`<button class="secondary" data-run="${attr(r.id)}" data-action="${action}">${title}</button>`;
     return `<article class="op-run" data-tone="${tone}"><header><strong>${esc(r.trainNumber)}</strong><span>${esc(status)}</span></header>
       <p>${esc(r.route.name)} v${r.route.revision} · 第 ${(r.cycle||0)+1} 轮 · ${r.route.untimed?"无时刻":r.pathOnly?"通达测试":"按图运行"}</p>
+      ${r.placement?`<p>${esc(sources[r.placement.source])} · 显示号 ${esc(r.placement.displayCode||r.trainNumber)} · ${esc(modes[r.placement.mode])}
+        ${r.pendingPlacement&&!ended(r)?` · 准备 ${r.preparationTicks}/${r.placement.retryTicks} 刻`:""}${r.instance?" · 整列 "+esc(shortId(r.instance)):""}</p>`:""}
       ${reservations}
       ${shownReason?`<div class="op-cause"><b>${esc(issue?.group||"运行反馈")}</b> ${esc(shownReason)} ${where?`<small>${where}</small>`:""}${located?`<button class="secondary" data-locate="${attr(r.id)}">地图定位</button>`:""}</div>`:""}
       ${r.ignoreMissingSignal?`<div class="op-cause"><b>信号保护</b> 已允许本运行实例通过未配置信号的区间，遇到实际停车信号仍会停车。</div>`:""}
@@ -864,7 +1034,7 @@ window.RailwayTimetable = (() => {
       ${metric("最近反馈",observed?clock(r.lastObserved):"尚未收到")}${metric("计划到达",r.route.untimed || r.pathOnly?"无时刻限制":clock(r.departure+(r.cycleOffset||0)+(step?.offsetSeconds||0)))}</dl>
       ${r.operationStage?`<p>作业阶段 · ${esc(operationStages[r.operationStage]||r.operationStage)}</p>`:""}
       ${r.actual?.length?`<details data-log="${attr(r.id)}" ${expanded.has(r.id)?"open":""}><summary>实际作业记录（${r.actual.length}）</summary>${r.actual.slice(-32).reverse().map(a=>`<p>第 ${a.cycle+1} 轮 / ${controls.includes(a.step)?controls.indexOf(a.step)+1:"中间轨段"} · 到 ${clock(a.arrived)} · 发 ${clock(a.departed)}</p>`).join("")}</details>`:""}
-      ${ended(r)?"":`<footer>${r.issue?.missingSignalBypassAvailable&&r.state==="BLOCKED"?act("ignore-missing-signal","无视信号前进"):""}${r.ignoreMissingSignal?act("respect-signals","恢复信号保护"):""}${r.pathOnly?"":act("depart-now","立刻发车")}${r.paused||["FAULT","EMERGENCY"].includes(r.state)?act("resume","恢复"):act("pause","暂停")}${act("cancel","取消")}</footer>`}</article>`;
+      ${ended(r)?"":`<footer>${r.issue?.missingSignalBypassAvailable&&r.state==="BLOCKED"?act("ignore-missing-signal","无视信号前进"):""}${r.ignoreMissingSignal?act("respect-signals","恢复信号保护"):""}${r.pathOnly||r.placementFailed?"":act("depart-now","立刻发车")}${r.placementFailed?act("resume","重试原作业"):r.paused||["FAULT","EMERGENCY"].includes(r.state)?act("resume","恢复"):act("pause","暂停")}${act("cancel","取消")}</footer>`}</article>`;
   }
   function live() {
     if(!el("operationEditor")||!model.snapshot)return;
@@ -893,8 +1063,10 @@ window.RailwayTimetable = (() => {
     const byTime=s=>s.departureSecond<0?86400:s.departureSecond;
     const services=[...snap.services].sort((a,b)=>byTime(a)-byTime(b)||a.trainNumber.localeCompare(b.trainNumber));
     el("opServices").innerHTML=services.map(s=>`<div class="station-config-row"><span><b>${esc(s.trainNumber)} · ${s.departureSecond<0?"调度发车":clock(s.departureSecond)}</b>
-      <small>${esc(routeNames.get(s.route)||"路径未发布")} · ${days(s)}</small></span>
+      <small>${esc(routeNames.get(s.route)||"路径未发布")} · ${days(s)}</small><small>${esc(sources[s.placement?.source||"existing"])}${s.placement?.advanceSeconds&&s.departureSecond>=0?" · "+(s.departureSecond<s.placement.advanceSeconds?"前日 ":"")+clock(s.departureSecond-s.placement.advanceSeconds)+" 准备":""}</small></span>
+      <button class="secondary" data-edit-service="${attr(s.id)}">编辑</button>
       <button class="secondary" data-depart-service="${attr(s.id)}">立刻发车</button><button data-remove-service="${attr(s.id)}">移除</button></div>`).join("");
+    el("opServices").querySelectorAll("[data-edit-service]").forEach(b=>b.onclick=()=>editService(services.find(s=>s.id===b.dataset.editService)));
     el("opServices").querySelectorAll("[data-depart-service]").forEach(b=>b.onclick=async()=>{const r=await post("depart-now",{id:b.dataset.departService});if(r){model.snapshot=r;showTab("running");live();}});
     el("opServices").querySelectorAll("[data-remove-service]").forEach(b=>b.onclick=async()=>{const r=await post("remove-service",{id:b.dataset.removeService});if(r){model.snapshot=r;live();}});
     const runs=[...snap.runs].reverse();

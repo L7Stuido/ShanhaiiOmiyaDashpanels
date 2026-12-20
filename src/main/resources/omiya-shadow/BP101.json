@@ -1,0 +1,176 @@
+{
+  "identity": {
+    "train": "f011c6d2-4b53-533a-b7bf-c18081bb4d5b",
+    "service": "206e7479-05d3-556f-b4bb-5523abe7b3e6",
+    "consistVersion": 1,
+    "handoffSeq": 1
+  },
+  "series": "BP101",
+  "closed": true,
+  "automatic": true,
+  "unattended": true,
+  "secured": true,
+  "length": 160,
+  "grade": 0.01,
+  "limitKmh": 100,
+  "acceleration": 0.361354127,
+  "braking": 0.833333,
+  "cars": [
+    {
+      "brakes": {
+        "body": "26081dca-f098-5cd3-910c-7c50dcf2f185",
+        "bp": 400,
+        "bc": 175,
+        "reservoir": 780,
+        "frontConnected": false,
+        "rearConnected": true,
+        "frontValve": false,
+        "rearValve": true
+      },
+      "reversed": false,
+      "capacity": 100,
+      "onboard": 10
+    },
+    {
+      "brakes": {
+        "body": "37b82c47-99c1-5278-bec8-e705d5cab1be",
+        "bp": 400,
+        "bc": 175,
+        "reservoir": 780,
+        "frontConnected": true,
+        "rearConnected": true,
+        "frontValve": true,
+        "rearValve": true
+      },
+      "reversed": false,
+      "capacity": 100,
+      "onboard": 10
+    },
+    {
+      "brakes": {
+        "body": "418a9f82-ba36-5225-bcb9-35aa2569bb9f",
+        "bp": 400,
+        "bc": 175,
+        "reservoir": 780,
+        "frontConnected": true,
+        "rearConnected": true,
+        "frontValve": true,
+        "rearValve": true
+      },
+      "reversed": false,
+      "capacity": 100,
+      "onboard": 10
+    },
+    {
+      "brakes": {
+        "body": "b9917094-e1d7-51ca-b567-b782f34b66eb",
+        "bp": 400,
+        "bc": 175,
+        "reservoir": 780,
+        "frontConnected": true,
+        "rearConnected": true,
+        "frontValve": true,
+        "rearValve": true
+      },
+      "reversed": false,
+      "capacity": 100,
+      "onboard": 10
+    },
+    {
+      "brakes": {
+        "body": "230ab250-3d88-5ade-ab11-a27fec3ec1cf",
+        "bp": 400,
+        "bc": 175,
+        "reservoir": 780,
+        "frontConnected": true,
+        "rearConnected": true,
+        "frontValve": true,
+        "rearValve": true
+      },
+      "reversed": false,
+      "capacity": 100,
+      "onboard": 10
+    },
+    {
+      "brakes": {
+        "body": "201d6e5d-fb1b-5f8c-bec0-83eb8e31725b",
+        "bp": 400,
+        "bc": 175,
+        "reservoir": 780,
+        "frontConnected": true,
+        "rearConnected": true,
+        "frontValve": true,
+        "rearValve": true
+      },
+      "reversed": false,
+      "capacity": 100,
+      "onboard": 10
+    },
+    {
+      "brakes": {
+        "body": "76389502-df2c-5de9-a81e-eded7a8bd92b",
+        "bp": 400,
+        "bc": 175,
+        "reservoir": 780,
+        "frontConnected": true,
+        "rearConnected": true,
+        "frontValve": true,
+        "rearValve": true
+      },
+      "reversed": false,
+      "capacity": 100,
+      "onboard": 10
+    },
+    {
+      "brakes": {
+        "body": "bf11f470-8a16-5f53-b244-645b2e22e701",
+        "bp": 400,
+        "bc": 175,
+        "reservoir": 780,
+        "frontConnected": true,
+        "rearConnected": false,
+        "frontValve": true,
+        "rearValve": false
+      },
+      "reversed": true,
+      "capacity": 100,
+      "onboard": 10
+    }
+  ],
+  "sections": [
+    {
+      "id": "A",
+      "start": 0,
+      "end": 300
+    },
+    {
+      "id": "B",
+      "start": 300,
+      "end": 600
+    },
+    {
+      "id": "C",
+      "start": 600,
+      "end": 900
+    },
+    {
+      "id": "D",
+      "start": 900,
+      "end": 1200
+    }
+  ],
+  "stops": [
+    {
+      "metres": 530,
+      "dwellTicks": 100,
+      "boarding": 25,
+      "alighting": 12
+    },
+    {
+      "metres": 1100,
+      "dwellTicks": 100,
+      "boarding": 5,
+      "alighting": 22
+    }
+  ]
+}

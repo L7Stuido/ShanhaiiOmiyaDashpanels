@@ -152,7 +152,7 @@ public final class DisplayTextureManager {
         }
     }
 
-    private static void renderTexture(PoseStack stack, MultiBufferSource buffers, ResourceLocation texture,
+    public static void renderTexture(PoseStack stack, MultiBufferSource buffers, ResourceLocation texture,
                                       float x0, float x1, float z0, float z1,
                                       float u0, float u1, float v0, float v1,
                                       boolean emissive, int packedLight, int packedOverlay) {

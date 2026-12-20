@@ -11,7 +11,8 @@ import java.util.WeakHashMap;
 public final class BlueprintReadiness {
     public enum Phase {
         PNEUMATIC("蓝图气动连接恢复中"), PANELS("蓝图电缆与驾驶位恢复中"),
-        DRIVE("蓝图 DriveBySable 电缆核验中"), DRIVE_FAILED("蓝图 DriveBySable 连接未恢复，请检查日志并重连");
+        DRIVE("蓝图 DriveBySable 电缆核验中"), DRIVE_FAILED("蓝图 DriveBySable 连接未恢复，请检查日志并重连"),
+        PLACEMENT("整列出库初始化中");
         private final String description;
         Phase(String description) { this.description = description; }
     }
@@ -29,7 +30,14 @@ public final class BlueprintReadiness {
         if (phases.isEmpty()) PENDING.remove(session);
     }
     public static synchronized String pending(UUID body) {
+        return pending(body, false);
+    }
+    public static synchronized String placementDependencies(UUID body) {
+        return pending(body, true);
+    }
+    private static String pending(UUID body, boolean excludePlacement) {
         for (Phase phase : Phase.values()) for (var phases : PENDING.values()) {
+            if (excludePlacement && phase == Phase.PLACEMENT) continue;
             var bodies = phases.get(phase);
             if (bodies != null && bodies.contains(body)) return phase.description;
         }

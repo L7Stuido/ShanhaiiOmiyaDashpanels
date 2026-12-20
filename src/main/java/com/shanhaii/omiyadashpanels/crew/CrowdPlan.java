@@ -19,8 +19,20 @@ public record CrowdPlan(long tick, List<Station> stations, List<Coach> cars,
     static final int MAX_GROUPS = 512;
     public static Consumer<CrowdPlan> receive = frame -> {};
 
+    interface Row<T> {
+        BlockPos anchor();
+        Object layout();
+        int layoutBytes();
+        T withLayoutOf(T source);
+    }
+
     record Station(BlockPos anchor, UUID station, int count, long arrivals, int board, int alight,
-                   PlatformPlan layout) {}
+                   PlatformPlan layout) implements Row<Station> {
+        public int layoutBytes() { return 32 + 9 * layout.areas().size(); }
+        public Station withLayoutOf(Station source) {
+            return new Station(anchor, station, count, arrivals, board, alight, source == null ? null : source.layout);
+        }
+    }
     record Call(UUID station, UUID action, boolean terminal, float remaining, float seconds,
                 long openings) {}
     record Opening(Direction outward, List<Vec3> lanes) {}
@@ -38,7 +50,14 @@ public record CrowdPlan(long tick, List<Station> stations, List<Coach> cars,
         }
     }
     record Coach(BlockPos anchor, UUID body, Direction forward, boolean front, boolean rear, int count, BitSet occupied,
-                 Call call, Cabin layout) {}
+                 Call call, Cabin layout) implements Row<Coach> {
+        public int layoutBytes() {
+            return 32 + layout.aisle.size()*12 + layout.places.size()*32 + layout.doors.size()*244;
+        }
+        public Coach withLayoutOf(Coach source) {
+            return new Coach(anchor, body, forward, front, rear, count, occupied, call, source == null ? null : source.layout);
+        }
+    }
 
     private static void point(RegistryFriendlyByteBuf b, Vec3 v) {
         b.writeFloat((float)v.x);
@@ -195,6 +214,7 @@ public record CrowdPlan(long tick, List<Station> stations, List<Coach> cars,
     @Override public Type<CrowdPlan> type() { return TYPE; }
 
     static void register(RegisterPayloadHandlersEvent event) {
+        CrowdDelta.register(event);
         event.registrar("platform_1").optional().playToClient(TYPE,CODEC,
                 (frame,ctx) -> ctx.enqueueWork(() -> receive.accept(frame)));
     }

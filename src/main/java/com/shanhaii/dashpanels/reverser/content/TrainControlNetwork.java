@@ -174,6 +174,8 @@ public final class TrainControlNetwork {
     private static Map<String, Set<String>> vehicleGraph(ServerLevel level, Set<String> vehicleIds) {
         Map<String, Set<String>> graph = new LinkedHashMap<>();
         for (String id : vehicleIds) graph.put(id, new LinkedHashSet<>());
+        com.shanhaii.dashpanels.reverser.compat.ElectricCouplerCompat.addToGraph(level, graph);
+        com.shanhaii.omiyadashpanels.consist.ConsistControls.filterElectricContacts(level,graph);
         for (var link : CouplingNetworkSavedData.links(level)) {
             var a = CouplingNetworkSavedData.resolve(level.getServer(), link.first());
             var b = CouplingNetworkSavedData.resolve(level.getServer(), link.second());
@@ -184,8 +186,13 @@ public final class TrainControlNetwork {
             graph.computeIfAbsent(av, ignored -> new LinkedHashSet<>()).add(bv);
             graph.computeIfAbsent(bv, ignored -> new LinkedHashSet<>()).add(av);
         }
-        com.shanhaii.dashpanels.reverser.compat.ElectricCouplerCompat.addToGraph(level, graph);
         return graph;
+    }
+
+    // OSP's legacy tick hook adds all contacts again immediately before components().
+    // The graph builder above already sampled those contacts and applied the per-joint selectors.
+    private static List<Set<String>> trainlines(Map<String,Set<String>> graph) {
+        return CouplingGraph.components(graph);
     }
 
     /** A wired panel can be the only door endpoint on a trailer. Its installed facing defines local left. */
@@ -313,7 +320,7 @@ public final class TrainControlNetwork {
             }
         }
         var graph = vehicleGraph(level, vehicles.keySet());
-        for (Set<String> component : CouplingGraph.components(graph)) {
+        for (Set<String> component : trainlines(graph)) {
             List<TrainControlModule> transmitters = new ArrayList<>();
             boolean duplicateCab = false;
             for (String id : component) {
@@ -632,6 +639,7 @@ public final class TrainControlNetwork {
         CabOutputAuthority.commit(level, permissions, modeSelectors, activeTransmitters, heldBodies, localDoorOutputs);
         com.shanhaii.omiyadashpanels.operations.AutomaticDriving.tick(level);
         com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.tick(level);
+        com.shanhaii.omiyadashpanels.consist.CabTurnback.tick(level);
         com.shanhaii.omiyadashpanels.crew.CrewService.tick(level, nextViews.keySet());
         com.shanhaii.omiyadashpanels.operations.TimetableRecorder.tick(level);
     }
@@ -806,6 +814,11 @@ public final class TrainControlNetwork {
             String role=keywordRole(module);
             if(isTrainLightRole(role))CouplingControls.command(module,"role:headlight".equals(role)==(direction>0));
         }
+    }
+
+    public static String placementLight(Module module) {
+        String role = keywordRole(module);
+        return isTrainLightRole(role) ? role : null;
     }
 
     private static boolean isTrainLightRole(String role) {

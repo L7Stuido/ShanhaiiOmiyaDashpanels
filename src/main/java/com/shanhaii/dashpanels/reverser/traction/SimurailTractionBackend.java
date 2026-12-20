@@ -350,6 +350,12 @@ public final class SimurailTractionBackend {
         int bogeyCount = 0;
         long stamp = System.nanoTime();
         double service = desk.vehicleParameters().serviceDeceleration();
+        var steamCommand = settings.steam() && desk.automatic() ? AutomaticDriving.directCommand(desk) : null;
+        // While charging on a grade the BP-only trailers release before the engine can pull.
+        // Keep their parking brake on the bogeys, independent of the measured BP and BC.
+        boolean parking = steamCommand != null && direct && steamCommand.request() == 0
+                && steamCommand.brakeDemand() == 1 && (steamCommand.charging() || steamCommand.direction() == 0)
+                && com.shanhaii.omiyadashpanels.operations.RailwayOperations.stopped(speed);
         for (var car : train.cars) {
             var body = car.body();
             var axis = commandForward(cab,desk,body,true);
@@ -362,8 +368,15 @@ public final class SimurailTractionBackend {
                     : acceleration * train.mass * car.profile().forceKN() / train.force;
             boolean separated = receiverBrake(body);
             boolean controlled = separated || emergency || direct && desk.trainlineCars.contains("body:" + body.getUniqueId());
+            boolean holdTrailer = parking && !controlled && !car.brakes().isEmpty();
             if (settings.steam() && desk.automatic() && controlled) {
-                for (var node : car.brakes()) node.steamAutomaticBrake(body.getLevel().getGameTime(), brakeDemand);
+                // The parking hold still acts on the bogeys. Its equivalent gauge values would pin a
+                // charging train at BP 350 / BC 400 and hide the actual train pipe from the dispatcher.
+                if (steamCommand != null && steamCommand.charging() && !emergency && !separated) {
+                    for (var node : car.brakes()) node.releaseSteamBrake();
+                } else {
+                    for (var node : car.brakes()) node.steamAutomaticBrake(body.getLevel().getGameTime(), brakeDemand);
+                }
             }
             bogeyCount += car.bogeys().size();
             for (var bogey : car.bogeys()) {
@@ -371,7 +384,8 @@ public final class SimurailTractionBackend {
                 boolean motor = !separated && car.motors() > 0 && ManualConsist.motor(bogey, settings);
                 var cmd = new Command(body,settings,motor ? request : 0,direction,axis.x,axis.y,axis.z,
                         local.bc(),local.valid(),car.bogeys().size()*2,car.motors()*2,weather,plus,limit * ManualConsist.INERTIA,
-                        separated ? 1 : controlled ? brakeDemand : 0,controlled,stamp,motor ? force * ManualConsist.INERTIA : 0);
+                        separated || holdTrailer ? 1 : controlled ? brakeDemand : 0,controlled || holdTrailer,stamp,
+                        motor ? force * ManualConsist.INERTIA : 0);
                 live.add(bogey);
                 COMMANDS.put(bogey,cmd);
                 for (int axle = 0; axle < 2; axle++) {

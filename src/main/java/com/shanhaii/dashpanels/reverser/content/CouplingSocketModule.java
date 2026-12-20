@@ -51,6 +51,12 @@ public class CouplingSocketModule extends TransformableModule implements IModule
     private final com.shanhaii.omiyadashpanels.operations.VehicleEndConfig[] endConfigs={new com.shanhaii.omiyadashpanels.operations.VehicleEndConfig("end_a"),new com.shanhaii.omiyadashpanels.operations.VehicleEndConfig("end_b")};
     public com.shanhaii.omiyadashpanels.operations.VehicleEndConfig endConfig(int port){return endConfigs[port];}
     public void openAutomatically(){if(!coverOpen){coverOpen=true;markChanged();}}
+    public void closeUnusedCover() {
+        if (coverOpen && ports().stream().allMatch(p -> p.linkedEndpoint()==null && p.holder()==null)) {
+            coverOpen=false;
+            markChanged();
+        }
+    }
     private boolean jumperInitialized;
     private final moth.boxxed.panels.api.module.config.ModuleConfigValue.Vec3Value firstOffset =
             new moth.boxxed.panels.api.module.config.ModuleConfigValue.Vec3Value("socket_a_offset", net.minecraft.world.phys.Vec3.ZERO);

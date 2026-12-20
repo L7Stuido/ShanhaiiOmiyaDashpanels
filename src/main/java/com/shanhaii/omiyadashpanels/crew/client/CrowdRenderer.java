@@ -1,6 +1,7 @@
 package com.shanhaii.omiyadashpanels.crew.client;
 
 import com.shanhaii.omiyadashpanels.crew.CrowdFrame;
+import com.shanhaii.omiyadashpanels.crew.CrowdDelta;
 import com.shanhaii.omiyadashpanels.crew.CrowdPlan;
 import com.shanhaii.omiyadashpanels.crew.LocalTraffic;
 import dev.ryanhcode.sable.companion.SableCompanion;
@@ -41,8 +42,18 @@ final class CrowdRenderer {
     private static long fromTick;
 
     private static LocalTraffic traffic = new LocalTraffic();
+    private static CrowdDelta.Receiver receiver = new CrowdDelta.Receiver();
     private static double density;
     private static int limit;
+
+    static void delta(CrowdDelta delta) {
+        var current = Minecraft.getInstance().level;
+        if (current == null) return;
+        if (current != level) clear();
+        level = current;
+        var plan = receiver.apply(delta);
+        if (plan != null) plan(plan);
+    }
 
     static void plan(CrowdPlan plan) {
         var current = Minecraft.getInstance().level;
@@ -50,7 +61,10 @@ final class CrowdRenderer {
         double configured = PassengerConfig.ENABLED.get() ? PassengerConfig.DENSITY.get() : 0;
         int maximum = PassengerConfig.MAX_PER_GROUP.get();
         if (level != current || density != configured || limit != maximum) {
-            clear();
+            // A density change reseeds the simulation from the restored plan. Keep the wire baseline.
+            if (current != level) receiver = new CrowdDelta.Receiver();
+            traffic = new LocalTraffic();
+            resetPlayback();
             level = current;
             density = configured;
             limit = maximum;
@@ -61,6 +75,7 @@ final class CrowdRenderer {
     }
 
     static void clear() {
+        receiver = new CrowdDelta.Receiver();
         traffic = new LocalTraffic();
         resetPlayback();
         level = null;

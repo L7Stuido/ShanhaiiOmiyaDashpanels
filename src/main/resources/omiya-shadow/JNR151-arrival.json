@@ -1,0 +1,100 @@
+{
+  "identity": {
+    "train": "43685408-d6f5-574f-ae6e-cdc618428a02",
+    "service": "ae0bbeee-d9db-51d4-90ba-193ba4f06b7d",
+    "consistVersion": 1,
+    "handoffSeq": 2
+  },
+  "cars": [
+    {
+      "brakes": {
+        "body": "96d31728-5f0e-576d-b8f0-c9ce82cee28b",
+        "bp": 400,
+        "bc": 175,
+        "reservoir": 780,
+        "frontConnected": false,
+        "rearConnected": true,
+        "frontValve": false,
+        "rearValve": true
+      },
+      "reversed": false,
+      "capacity": 100,
+      "onboard": 8
+    },
+    {
+      "brakes": {
+        "body": "30c00df3-645f-576c-a6ad-89d7a965f43f",
+        "bp": 400,
+        "bc": 175,
+        "reservoir": 780,
+        "frontConnected": true,
+        "rearConnected": true,
+        "frontValve": true,
+        "rearValve": true
+      },
+      "reversed": false,
+      "capacity": 100,
+      "onboard": 8
+    },
+    {
+      "brakes": {
+        "body": "d9989a65-6b20-5c26-8549-a495581c6bd4",
+        "bp": 400,
+        "bc": 175,
+        "reservoir": 780,
+        "frontConnected": true,
+        "rearConnected": true,
+        "frontValve": true,
+        "rearValve": true
+      },
+      "reversed": false,
+      "capacity": 100,
+      "onboard": 10
+    },
+    {
+      "brakes": {
+        "body": "dc1ebe9f-ff48-57aa-98e3-62906a2272b3",
+        "bp": 400,
+        "bc": 175,
+        "reservoir": 780,
+        "frontConnected": true,
+        "rearConnected": true,
+        "frontValve": true,
+        "rearValve": true
+      },
+      "reversed": false,
+      "capacity": 100,
+      "onboard": 10
+    },
+    {
+      "brakes": {
+        "body": "b49e098b-6893-528a-a594-4b47bd3b0a27",
+        "bp": 400,
+        "bc": 175,
+        "reservoir": 780,
+        "frontConnected": true,
+        "rearConnected": true,
+        "frontValve": true,
+        "rearValve": true
+      },
+      "reversed": false,
+      "capacity": 100,
+      "onboard": 10
+    },
+    {
+      "brakes": {
+        "body": "5a3d5c0f-814e-5c04-ab99-5d8873c31f58",
+        "bp": 400,
+        "bc": 175,
+        "reservoir": 780,
+        "frontConnected": true,
+        "rearConnected": false,
+        "frontValve": true,
+        "rearValve": false
+      },
+      "reversed": true,
+      "capacity": 100,
+      "onboard": 10
+    }
+  ]
+}
