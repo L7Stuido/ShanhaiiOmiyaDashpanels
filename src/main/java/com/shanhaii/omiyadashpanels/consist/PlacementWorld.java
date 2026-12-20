@@ -11,6 +11,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.*;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.BaseRailBlock;
 import net.minecraft.world.phys.*;
@@ -76,11 +77,18 @@ public final class PlacementWorld {
         for(var bounds:boxes) {
             if(bounds.minY<level.getMinBuildHeight()||bounds.maxY>level.getMaxBuildHeight()
                     ||!level.getWorldBorder().isWithinBounds(bounds))throw new IllegalStateException("放车超出世界边界或建造高度");
-            for(var entity:level.getEntities((Entity)null,bounds,e->e.isAlive()&&!ownEntity(level,e,own)))
-                throw new IllegalStateException("放车包络内有人或实体："+entity.getName().getString());
-            // Players standing/seated in a plot may use storage coordinates in native queries.
-            for(var p:level.players())if(bounds.intersects(projectEntity(level,p)))
-                throw new IllegalStateException("放车包络内有玩家："+p.getGameProfile().getName());
+            // Manual placements allow all players. Unattended spawns and fleet restores
+            // also check projected player positions for seats in Sable plots.
+            for (var entity : level.getEntities((Entity) null, bounds, e -> e.isAlive()
+                    && !(player != null && e instanceof Player) && !ownEntity(level, e, own))) {
+                throw new IllegalStateException("放车包络内有实体：" + entity.getName().getString());
+            }
+            if (player == null) {
+                for (var p : level.players()) {
+                    if (bounds.intersects(projectEntity(level, p)))
+                        throw new IllegalStateException("放车包络内有玩家：" + p.getGameProfile().getName());
+                }
+            }
             for(var body:container.getAllSubLevels()) {
                 if(body.isRemoved()||own.contains(body.getUniqueId()))continue;
                 var current=body.boundingBox();
@@ -106,6 +114,51 @@ public final class PlacementWorld {
             }
         }
     }
+    // Resolve an actual overlap in the same tick as placement. Sable's normal
+    // horizontal push can otherwise knock a player off a narrow elevated track.
+    static void clearNewCollisions(ServerLevel level, Collection<ServerSubLevel> bodies) {
+        for (var player : level.players()) {
+            if (!player.isAlive() || player.isSpectator() || player.isPassenger()) continue;
+            var original = player.getBoundingBox();
+            var target = original;
+            for (int pass = 0; pass < 12; pass++) {
+                double floor = target.minY;
+                for (var body : bodies) {
+                    // body.boundingBox() is empty until the next Sable physics tick.
+                    var world = new BoundingBox3d(body.getPlot().getBoundingBox()).transform(body.logicalPose());
+                    if (!box(world).intersects(target)) continue;
+                    floor = Math.max(floor, collisionTop(level, body, target));
+                }
+                if (floor <= target.minY) {
+                    if (target != original && level.noCollision(player, target)) {
+                        player.teleportTo(player.getX(), target.minY, player.getZ());
+                        player.resetFallDistance();
+                    }
+                    break;
+                }
+                target = original.move(0, floor - original.minY + .02, 0);
+                if (target.minY - original.minY > 6 || target.maxY > level.getMaxBuildHeight()) break;
+            }
+        }
+    }
+
+    private static double collisionTop(ServerLevel level, ServerSubLevel body, AABB bounds) {
+        var pose = body.logicalPose();
+        var local = box(new BoundingBox3d(bounds).transformInverse(pose));
+        if (cells(local) > 4096) return bounds.minY;
+        double top = bounds.minY;
+        for (var pos : BlockPos.betweenClosed(BlockPos.containing(local.minX, local.minY, local.minZ),
+                BlockPos.containing(local.maxX, local.maxY, local.maxZ))) {
+            var state = level.getBlockState(pos);
+            for (var shape : state.getCollisionShape(level, pos).toAabbs()) {
+                var solid = shape.move(pos);
+                if (solid.intersects(local))
+                    top = Math.max(top, new BoundingBox3d(solid).transform(pose).maxY);
+            }
+        }
+        return top;
+    }
+
     static AABB swept(AABB current,AABB last,Vec3 center,Vec3 velocity,double angularSpeed,double poseAngle) {
         // Endpoint boxes alone miss a rotating corner's arc. Bound its extra travel by
         // radius * angle (at most the diameter), including the last physics pose and .25 s.

@@ -130,9 +130,11 @@ public final class PlacementGuard implements AutoCloseable {
         additions.forEach((uuid,body)->{placed.put(uuid,body);registry.put(uuid,this);});
         refreshTrainTickets();
         if(placed.size()>expected)throw new IllegalStateException("本次实际生成刚体超过蓝图数量");
+        if (playerId != null && !additions.isEmpty())
+            PlacementWorld.clearNewCollisions(level, additions.values());
     }
 
-    /** Revalidate before every batch: a player or another vehicle may have entered meanwhile. */
+    /** Revalidate permissions, obstacles and track occupation before each batch. */
     public void recheck() {
         thread(level);ensureOpen();
         var player=playerId==null?null:level.getServer().getPlayerList().getPlayer(playerId);
