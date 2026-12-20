@@ -188,6 +188,16 @@ public final class RailwayOperations extends SavedData {
     }
     public double seconds() { return seconds; }
     public Collection<Run> runs() { return List.copyOf(runs.values()); }
+    public void checkCatalogRemoval(String id) {
+        for (var service : services.values()) {
+            if (service.placement!=null && id.equals(service.placement.catalogId()))
+                throw new IllegalArgumentException("班次 "+service.trainNumber+" 仍使用此版本，请先更换车辆来源");
+        }
+        for (var run : runs.values()) {
+            if (run.placement!=null && id.equals(run.placement.catalogId()) && !Set.of("COMPLETE","CANCELLED").contains(run.state))
+                throw new IllegalArgumentException("运行中的班次 "+run.trainNumber+" 仍使用此版本");
+        }
+    }
     // Minecraft starts its first solar day at 06:00. Midnight advances the calendar day.
     public double clockRate() { return clockRate; }
     public double expectedStepSeconds() { return expectedStepSeconds; }

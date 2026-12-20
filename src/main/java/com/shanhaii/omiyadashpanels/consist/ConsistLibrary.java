@@ -146,6 +146,42 @@ final class ConsistLibrary {
         return result;
     }
 
+    static boolean references(JsonObject spec,String id) {
+        if (id.equals(text(spec,"id",""))) return true;
+        for (var car:spec.getAsJsonArray("cars"))
+            if (id.equals(text(car.getAsJsonObject(),"id",""))) return true;
+        return false;
+    }
+
+    String delete(String id,int version) throws IOException {
+        var entries=index.getAsJsonObject("entries");
+        if (!id.matches("[0-9a-f]{64}") || !entries.has(id))
+            throw new IllegalArgumentException("该版本已不存在，请刷新服务器库");
+        var item=entries.getAsJsonObject(id);
+        if (item.get("version").getAsInt()!=version)
+            throw new IllegalArgumentException("车辆库版本已变更，请刷新");
+        boolean single="blueprint".equals(text(item,"kind",""));
+        if (single) for (var entry:entries.entrySet()) {
+            var other=entry.getValue().getAsJsonObject();
+            if (!entry.getKey().equals(id) && references(other,id))
+                throw new IllegalArgumentException("编组「"+other.get("name").getAsString()+"」v"+other.get("version").getAsInt()+" 仍引用此单节");
+        }
+        var updated=index.deepCopy();
+        updated.getAsJsonObject("entries").remove(id);
+        publish(updated);
+        String message="已删除 "+item.get("name").getAsString()+" · v"+version;
+        if (single) {
+            legacyGeometry.remove(id);
+            try {
+                Files.deleteIfExists(objectPath(id));
+                for (String suffix:List.of("-a.png","-b.png")) Files.deleteIfExists(root.resolve("sides").resolve(id+suffix));
+            } catch (IOException e) {
+                message+=" · 库外残留文件清理失败";
+            }
+        }
+        return message;
+    }
+
     JsonObject side(JsonObject request, boolean canPublish) throws IOException {
         String id = text(request, "id", "");
         boolean reverse = flag(request, "reverse", false);

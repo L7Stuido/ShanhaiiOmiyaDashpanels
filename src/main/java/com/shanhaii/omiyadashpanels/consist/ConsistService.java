@@ -3,6 +3,7 @@ package com.shanhaii.omiyadashpanels.consist;
 import com.google.gson.*;
 import com.mojang.logging.LogUtils;
 import com.shanhaii.dashpanels.reverser.ReverserAddon;
+import com.shanhaii.omiyadashpanels.operations.RailwayOperations;
 import dev.rew1nd.sableschematicapi.blueprint.SableBlueprintPlacer;
 import dev.rew1nd.sableschematicapi.survival.BlueprintPlacementPlan;
 import net.minecraft.server.MinecraftServer;
@@ -115,6 +116,19 @@ public final class ConsistService {
                     yield reply;
                 }
                 case "side" -> service.library.side(request, player.hasPermissions(2));
+                case "delete" -> {
+                    if (!player.hasPermissions(2)) yield result("failed","删除服务器库条目需要 OP2 权限");
+                    String id=text(request,"id","");
+                    RailwayOperations.get(player.server).checkCatalogRemoval(id);
+                    for (var placement:service.active.values()) {
+                        if (ConsistLibrary.references(placement.draft.spec(),id))
+                            throw new IllegalArgumentException("当前放车作业正在使用此版本");
+                    }
+                    String message=service.library.delete(id,request.get("version").getAsInt());
+                    var reply=result("ready",message);
+                    reply.add("catalog",catalog(player.server));
+                    yield reply;
+                }
                 case "upload" -> {
                     if (!player.hasPermissions(2)) yield result("failed", "写入服务器车辆库需要 OP2 权限");
                     var item = service.library.upload(player.getGameProfile().getName(), request, files);
