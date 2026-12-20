@@ -22,6 +22,20 @@ final class Crowd {
     private record Visible(Vec3 center, CrowdPlan.Coach car) {}
     private record Key(BlockPos anchor, UUID body) {}
     private final Map<Car,PassengerLoad> cars = new HashMap<>();
+    List<CrewService.Manifest> manifests(Set<UUID> ids) {
+        var result = new ArrayList<CrewService.Manifest>();
+        cars.forEach((key, load) -> {
+            if (ids.contains(key.body()) && load.count() != 0)
+                result.add(new CrewService.Manifest(key.body(), key.anchor().asLong(), load.manifest()));
+        });
+        return List.copyOf(result);
+    }
+
+    void restore(List<CrewService.Manifest> saved, long tick) {
+        for (var entry : saved)
+            cars.put(new Car(entry.body(), BlockPos.of(entry.anchor())), PassengerLoad.resume(entry.seats(), tick));
+    }
+
     private final List<Visible> visible = new ArrayList<>();
     private final Set<UUID> watching = new HashSet<>();
     private final Map<UUID,Map<Key,Object>> layouts = new HashMap<>();

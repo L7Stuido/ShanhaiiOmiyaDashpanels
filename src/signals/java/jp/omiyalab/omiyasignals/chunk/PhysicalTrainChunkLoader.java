@@ -34,6 +34,7 @@ public class PhysicalTrainChunkLoader {
             if (level == null) {
                 continue;
             }
+            if (com.shanhaii.omiyadashpanels.operations.shadow.RemoteFleet.virtualTicket(level, train.ticketOwner())) continue;
             TicketKey key = new TicketKey(level, train.ticketOwner());
             Set<Long> chunks = desired.computeIfAbsent(key, ignored -> new HashSet<>());
             Set<Long> trainCenters = centers.computeIfAbsent(key, ignored -> new HashSet<>());

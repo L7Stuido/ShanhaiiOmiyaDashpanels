@@ -800,6 +800,26 @@ public final class AutomaticDriving {
                 brakingForSignal = true;
             }
         }
+        if (com.shanhaii.omiyadashpanels.operations.shadow.RemoteFleet.ENABLED
+                && directMode && controller.allowUnattended && controller.atsEnabled() && !controller.emergency()
+                && (run.placement == null || run.placement.unattended()) && !run.ignoreMissingSignal
+                && run.returnDirection == 0 && run.reversalTarget == null && run.arrived < 0
+                && (berthAction(run.nextOperation().action()) || run.nextOperation().action() == RailwayOperations.Action.REVERSE)
+                && authority != null && signal != null && signal.permitsMovement()
+                && !signal.coupling() && !brakingForSignal && !distances.isEmpty() && distances.getLast() > 48
+                && (level.getGameTime() % 20 == 0 || RailwayOperations.stopped(speed))) {
+            double leg = distances.getLast();
+            double safeLimit = Math.min(limit,controller.traction().maxKmh()/3.6);
+            for (int i=1; i<distances.size(); i++)
+                safeLimit = Math.min(safeLimit,run.route.steps().get(run.step+i).speedLimit()/3.6);
+            var denied = SignalRuntimeAccess.provider().firstStopAhead(authority,planned,position.position(),
+                    Math.min(4096,leg)+nose);
+            if (denied == null || denied.meters() > leg+nose+SIGNAL_CLEARANCE_METERS) {
+                var train = jp.omiyalab.omiyasignals.compat.PhysicalSignalBridge.trainId(level,controller.getParentPos());
+                com.shanhaii.omiyadashpanels.operations.shadow.RemoteFleet.offer(level,run,position,train,distances,
+                        safeLimit,controller,maxBrake);
+            }
+        }
         if (com.shanhaii.omiyadashpanels.operations.shadow.ShadowComparison.ENABLED
                 && controller.automatic() && !controller.traction().steam()
                 && berthAction(step.action()) && run.returnDirection == 0 && run.reversalTarget == null

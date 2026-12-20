@@ -29,6 +29,8 @@ final class PlacementInterlock {
             }
         }
         if(edges.isEmpty())throw new IllegalStateException("放车区域轨网尚未识别，请等待区块与轨网加载");
+        if(com.shanhaii.omiyadashpanels.operations.shadow.RemoteFleet.reserved(level,edges))
+            throw new IllegalStateException("股道已由远端列车占用或预留");
         for(var stop:data.emergencyStops())if(stop.active()&&dimension.equals(stop.dimension()))
             for(var box:boxes)if(box.inflate(stop.radius()).contains(stop.x(),stop.y(),stop.z()))
                 throw new IllegalStateException("放车范围存在调度急停/施工保护，请先由调度处理");

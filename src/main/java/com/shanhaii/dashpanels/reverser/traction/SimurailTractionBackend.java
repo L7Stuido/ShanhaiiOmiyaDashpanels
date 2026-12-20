@@ -402,6 +402,17 @@ public final class SimurailTractionBackend {
     }
 
     // AutomaticDriving sends a continuous target speed fraction, independent of the manual notches.
+    /** Match the powered cars and total inertia used by physical automatic driving. */
+    public record RemotePower(double start, double powerPerTonne) {}
+
+    public static RemotePower remotePower(ServerLevel level, TrainControlModule desk, ServerSubLevel lead) {
+        var train = ManualConsist.sample(level,desk,lead,ManualConsist.profiles(level));
+        if (train == null || !train.complete || train.emergency || train.tonnes <= 0
+                || train.force <= 0 || train.power <= 0) return null;
+        return new RemotePower(Math.min(desk.traction().maxAcceleration(),train.force/train.tonnes),
+                train.power/train.tonnes);
+    }
+
     private static double automaticAcceleration(ManualConsist train, TractionSettings settings,
                                                  double request, double speed) {
         if (request <= 0 || train.tonnes <= 0) return 0;

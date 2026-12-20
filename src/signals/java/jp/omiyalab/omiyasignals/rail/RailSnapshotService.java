@@ -66,7 +66,8 @@ public class RailSnapshotService {
     public SignalSectionService signalSections() { return signalSections; }
 
     public void updateSignals(MinecraftServer server, DispatchSavedData data) {
-        physicalTrains = SimurailBridge.capture(server);
+        physicalTrains = com.shanhaii.omiyadashpanels.operations.shadow.RemoteFleet.withRemote(
+                server, SimurailBridge.capture(server));
         signalSections.refresh(data, physicalTrains);
     }
 

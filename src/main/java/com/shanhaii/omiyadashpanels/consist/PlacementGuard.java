@@ -283,7 +283,8 @@ public final class PlacementGuard implements AutoCloseable {
     /** Signals must query this before setting any path/crossing/turnout route through a placement. */
     public static boolean blocksEdges(ServerLevel level,Collection<String> edges) {
         thread(level);
-        return ACTIVE.getOrDefault(level,List.of()).stream().anyMatch(g->!Collections.disjoint(g.edges,edges));
+        return com.shanhaii.omiyadashpanels.operations.shadow.RemoteFleet.reserved(level,edges)
+                || ACTIVE.getOrDefault(level,List.of()).stream().anyMatch(g->!Collections.disjoint(g.edges,edges));
     }
 
     static void thread(ServerLevel level) {

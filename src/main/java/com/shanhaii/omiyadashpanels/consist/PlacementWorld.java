@@ -17,7 +17,7 @@ import net.minecraft.world.phys.*;
 import java.util.*;
 
 /** Conservative per-vehicle envelopes; no downward margin that would reject the track bed. */
-final class PlacementWorld {
+public final class PlacementWorld {
     private static final long MAX_CELLS=524288;
     private PlacementWorld() { }
     static List<AABB> envelopes(List<SableBlueprint> blueprints,List<BlueprintPlacementPlan> plans) {
@@ -68,9 +68,9 @@ final class PlacementWorld {
         return Set.copyOf(result);
     }
     static boolean overlap(List<AABB> a,List<AABB> b){for(var x:a)for(var y:b)if(x.intersects(y))return true;return false;}
-    static AABB box(dev.ryanhcode.sable.companion.math.BoundingBox3dc b){return new AABB(b.minX(),b.minY(),b.minZ(),b.maxX(),b.maxY(),b.maxZ());}
+    public static AABB box(dev.ryanhcode.sable.companion.math.BoundingBox3dc b){return new AABB(b.minX(),b.minY(),b.minZ(),b.maxX(),b.maxY(),b.maxZ());}
 
-    static void check(ServerLevel level,List<AABB> boxes,Set<UUID> own,ServerPlayer player) {
+    public static void check(ServerLevel level,List<AABB> boxes,Set<UUID> own,ServerPlayer player) {
         var container=SubLevelContainer.getContainer(level);
         if(container==null)throw new IllegalStateException("Sable 刚体容器尚未就绪");
         for(var bounds:boxes) {
@@ -122,11 +122,11 @@ final class PlacementWorld {
         var body=Sable.HELPER.getContaining(level,e.position());
         return body!=null&&own.contains(body.getUniqueId());
     }
-    static AABB projectEntity(ServerLevel level,Entity entity) {
+    public static AABB projectEntity(ServerLevel level,Entity entity) {
         var body=Sable.HELPER.getContaining(level,entity.position());
         return body==null?entity.getBoundingBox():box(new BoundingBox3d(entity.getBoundingBox()).transform(body.logicalPose()));
     }
-    static boolean occupied(ServerLevel level,ServerSubLevel body) {
+    public static boolean occupied(ServerLevel level,ServerSubLevel body) {
         var bounds=box(body.boundingBox()).inflate(.3);
         for(var p:level.players())if(bounds.intersects(projectEntity(level,p))||body.getPlot().contains(p.position()))return true;
         for(var entity:level.getAllEntities()) {

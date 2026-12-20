@@ -27,6 +27,17 @@ public final class CrewService {
     private CrewConsist consist;
     private Direction facingCab;
 
+    public record Manifest(UUID body, long anchor, Map<Integer, UUID> seats) {}
+
+    public static List<Manifest> manifests(ServerLevel level, Set<UUID> ids) {
+        Crowd crowd = CROWDS.get(level);
+        return crowd == null ? List.of() : crowd.manifests(ids);
+    }
+
+    public static void resume(ServerLevel level, List<Manifest> saved) {
+        CROWDS.computeIfAbsent(level, ignored -> new Crowd()).restore(saved, level.getGameTime());
+    }
+
     static CabinCache cabins(ServerLevel level) {
         return CROWDS.computeIfAbsent(level, ignored -> new Crowd()).cabins;
     }

@@ -122,7 +122,8 @@ public final class OperationalChunkTickets {
                 continue;
             }
             for(var level:server.getAllLevels())if(level.dimension().location().toString().equals(run.dimension))
-                desired.put(new Key(level,run.id),desiredChunks(level,run,snapshots,trains));
+                if (!com.shanhaii.omiyadashpanels.operations.shadow.RemoteFleet.owns(level,run.id))
+                    desired.put(new Key(level,run.id),desiredChunks(level,run,snapshots,trains));
         }
         for(var next:desired.entrySet())for(long chunk:next.getValue())if(!ACTIVE.getOrDefault(next.getKey(),Set.of()).contains(chunk))force(next.getKey(),chunk,true);
         for(var old:ACTIVE.entrySet())for(long chunk:old.getValue())if(!desired.getOrDefault(old.getKey(),Set.of()).contains(chunk))force(old.getKey(),chunk,false);

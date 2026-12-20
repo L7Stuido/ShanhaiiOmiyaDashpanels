@@ -24,6 +24,15 @@ final class PassengerLoad {
 
     int count() { return aboard.size(); }
 
+    Map<Integer, UUID> manifest() { return Map.copyOf(aboard); }
+
+    static PassengerLoad resume(Map<Integer, UUID> seats, long tick) {
+        var load = new PassengerLoad();
+        load.aboard.putAll(seats);
+        load.lastTick = tick - 1;
+        return load;
+    }
+
     CrowdPlan.Coach snapshot(UUID body, boolean front, boolean rear, CrowdPlan.Call call) {
         if (layout == null) layout = CrowdPlan.Cabin.of(model, travel);
         return new CrowdPlan.Coach(model.anchor(), body, travel, front, rear, count(),

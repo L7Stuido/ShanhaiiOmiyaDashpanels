@@ -90,6 +90,8 @@ public class ReverserAddon {
             }
         });
         NeoForge.EVENT_BUS.addListener(ReverserAddon::onLevelTick);
+        NeoForge.EVENT_BUS.addListener(com.shanhaii.omiyadashpanels.operations.shadow.RemoteFleet::tick);
+        NeoForge.EVENT_BUS.addListener(com.shanhaii.omiyadashpanels.operations.shadow.RemoteFleet::stopping);
         if (Boolean.getBoolean("omiya.local.shadow")) {
             var replay = new com.shanhaii.omiyadashpanels.operations.shadow.ShadowService();
             NeoForge.EVENT_BUS.addListener(replay::register);
