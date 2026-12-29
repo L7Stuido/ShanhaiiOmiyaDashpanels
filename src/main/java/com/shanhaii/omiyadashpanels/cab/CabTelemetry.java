@@ -104,6 +104,8 @@ public final class CabTelemetry {
                 case SWITCH -> Component.literal(active ? "开" : "关");
                 default -> Component.empty();
             };
+            int wiperMode=com.shanhaii.omiyadashpanels.instrument.WiperMotion.selected(data);
+            if (wiperMode>=0) state=Component.literal(com.shanhaii.omiyadashpanels.instrument.WiperMotion.label(wiperMode));
             first = (float) data.value(module, 0);
             second = (float) data.value(module, 1);
             int index = 0;

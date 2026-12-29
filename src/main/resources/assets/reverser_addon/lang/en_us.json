@@ -264,6 +264,7 @@
   "module_config.value.auto_throttle": "Auto Throttle",
   "module_config.value.auto_brake": "Auto Brake",
   "module_config.value.auto_reverser": "Auto Reverser",
+  "module_config.value.allow_unattended": "Allow unattended automatic driving",
   "module_config.value.ats_output": "Ats Output",
   "module_config.value.front_offset": "Front Offset",
   "module_config.value.service_deceleration": "Service Deceleration",

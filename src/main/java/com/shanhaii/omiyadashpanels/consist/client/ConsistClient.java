@@ -3,6 +3,7 @@ package com.shanhaii.omiyadashpanels.consist.client;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.shanhaii.dashpanels.reverser.ReverserAddon;
+import com.shanhaii.omiyadashpanels.audio.client.AudioClient;
 import com.shanhaii.omiyadashpanels.consist.ConsistNetwork.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
@@ -48,6 +49,10 @@ public final class ConsistClient {
         }
 
         void begin(ClientPacketListener channel, boolean resume) {
+            if (connection != channel && ("place".equals(manifest.action()) || "upload".equals(manifest.action()))) {
+                for (var ref : manifest.refs().subList(1, manifest.refs().size()))
+                    AudioClient.selected(ref.hash(), contents.get(ref.hash()));
+            }
             connection = channel;
             lastSend = System.nanoTime();
             byte[] json = contents.get(manifest.refs().getFirst().hash());

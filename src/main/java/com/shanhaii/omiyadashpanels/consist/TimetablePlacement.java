@@ -14,9 +14,50 @@ public final class TimetablePlacement {
                        double dx, double dz, int lead, String mode, boolean unattended, UUID previousService,
                        int advanceSeconds, int retryTicks, int expirySeconds, String expired,
                        String displayCode, String destination, String latin, String loopDirection,
-                       Map<Integer, Segment> segments) {
+                       Map<Integer, Segment> segments, boolean removeOnComplete) {
+        public Plan(String source, String catalogId, String dimension, double x, double y, double z,
+                    double dx, double dz, int lead, String mode, boolean unattended, UUID previousService,
+                    int advanceSeconds, int retryTicks, int expirySeconds, String expired,
+                    String displayCode, String destination, String latin, String loopDirection, Map<Integer, Segment> segments) {
+            this(source,catalogId,dimension,x,y,z,dx,dz,lead,mode,unattended,previousService,advanceSeconds,
+                    retryTicks,expirySeconds,expired,displayCode,destination,latin,loopDirection,segments,false);
+        }
         public boolean generates() { return source.equals("blueprint") || source.equals("consist"); }
         public boolean continuation() { return source.equals("continue"); }
+        public Plan withUnattended() {
+            if (!"auto".equals(mode)) throw new IllegalStateException("本班未配置自动驾驶");
+            return new Plan(source, catalogId, dimension, x, y, z, dx, dz, lead, mode, true, previousService,
+                    advanceSeconds, retryTicks, expirySeconds, expired, displayCode, destination, latin, loopDirection, segments,removeOnComplete);
+        }
+
+        /** Never carry an indexed override to a different stop after a route edit. */
+        public Plan rebind(Route before, Route after) {
+            if (segments.isEmpty() || before==null || before.equals(after)) return this;
+            var rebound = new TreeMap<Integer,Segment>();
+            for (var entry : segments.entrySet()) {
+                int old=entry.getKey();
+                String key=entry.getValue().endpoint();
+                if (!key.equals(endpoint(before,old))) continue;
+                int index=uniqueIndex(before,after,old,key);
+                if (index>=0) rebound.put(index,entry.getValue());
+            }
+            return new Plan(source,catalogId,dimension,x,y,z,dx,dz,lead,mode,unattended,previousService,advanceSeconds,
+                    retryTicks,expirySeconds,expired,displayCode,destination,latin,loopDirection,Map.copyOf(rebound),removeOnComplete);
+        }
+    }
+
+    private static int uniqueIndex(Route before,Route after,int old,String key) {
+        var original=before.steps().get(old);
+        var candidates = new ArrayList<Integer>();
+        int previous=0;
+        for(int i=0;i<before.steps().size();i++) if(key.equals(endpoint(before,i))) previous++;
+        for(int i=0;i<after.steps().size();i++) if(key.equals(endpoint(after,i))) candidates.add(i);
+        if(previous==1 && candidates.size()==1) return candidates.getFirst();
+        // Repeated visits need the same unique physical marker. Ambiguous edits require re-selection.
+        if(before.steps().equals(after.steps())) return old;
+        if(before.steps().stream().filter(original::equals).count()!=1) return -1;
+        candidates.removeIf(i -> !original.equals(after.steps().get(i)));
+        return candidates.size()==1 ? candidates.getFirst() : -1;
     }
 
     public static String displayCode(Run run) {
@@ -72,7 +113,7 @@ public final class TimetablePlacement {
         if (!generates && !Set.of("existing", "continue").contains(source))
             throw new IllegalArgumentException("车辆来源无效");
         String mode = text(obj, "mode", generates ? "manual" : "cab");
-        boolean unattended = obj.has("unattended") && obj.get("unattended").getAsBoolean();
+        boolean unattended = obj.has("unattended") ? obj.get("unattended").getAsBoolean() : "auto".equals(mode);
         if (!Set.of("manual", "auto").contains(mode) && (generates || !mode.equals("cab")) || unattended && !mode.equals("auto"))
             throw new IllegalArgumentException("驾驶模式或离席设置无效");
         String expired = text(obj, "expired", "manual");
@@ -117,10 +158,13 @@ public final class TimetablePlacement {
                 segments.put(index, new Segment(text(value,"destination",""), text(value,"latin",""), endpoint));
             }
         }
+        boolean remove = generates && obj.has("removeOnComplete")
+                && obj.get("removeOnComplete").isJsonPrimitive()
+                && obj.getAsJsonPrimitive("removeOnComplete").isBoolean() && obj.get("removeOnComplete").getAsBoolean();
         return new Plan(source, id, dimension, x, y, z, dx, dz, lead, mode, unattended, previous,
                 integer(obj, "advanceSeconds", 0, 0, 86399), integer(obj, "retryTicks", 2400, 1, 1728000),
                 integer(obj, "expirySeconds", 300, 0, 86400), expired, text(obj,"displayCode",""),
-                text(obj,"destination",""), text(obj,"latin",""), text(obj,"loopDirection",""), Map.copyOf(segments));
+                text(obj,"destination",""), text(obj,"latin",""), text(obj,"loopDirection",""), Map.copyOf(segments), remove);
     }
 
     public static JsonObject request(Run run) {

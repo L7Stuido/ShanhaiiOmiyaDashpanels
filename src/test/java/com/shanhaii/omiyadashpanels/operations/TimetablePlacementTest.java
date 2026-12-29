@@ -2,12 +2,80 @@ package com.shanhaii.omiyadashpanels.operations;
 
 import com.google.gson.*;
 import com.shanhaii.omiyadashpanels.consist.TimetablePlacement;
-import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.*;
 import org.junit.jupiter.api.Test;
 import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class TimetablePlacementTest {
+    @Test void missedK01CanBeRecoveredExactlyOnceDespiteOldDispatchCursor(){
+        var req=request("K01",32400);
+        req.addProperty("daily",true);
+        req.getAsJsonObject("placement").addProperty("expired","skip");
+        var service=ops.putService(req,catalog);
+        ops.tickWorld(3334);
+        assertEquals("CANCELLED",only(ops).state);
+        var restored=reload();
+        restored.tickWorld(3000);
+        var run=restored.departNow(service.id());
+        assertSame(run,restored.departNow(service.id()));
+        restored.advancePlacements(r->json("{'state':'failed','message':'未放车'}"));
+        assertTrue(run.placementFailed);
+        assertSame(run,restored.departNow(service.id()));
+        assertFalse(run.placementFailed);
+        restored.advancePlacements(r->ready(train));
+        assertEquals(body,run.vehicle);
+        restored.controlRun(run.id,"cancel");
+        var again=RailwayOperations.load(restored.save(new CompoundTag(),null),null);
+        again.tickWorld(2800);
+        assertThrows(IllegalArgumentException.class,()->again.departNow(service.id()));
+        again.tickWorld(24000+2999);
+        assertEquals(3,again.runs().size());
+    }
+    @Test void terminalOnlyRetiresOnceAndBlockedRunsCanRetryAfterReload(){
+        var req=request("T",25200);
+        req.getAsJsonObject("placement").addProperty("removeOnComplete",true);
+        var run=ops.departNow(ops.putService(req,catalog).id());
+        ops.advancePlacements(r->ready(train));
+        for(int i=0;i<4;i++){
+            assertFalse(RailwayOperations.eligible(run));
+            run.state="RUNNING";
+            assertTrue(ops.completeAction(run.id,i));
+        }
+        assertTrue(RailwayOperations.eligible(run));
+        assertFalse(ops.completeAction(run.id,3));
+        for(int i=0;i<4;i++)ops.advanceRemovals(r->"玩家在车上");
+        assertEquals("BLOCKED",run.removalState);
+        assertEquals(0,ops.pruneCompleted(0));
+        var restored=reload();
+        restored.controlRun(run.id,"retry-removal");
+        int[] calls={0};
+        for(int i=0;i<10;i++)restored.advanceRemovals(r->{calls[0]++;return null;});
+        assertEquals(1,calls[0]);
+        assertEquals("REMOVED",only(restored).removalState);
+        assertThrows(IllegalArgumentException.class,()->restored.controlRun(run.id,"retry-removal"));
+    }
+    @Test void defaultAndExistingNeverRemove(){
+        var req=request("D",25200);
+        assertFalse(ops.putService(req,catalog).placement().removeOnComplete());
+        var other=request("E",26400);
+        other.add("placement",json("{'source':'existing','removeOnComplete':true}"));
+        assertFalse(ops.putService(other,catalog).placement().removeOnComplete());
+    }
+    @Test void overrideMovesWithUniquePassengerEndAndNeverTransfersToAnotherStation(){
+        var req=request("D",25200);
+        var service=ops.putService(req,catalog);
+        var route=ops.departNow(service.id()).route;
+        var steps=new ArrayList<>(route.steps());
+        steps.add(1,steps.get(0));
+        var moved=new RailwayOperations.Route(route.id(),"改线",4,steps,true,route.untimed());
+        var plan=service.placement().rebind(route,moved);
+        assertTrue(plan.segments().containsKey(2));
+        var removed=new ArrayList<>(steps);
+        removed.remove(2);
+        var next=new RailwayOperations.Route(route.id(),"删站",5,removed,true,route.untimed());
+        assertTrue(plan.rebind(moved,next).segments().isEmpty());
+    }
     private final RailwayOperations ops = new RailwayOperations();
     private final JsonArray catalog = JsonParser.parseString("""
         [{"id":"pqr-v1","kind":"consist","carCount":3},{"id":"single","kind":"blueprint","carCount":1}]
@@ -51,6 +119,76 @@ class TimetablePlacementTest {
         var saved=only(reload());
         assertFalse(saved.departureAirPending);
         assertEquals(train,saved.placementBodies);
+        saved.state="WAITING_DRIVER";
+        saved.lastObserved=1;
+        saved.issue=RailwayOperations.Issue.track("无人值守","");
+        assertThrows(IllegalStateException.class, saved.placement::withUnattended);
+    }
+    @Test void automaticLibraryPlacementDefaultsToUnattendedUnlessExplicitlyDisabled(){
+        var request=request("AUTO-DEFAULT",25200);
+        request.getAsJsonObject("placement").remove("unattended");
+        var created=ops.putService(request,catalog);
+        assertTrue(created.placement().unattended());
+        var denied=request("AUTO-ATTENDED",25210);
+        denied.getAsJsonObject("placement").addProperty("unattended",false);
+        assertFalse(ops.putService(denied,catalog).placement().unattended());
+    }
+    @Test void legacyAutomaticPlacementDefaultsToUnattendedOnReload(){
+        var missing=request("AUTO-OLD",25200);
+        missing.getAsJsonObject("placement").remove("unattended");
+        var oldService=ops.putService(missing,catalog);
+        var denied=request("AUTO-DENIED",25210);
+        denied.getAsJsonObject("placement").addProperty("unattended",false);
+        ops.putService(denied,catalog);
+        ops.departNow(oldService.id());
+        ops.advancePlacements(r->ready(train));
+        var tag=ops.save(new CompoundTag(),null);
+        var services=tag.getList("services",Tag.TAG_STRING);
+        var oldServiceTag=JsonParser.parseString(services.getString(0)).getAsJsonObject();
+        oldServiceTag.getAsJsonObject("placement").remove("unattended");
+        services.set(0,StringTag.valueOf(oldServiceTag.toString()));
+        var runs=tag.getList("runs",Tag.TAG_STRING);
+        var oldRun=JsonParser.parseString(runs.getString(0)).getAsJsonObject();
+        oldRun.getAsJsonObject("placement").remove("unattended");
+        runs.set(0,StringTag.valueOf(oldRun.toString()));
+        tag.putInt("schema",5);
+        var restored=RailwayOperations.load(tag,null);
+        var restoredRun=restored.runs().iterator().next();
+        assertTrue(restoredRun.placement.unattended());
+        var servicesAfter=restored.save(new CompoundTag(),null).getList("services",Tag.TAG_STRING);
+        var oldJson=JsonParser.parseString(servicesAfter.getString(0)).getAsJsonObject();
+        var deniedJson=JsonParser.parseString(servicesAfter.getString(1)).getAsJsonObject();
+        assertTrue(oldJson.getAsJsonObject("placement").get("unattended").getAsBoolean());
+        assertFalse(deniedJson.getAsJsonObject("placement").get("unattended").getAsBoolean());
+    }
+    @Test void authorizationOnlyChangesTheWaitingRunAndSurvivesReload(){
+        var req=request("AUTO11",25200);
+        req.getAsJsonObject("placement").addProperty("unattended",false);
+        var service=ops.putService(req,catalog);
+        var run=ops.departNow(service.id());
+        ops.advancePlacements(r->ready(train));
+        run.state="WAITING_DRIVER";
+        run.lastObserved=1;
+        Runnable authorize=()->ops.controlRun(run.id,"authorize-unattended");
+        assertThrows(IllegalStateException.class,authorize::run);
+        run.issue=RailwayOperations.Issue.track("无人值守","");
+        run.lastSpeed=2;
+        assertThrows(IllegalStateException.class,authorize::run);
+        run.lastSpeed=0;
+        run.paused=true;
+        assertThrows(IllegalStateException.class,authorize::run);
+        run.paused=false;
+        authorize.run();
+        assertFalse(service.placement().unattended());
+        assertTrue(run.placement.unattended());
+        assertTrue(run.awaitingCab);
+        assertTrue(run.departureAirPending);
+        assertThrows(IllegalStateException.class,authorize::run);
+        var saved=only(reload());
+        assertTrue(saved.placement.unattended());
+        assertEquals(train,saved.placementBodies);
+        assertEquals("07H",saved.placement.displayCode());
+        assertEquals("乙",TimetablePlacement.destinationOverride(saved,1));
     }
     private JsonObject request(String train, int departure){
         var draft=ops.putRoute(json("""

@@ -88,7 +88,7 @@ public final class PlacementGuard implements AutoCloseable {
         }}catch(RuntimeException ex){guard.release();throw new IllegalStateException("放车区块预载失败，请稍后重试",ex);}
         if(!loaded)throw new IllegalStateException("正在加载无人放车区块，请稍后重试");
         try {
-            PlacementWorld.check(level,boxes,Set.of(),player);
+            PlacementWorld.check(level,boxes,Set.of(),player,true);
             guard.edges.addAll(PlacementInterlock.check(level,boxes,Set.of()));
             for(var body:SubLevelContainer.getContainer(level).getAllSubLevels())guard.before.add(body.getUniqueId());
             guard.ready=true;
@@ -130,7 +130,7 @@ public final class PlacementGuard implements AutoCloseable {
         additions.forEach((uuid,body)->{placed.put(uuid,body);registry.put(uuid,this);});
         refreshTrainTickets();
         if(placed.size()>expected)throw new IllegalStateException("本次实际生成刚体超过蓝图数量");
-        if (playerId != null && !additions.isEmpty())
+        if (!additions.isEmpty())
             PlacementWorld.clearNewCollisions(level, additions.values());
     }
 
@@ -143,7 +143,7 @@ public final class PlacementGuard implements AutoCloseable {
         if(player!=null&&(!player.hasPermissions(2)||!(player.getMainHandItem().is(SableSchematicApiItems.BLUEPRINT_TOOL.get())
                 ||player.getOffhandItem().is(SableSchematicApiItems.BLUEPRINT_TOOL.get()))))
             throw new IllegalStateException("放车期间需要保持 OP2 且手持蓝图工具");
-        PlacementWorld.check(level,envelopes,placed.keySet(),player);
+        PlacementWorld.check(level,envelopes,placed.keySet(),player,true);
         refreshTrainTickets();
         edges.addAll(PlacementInterlock.check(level,envelopes,ownTrainTickets));
     }

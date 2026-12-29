@@ -25,7 +25,9 @@ public final class OperationalPathfinder {
             request.has("targetDirected") && request.get("targetDirected").getAsBoolean());
     }
 
-    public record ViaResult(Result first,Result second) {}
+    public record ViaResult(Result first,Result second,boolean reverseAtVia) {
+        public ViaResult(Result first,Result second){this(first,second,false);}
+    }
     public static ViaResult through(JsonObject request){
         var start=point(request.getAsJsonObject("start"));var end=point(request.getAsJsonObject("end"));
         var via=point(request.getAsJsonObject("via"));
@@ -37,9 +39,16 @@ public final class OperationalPathfinder {
         for(var facing:List.of(via,other)){
             try{
                 var first=find(start,facing,request.get("reverse").getAsBoolean(),request.get("allowStartReverse").getAsBoolean(),true);
-                var second=find(facing,end,false,false,true);
+                Result second;
+                boolean reverseAtVia=false;
+                try {
+                    second=find(facing,end,false,false,true);
+                } catch(IllegalArgumentException forwardUnreachable) {
+                    second=find(facing,end,true,false,true);
+                    reverseAtVia=true;
+                }
                 if(best==null || first.distanceMeters+second.distanceMeters<best.first.distanceMeters+best.second.distanceMeters)
-                    best=new ViaResult(first,second);
+                    best=new ViaResult(first,second,reverseAtVia);
             }catch(IllegalArgumentException unreachable){ /* Try the other direction at this waypoint. */ }
         }
         if(best==null)throw new IllegalArgumentException("插入点无法连续连接所选两点，请检查行车方向或换向作业");

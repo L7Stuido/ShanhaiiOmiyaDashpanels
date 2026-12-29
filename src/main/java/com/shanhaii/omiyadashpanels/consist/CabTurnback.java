@@ -59,13 +59,13 @@ public final class CabTurnback {
     public static boolean begin(RailwayOperations ops,Run run,TrainControlModule controller) {
         if (STAGES.contains(run.operationStage)) return true;
         var ids=run.placementBodies;
-        if (ids==null || ids.size()<2 || controller.traction().steam()
+        if (ids==null || ids.isEmpty() || controller.traction().steam()
                 || !(CouplingPanels.root(controller) instanceof ServerLevel level)) return false;
         int lead=ids.indexOf(run.vehicle);
         if (lead!=0 && lead!=ids.size()-1) return false;
         try {
             var target=car(level,ids,ids.size()-1-lead);
-            if (target.desks().isEmpty()) return false;
+            if (target.desks().isEmpty() || ids.size()==1 && target.desks().size()<2) return false;
             require(moduleId(controller).equals(run.controller) && controller.isTransmitter()
                     && controller.automatic(),"原本务与班次不匹配");
             require(run.operationStage.isEmpty(),"其他编组作业尚未完成");
@@ -86,6 +86,15 @@ public final class CabTurnback {
         ops.setDirty();
     }
 
+    private static TrainControlModule opposite(Car car,TrainControlModule old) {
+        var seat=PhysicalTraction.cab(old);
+        require(seat!=null && seat.forward!=null,"原驾驶台方向未校准");
+        var peers=car.desks().stream().filter(d->d!=old && PhysicalTraction.cab(d)!=null
+                && PhysicalTraction.cab(d).forward==seat.forward.getOpposite()).toList();
+        require(peers.size()==1,"同车反向驾驶台不唯一或方向不符");
+        return peers.getFirst();
+    }
+
     /** Called after the physical backend, before crew sampling. Stage and run binding survive a save. */
     public static void tick(ServerLevel level) {
         var ops=RailwayOperations.get(level.getServer());
@@ -102,7 +111,7 @@ public final class CabTurnback {
 
     private static void advance(ServerLevel level,RailwayOperations ops,Run run) {
         var ids=run.placementBodies;
-        require(ids!=null && ids.size()>1 && run.route.steps().get(run.step).action()==RailwayOperations.Action.REVERSE,
+        require(ids!=null && !ids.isEmpty() && run.route.steps().get(run.step).action()==RailwayOperations.Action.REVERSE,
                 "车列或折返作业已变化");
         int lead=ids.indexOf(run.vehicle);
         require(lead==0 || lead==ids.size()-1,"原本务车位已变化");
@@ -110,9 +119,11 @@ public final class CabTurnback {
         var target=car(level,ids,ids.size()-1-lead);
         var old=origin.desks().stream().filter(c->moduleId(c).equals(run.controller)).findFirst()
                 .orElseThrow(()->new IllegalArgumentException("原驾驶台未加载"));
-        var incoming=PlacementCab.select(level,List.of(origin,target),1,new JsonObject(),"auto");
-        require(run.placement!=null && run.placement.unattended() && incoming.allowUnattended
-                && old.allowUnattended,target.label+" · 班次或驾驶台未许可无人换端");
+        boolean same=ids.size()==1;
+        var incoming=same?opposite(origin,old):PlacementCab.select(level,List.of(origin,target),1,new JsonObject(),"auto");
+        require(run.placement!=null && run.placement.unattended()
+                && ConsistService.permitsDesk(level,run,target.id(),incoming)
+                && ConsistService.permitsDesk(level,run,origin.id(),old),target.label+" · 班次或驾驶台未许可无人换端");
         require(!old.emergency() && !incoming.emergency() && !old.protection.tripped() && !incoming.protection.tripped(),
                 "紧急制动或 ATS 保护有效");
         require(!incoming.isolateRequested() && !old.isolateRequested(),"驾驶台已隔离");
@@ -120,7 +131,7 @@ public final class CabTurnback {
         require(seat.forward!=null,target.label+" · 座位方向未校准");
         var axis=seat.forward.getNormal();
         var away=new org.joml.Vector3d(target.body.logicalPose().position()).sub(origin.body.logicalPose().position());
-        require(target.body.logicalPose().orientation().transform(new org.joml.Vector3d(axis.getX(),0,axis.getZ())).dot(away)>0,
+        require(same || target.body.logicalPose().orientation().transform(new org.joml.Vector3d(axis.getX(),0,axis.getZ())).dot(away)>0,
                 target.label+" · 驾驶台朝向车列内部");
         var physical=TrainDynamicsSampler.connectedBodies(level,origin.body);
         var actual=new HashSet<UUID>();
@@ -168,7 +179,7 @@ public final class CabTurnback {
             case ACCEPT -> {
                 require(incoming.status()==TrainControlModule.TRANSMITTING && incoming.isTransmitter()
                         && incoming.automatic() && incoming.atsEnabled(),"等待新端主发、自动及 ATS 回读");
-                require(incoming.trainlineCars.contains("body:"+origin.id()) && old.status()==TrainControlModule.RECEIVING,
+                require(incoming.trainlineCars.contains("body:"+origin.id()) && old.status()==(same?TrainControlModule.WAITING:TrainControlModule.RECEIVING),
                         "等待旧端接收");
                 require(incoming.doors!=null && incoming.doors.closed(),"等待新本务关门确认");
                 require(run.platformDoorControls==null || run.platformDoorControls.isEmpty(),"等待站台门交接");
@@ -176,7 +187,7 @@ public final class CabTurnback {
                 var arrival=TrainControlNetwork.view(level,old);
                 require(departure!=null && arrival!=null,"等待两端驾驶台回读");
                 // Write both local light banks in the handover tick. Normal MU mirroring follows next tick.
-                TrainControlNetwork.automaticLights(arrival,-1);
+                if(!same) TrainControlNetwork.automaticLights(arrival,-1);
                 TrainControlNetwork.automaticLights(departure,1);
                 TrainControlNetwork.assignTrainNumber(incoming,run.trainNumber,false);
                 var previousController=run.controller;

@@ -264,6 +264,7 @@
   "module_config.value.auto_throttle": "自动牵引元件名",
   "module_config.value.auto_brake": "自动制动元件名",
   "module_config.value.auto_reverser": "自动换向器元件名",
+  "module_config.value.allow_unattended": "允许无人值守自动驾驶",
   "module_config.value.ats_output": "ATS 脉冲输出开关名",
   "module_config.value.front_offset": "车头停车基准偏移（米）",
   "module_config.value.service_deceleration": "停车曲线减速度（m/s²）",

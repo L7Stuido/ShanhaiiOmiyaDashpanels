@@ -59,7 +59,7 @@ public record SignStrip(UUID run, int revision, Face code, List<Stop> stops) {
             String local = first(TimetablePlacement.destinationOverride(run,index),
                     loop ? TimetablePlacement.loopDirection(run) : "");
             String latin = TimetablePlacement.latinOverride(run,index);
-            face = new Face(first(local,face.local),first(latin,local.isEmpty() ? face.latin : ""),0);
+            face = new Face(first(local,face.local),first(latin,face.latin),0);
             stops.add(new Stop(index,step.stationId() == null ? NONE : step.stationId(),face));
             if (loop || step.action() == Action.TERMINATE) break;
         }

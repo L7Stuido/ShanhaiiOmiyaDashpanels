@@ -104,12 +104,26 @@ window.RailwayTimetable = (() => {
       live();
     } catch(error) {notify(error.message,true);} finally {refreshPending=false;}
   }
-  async function post(endpoint,body) {
+  async function post(endpoint,body,silentFailure=false) {
     if (!writable() || model.busy) return null;
     generation++;model.busy=true;
     try {return await api("/api/v1/operations/"+endpoint,{method:"POST",body:JSON.stringify(body)});}
-    catch(error){notify(error.message,true);return null;}
+    catch(error){if(silentFailure)return {_requestError:error.message};notify(error.message,true);return null;}
     finally{model.busy=false;}
+  }
+  async function plannedPath(request,allowTurnback){
+    const direct=await post("pathfind",request,true);
+    if(!direct)return null;
+    if(!direct._requestError)return {result:direct,reverseAtStart:false};
+    const reason=direct._requestError;
+    const canRetry=allowTurnback && !request.reverse && !request.allowStartReverse
+      && reason.includes("按当前行驶方向无法到达所选点");
+    if(!canRetry){notify(reason,true);return null;}
+    const turned=await post("pathfind",{...request,reverse:true},true);
+    if(!turned)return null;
+    if(!turned._requestError)return {result:turned,reverseAtStart:true};
+    notify(turned._requestError,true);
+    return null;
   }
   const elapsed = value => {
     const s=Math.max(0,Math.floor(Number(value)||0));
@@ -301,19 +315,94 @@ window.RailwayTimetable = (() => {
     permissions();
     form.scrollIntoView({block:"start"});
   }
-  function segmentEditor(overrides={}){
-    const route=publications(model.snapshot).find(r=>r.id===el("opServiceRoute").value);
-    el("opSegments").innerHTML=(route?.steps||[]).map((step,i)=>{
-      if(!["LOOP","TERMINATE"].includes(step.action) && !(step.action==="REVERSE" && step.doorSide && step.doorSide!=="NONE"))return "";
+  function journeyEnds(route) {
+    const zones=new Map((state.live.stations||[]).map(s=>[s.id,s]));
+    const result=[];
+    for (const [index,step] of (route?.steps||[]).entries()) {
+      if (!["LOOP","TERMINATE"].includes(step.action) &&
+          !(step.action==="REVERSE" && step.doorSide && step.doorSide!=="NONE")) continue;
       const endpoint=step.action+"/"+(step.stationId||step.station||"");
-      const value=overrides[i]?.endpoint===endpoint?overrides[i]:{};
-      return `<div data-endpoint="${attr(endpoint)}" data-segment="${i}"><small>${labels[step.action]} · ${esc(step.station||"环线")}</small>
-        <div class="op-pair">${field("opText"+i,"本段主文",value.destination)}${field("opLatin"+i,"本段拉丁",value.latin)}</div></div>`;
+      const origin=route.steps[step.loopTo];
+      const station=zones.get(step.stationId);
+      const names=station?.passenger?.names;
+      let local=names?.local || station?.name || step.station || "", latin=names?.latin || "";
+      if (step.action==="LOOP") {
+        const zone=station||zones.get(origin?.stationId);
+        const dir=zone?.passenger?.faces?.find(f=>f.trackId && f.trackId===(step.trackId||origin?.trackId) && f.direction)?.direction;
+        const name=dir?.local||dir?.ja||dir?.zh;
+        local=name||route.name||step.station||"环行";
+        latin=name?dir.en||"":"";
+      }
+      result.push({index,endpoint,step,local,latin});
+    }
+    return result;
+  }
+
+  function segmentEditor(overrides) {
+    const box=el("opSegments");
+    if (!box) return;
+    const route=serviceRoute(), ends=journeyEnds(route);
+    const signature=JSON.stringify([route?.id,route?.revision,ends.map(e=>[e.index,e.endpoint])]);
+    if (overrides===undefined && box.dataset.signature===signature) return;
+    const saved=overrides||{};
+    if (!overrides && box.dataset.route===route?.id) {
+      const previous=[...box.querySelectorAll("[data-segment]")];
+      for (const old of previous) {
+        const matches=ends.filter(e=>e.endpoint===old.dataset.endpoint);
+        if (matches.length!==1 || previous.filter(s=>s.dataset.endpoint===old.dataset.endpoint).length!==1) continue;
+        const i=old.dataset.segment;
+        saved[matches[0].index]={endpoint:old.dataset.endpoint,destination:el("opText"+i).value,latin:el("opLatin"+i).value};
+      }
+    }
+    box.dataset.signature=signature;
+    box.dataset.route=route?.id||"";
+    box.innerHTML=ends.map(({index:i,step,endpoint},n)=>{
+      const value=saved[i]?.endpoint===endpoint?saved[i]:{};
+      return `<div data-endpoint="${attr(endpoint)}" data-segment="${i}">
+        <div class="dest-head"><span>${n+1} · ${labels[step.action]}</span><strong>${esc(step.station||"环线")}</strong></div>
+        <output class="dest-board"></output>
+        <div class="op-pair">${field("opText"+i,"本段主文",value.destination)}${field("opLatin"+i,"本段拉丁",value.latin)}</div>
+      </div>`;
     }).join("");
+    for (const input of box.querySelectorAll("input")) resetButton(input);
+    previewDestinations();
+  }
+
+  function resetButton(input) {
+    input.maxLength=128;
+    const reset=document.createElement("button");
+    reset.type="button";
+    reset.textContent="恢复自动";
+    reset.className="dest-reset";
+    reset.onclick=()=>{ input.value="";input.dispatchEvent(new Event("input",{bubbles:true})); };
+    input.previousElementSibling.after(reset);
+  }
+
+  function previewDestinations() {
+    if (!el("opSegments")) return;
+    const full=el("opDestination").value.trim(), latin=el("opLatin").value.trim();
+    const loop=el("opLoopDirection").value.trim();
+    for (const {index:i,step,local,latin:translation} of journeyEnds(serviceRoute())) {
+      const text=el("opText"+i),other=el("opLatin"+i);
+      if (!text || !other) continue;
+      const fallback=full || (step.action==="LOOP"?loop:"") || local;
+      text.placeholder=fallback||"未设置站名";
+      other.placeholder=latin||translation||"未设置拉丁文";
+      const board=text.closest("[data-segment]").querySelector("output");
+      const main=text.value.trim()||fallback, sub=other.value.trim()||latin||translation;
+      const name=main+"\n"+sub;
+      if (board.dataset.display!==name) {
+        board.dataset.display=name;
+        board.innerHTML=`<b>${esc(main||"—")}</b><span>${esc(sub)}</span>`;
+      }
+    }
+    for (const reset of el("opPlacement").querySelectorAll(".dest-reset"))
+      reset.hidden=!reset.nextElementSibling.value.trim();
   }
   function placementEditor(service={}){
     servicePreview=null;
     const plan=service.placement||{}, source=plan.source||"existing";
+    const unattendedDefault=plan.unattended??(plan.mode==="auto");
     const choices=(model.snapshot?.services||[]).filter(s=>s.id!==service.id).map(s=>[s.id,
       s.trainNumber+" · "+(s.departureSecond<0?"调度发车":clock(s.departureSecond))+" · "+(publications(model.snapshot).find(r=>r.id===s.route)?.name||"")]);
     const panel=el("opPlacement");
@@ -334,10 +423,12 @@ window.RailwayTimetable = (() => {
         </div>
         <small id="opPlacementStatus" aria-live="polite"></small>
         ${field("opDimension","维度",plan.dimension||"minecraft:overworld")}
+        <label class="op-remove"><input type="checkbox" id="opRemoveAfter" ${plan.removeOnComplete?"checked":""}> 完成后移除本班列车</label>
+        <small>仅移除本班生成的车辆。有接续时优先留车。</small>
         <div class="op-coordinates">${Object.entries(placementAxes).map(([key,name])=>field("opCoord"+key,name,plan.catalogId?plan[key]:key==="dx"?0:key==="dz"?1:"","number")).join("")}</div>
       </div>
       ${select("opMode","驾驶方式",Object.entries(modes),plan.mode||"cab")}
-      <label id="opUnattendedRow"><input type="checkbox" id="opUnattended" ${plan.unattended?"checked":""}> 允许无人值守自动驾驶</label>
+      <label id="opUnattendedRow"><input type="checkbox" id="opUnattended" ${unattendedDefault?"checked":""}> 允许无人值守自动驾驶</label>
       <div id="opPreparation">
         <div class="op-pair">${field("opAdvance","提前量（运营秒）",plan.advanceSeconds??300,"number")}${field("opRetry","重试窗口（游戏刻）",plan.retryTicks??2400,"number")}</div>
         <div class="op-pair">${field("opExpiry","允许迟到（运营秒）",plan.expirySeconds??300,"number")}${select("opExpired","错过放车窗口",[["manual","转人工"],["skip","跳过"]],plan.expired)}</div>
@@ -349,7 +440,11 @@ window.RailwayTimetable = (() => {
         <small>留空按客运终点推导。分段文字优先于全班设置。</small>
         <div class="op-pair">${field("opDestination","全班主文",plan.destination)}${field("opLatin","全班拉丁",plan.latin)}</div>
         <div id="opSegments"></div></details>`;
-    segmentEditor(plan.segments);
+    segmentEditor(plan.segments||{});
+    resetButton(el("opDestination"));
+    resetButton(el("opLatin"));
+    panel.oninput=previewDestinations;
+    previewDestinations();
     let catalog=[], points=[], pinned=plan.catalogId||"", loaded=false, requestId=0;
     const selector=el("opCatalog"), sourceBox=el("opSource"), mode=el("opMode");
     const pointBox=el("opPointName"), leadBox=el("opLead"), dimension=el("opDimension");
@@ -467,7 +562,13 @@ window.RailwayTimetable = (() => {
       else previewPlacement();
     }
     sourceBox.onchange=()=>{pinned=sourceBox.value===source?plan.catalogId||"":"";changeSource();};
-    mode.onchange=()=>{el("opUnattendedRow").hidden=mode.value!=="auto";};
+    const unattended=el("opUnattended");
+    let unattendedWasConfigured=Object.hasOwn(plan,"unattended");
+    unattended.addEventListener("change",()=>{unattendedWasConfigured=true;});
+    mode.onchange=()=>{
+      el("opUnattendedRow").hidden=mode.value!=="auto";
+      if(mode.value==="auto"&&!unattendedWasConfigured)unattended.checked=true;
+    };
     selector.onchange=()=>{pinned=selector.value;stockInfo();};
     el("opRefreshLibrary").onclick=reload;
     el("opSearch").oninput=filterCatalog;
@@ -509,6 +610,7 @@ window.RailwayTimetable = (() => {
     else{
       if(!value("Catalog") || !value("Lead")){notify("请选择有效库版本和本务车位",true);return null;}
       plan.catalogId=value("Catalog");
+      plan.removeOnComplete=el("opRemoveAfter").checked;
       plan.lead=Number(value("Lead"));
       plan.dimension=value("Dimension");
       for(const key of Object.keys(placementAxes))plan[key]=Number(value("Coord"+key));
@@ -861,7 +963,8 @@ window.RailwayTimetable = (() => {
   async function prependOrigin(target){
     const draft=model.draft, steps=draft.steps, old=steps[0], signature=JSON.stringify(steps);
     const start={...target,action:"ORIGIN",offsetSeconds:0,departureOffsetSeconds:0};
-    const result=await post("pathfind",{start,end:old,allowStartReverse:true,targetDirected:steps.length>1});
+    const planned=await plannedPath({start,end:old,allowStartReverse:true,targetDirected:steps.length>1},false);
+    const result=planned?.result;
     if(!result?.points.length)return;
     Object.assign(start,result.start);
     const added=legSteps(result,old);
@@ -924,11 +1027,15 @@ window.RailwayTimetable = (() => {
     }
     const end=steps[right],signature=JSON.stringify(steps);
     const allowStartReverse=via!=null && left===0 && start.action==="ORIGIN";
-    const result=await post("pathfind",{start,end,via:via||undefined,reverse:start.action==="REVERSE",allowStartReverse,targetDirected:true});
-    if(!result)return;
+    const planned=await plannedPath({start,end,via:via||undefined,reverse:start.action==="REVERSE",allowStartReverse,targetDirected:true},
+      start.action!=="REVERSE");
+    if(!planned)return;
+    const result=planned.result;
     const first=via?result.first:result;
     const firstLeg=legSteps(first,via||end);
     const added=via?firstLeg.concat(legSteps(result.second,end)):firstLeg;
+    if(planned.reverseAtStart){start.action="REVERSE";start.transit=false;}
+    if(via && result.reverseAtVia){firstLeg.at(-1).action="REVERSE";firstLeg.at(-1).transit=false;}
     const source=allowStartReverse?{...start,...first.start}:start;
     const estimate=draft.untimed?{times:[source,...added].map(()=>({arrival:0,departure:0}))}
       :await post("estimate",{steps:[source,...added],...performanceProfile});
@@ -952,7 +1059,10 @@ window.RailwayTimetable = (() => {
     draft.steps=steps.slice(0,left+1).concat(added,steps.slice(right+1));
     remapLoops(before,draft.steps);model.index=via?left+firstLeg.length:left;
     model.validationEdge=null;insertion=null;model.dirty=true;render();draw();
-    notify((via?"已插入经由点，已重算相邻两段最短路径":"已移除路径点并重新连接")+(extra?`，后续时刻顺延 ${extra} 秒`:""));
+    notify((via?"已插入经由点，已重算相邻两段最短路径":"已移除路径点并重新连接")
+      +(planned.reverseAtStart?"；已在前一作业点加入换向":"")
+      +(via&&result.reverseAtVia?"；已在经由点加入换向":"")
+      +(extra?`，后续时刻顺延 ${extra} 秒`:""));
   }
   async function appendPoint(target,targetDirected) {
     if(!writable()||model.busy||!model.draft)return;
@@ -968,21 +1078,24 @@ window.RailwayTimetable = (() => {
     }else{
       const before=JSON.stringify(steps),allowStartReverse=steps.length===1&&last.action==="ORIGIN";
       notify("正在寻找两点之间的轨道路径…");
-      const result=await post("pathfind",{start:last,end:target,reverse:last.action==="REVERSE",
-        allowStartReverse,targetDirected});
-      if(!result){if(model.draft===draft){model.validationEdge=target.edgeId;draw();}return;}
+      const planned=await plannedPath({start:last,end:target,reverse:last.action==="REVERSE",
+        allowStartReverse,targetDirected},last.action!=="REVERSE");
+      if(!planned){if(model.draft===draft){model.validationEdge=target.edgeId;draw();}return;}
+      const result=planned.result;
       model.validationEdge=null;
       if(model.draft!==draft||JSON.stringify(steps)!==before){notify("路径已修改，本次寻路结果已取消，请重新选择目标点",true);return;}
       const previous=last.departureOffsetSeconds??last.offsetSeconds;
       const added=legSteps(result,target);
       for(const step of added){step.offsetSeconds=previous;step.departureOffsetSeconds=previous;}
       if(!added.length)return;
-      if(extendTerminus)last.action=retainStop || last.doorSide && last.doorSide!=="NONE"?"STOP":"PASS";
+      if(planned.reverseAtStart){last.action="REVERSE";last.transit=false;}
+      else if(extendTerminus)last.action=retainStop || last.doorSide && last.doorSide!=="NONE"?"STOP":"PASS";
       last.transit=false;
       if(allowStartReverse){last.fromNodeId=result.start.fromNodeId;last.position=result.start.position;}
       draft.steps=steps.concat(added);
       const estimated=await estimateTimes();
-      if(estimated)notify(`已确认两点间最短路径，共 ${Math.round(result.distanceMeters)} m`);
+      if(estimated)notify((planned.reverseAtStart?"原方向不可达，已在上一作业点加入换向；":"")
+        +`已确认两点间最短路径，共 ${Math.round(result.distanceMeters)} m`);
     }
     model.index=draft.steps.length-1;model.dirty=true;
     if(state.mode==="operations")render();draw();
@@ -1251,14 +1364,19 @@ window.RailwayTimetable = (() => {
       return `<p>${esc(yard?.name||"站场")} · ${esc(stationRouteDescription(yard,route))}</p>`;
     }).join("");
     const shownReason=r.reason||"";
+    const canAuthorize=r.state==="WAITING_DRIVER" && issue?.group==="无人值守" && !r.paused
+      && observed && Math.abs(r.lastSpeed)<1/3.6 && r.placement?.mode==="auto" && !r.placement.unattended;
     const metric=(label,value)=>`<div><dt>${label}</dt><dd>${esc(String(value))}</dd></div>`;
     const act=(action,title)=>`<button class="secondary" data-run="${attr(r.id)}" data-action="${action}">${title}</button>`;
     return `<article class="op-run" data-tone="${tone}"><header><strong>${esc(r.trainNumber)}</strong><span>${esc(status)}</span></header>
       <p>${esc(r.route.name)} v${r.route.revision} · 第 ${(r.cycle||0)+1} 轮 · ${r.route.untimed?"无时刻":r.pathOnly?"通达测试":"按图运行"}</p>
       ${r.placement?`<p>${esc(sources[r.placement.source])} · 显示号 ${esc(r.placement.displayCode||r.trainNumber)} · ${esc(modes[r.placement.mode])}
+        ${r.placement.mode==="auto"?(r.placement.unattended?" · 本班允许无人值守":" · 本班需司机在席"):""}
         ${r.pendingPlacement&&!ended(r)?` · 准备 ${r.preparationTicks}/${r.placement.retryTicks} 刻`:""}${r.instance?" · 整列 "+esc(shortId(r.instance)):""}</p>`:""}
       ${reservations}
+      ${r.placement?.removeOnComplete?`<div class="op-cause"><b>终到移除</b> ${esc(r.removalMessage||(r.state==="CANCELLED"?"已取消，保留车辆":"完成后移除本班列车"))} ${r.removalState==="BLOCKED"?act("retry-removal","重新核验并移除"):""}</div>`:""}
       ${shownReason?`<div class="op-cause"><b>${esc(issue?.group||"运行反馈")}</b> ${esc(shownReason)} ${where?`<small>${where}</small>`:""}${located?`<button class="secondary" data-locate="${attr(r.id)}">地图定位</button>`:""}</div>`:""}
+      ${canAuthorize?act("authorize-unattended","授权本次无人驾驶"):""}
       ${r.ignoreMissingSignal?`<div class="op-cause"><b>信号保护</b> 已允许本运行实例通过未配置信号的区间，遇到实际停车信号仍会停车。</div>`:""}
       ${r.controller && !observed && !ended(r)?`<div class="op-cause"><b>车辆反馈</b> 本次读档后，已绑定的总控尚未回报。请加载车辆所在区块。若车体仍未出现，请检查服务端日志里的 Sable 车体读取错误（Failed to load sub-level）。</div>`:""}
       ${pending?`<div class="op-cause"><b>车次匹配</b> ${esc(pending)}</div>`:""}
@@ -1273,6 +1391,8 @@ window.RailwayTimetable = (() => {
   function live() {
     if(!el("operationEditor")||!model.snapshot)return;
     const snap=model.snapshot;
+    segmentEditor();
+    previewDestinations();
     const routeSelect=el("opRoute"),serviceSelect=el("opServiceRoute");
     const routeOptions=options([["","新建路径"],...snap.routes.map(r=>[r.id,`${r.name} · v${r.revision} · ${r.published?"已发布":"草稿"}`])],model.draft.id);
     if(routeSelect.innerHTML!==routeOptions)routeSelect.innerHTML=routeOptions;
@@ -1301,10 +1421,19 @@ window.RailwayTimetable = (() => {
       <button class="secondary" data-edit-service="${attr(s.id)}">编辑</button>
       <button class="secondary" data-depart-service="${attr(s.id)}">立刻发车</button><button data-remove-service="${attr(s.id)}">移除</button></div>`).join("");
     el("opServices").querySelectorAll("[data-edit-service]").forEach(b=>b.onclick=()=>editService(services.find(s=>s.id===b.dataset.editService)));
-    el("opServices").querySelectorAll("[data-depart-service]").forEach(b=>b.onclick=async()=>{const r=await post("depart-now",{id:b.dataset.departService});if(r){model.snapshot=r;showTab("running");live();}});
+    el("opServices").querySelectorAll("[data-depart-service]").forEach(b=>b.onclick=async()=>{
+      const id=b.dataset.departService;
+      const active=snap.runs.find(r=>r.service===id&&!ended(r));
+      const result=await post("depart-now",{id});
+      if(!result)return;
+      model.snapshot=result;showTab("running");live();
+      notify(active?.placementFailed?"正在重试原班次放车":active?.pendingPlacement?"已沿用准备中的放车作业":
+        active?"已沿用当前运行实例":"班次已提交，请查看运行监视");
+    });
     el("opServices").querySelectorAll("[data-remove-service]").forEach(b=>b.onclick=async()=>{const r=await post("remove-service",{id:b.dataset.removeService});if(r){model.snapshot=r;live();}});
     const runs=[...snap.runs].reverse();
-    const history=runs.filter(ended), active=runs.filter(r=>!ended(r));
+    const pendingRemoval=r=>["PENDING","BLOCKED"].includes(r.removalState);
+    const history=runs.filter(r=>ended(r)&&!pendingRemoval(r)), active=runs.filter(r=>!ended(r)||pendingRemoval(r));
     const box=el("opRuns");
     const expanded=new Set([...box.querySelectorAll("[data-log][open]")].map(d=>d.dataset.log));
     if(box.querySelector("#opHistory"))model.historyOpen=box.querySelector("#opHistory").open;
@@ -1316,7 +1445,15 @@ window.RailwayTimetable = (() => {
     });
     if(model.focusRun && !active.some(r=>r.id===model.focusRun && r.issue))model.focusRun=null;
     if(model.tab==="running")draw();
-    el("opRuns").querySelectorAll("[data-run]").forEach(b=>b.onclick=async()=>{const r=await post("run",{id:b.dataset.run,action:b.dataset.action});if(r){model.snapshot=r;live();}});
+    el("opRuns").querySelectorAll("[data-run]").forEach(b=>b.onclick=async()=>{
+      const {run,action}=b.dataset;
+      if(action==="authorize-unattended"){
+        const train=snap.runs.find(r=>r.id===run);
+        if(!train || !window.confirm(`允许 ${train.trainNumber} 本次无人驾驶？满足发车条件后列车将自动运行。仅本次有效。`))return;
+      }
+      const r=await post("run",{id:run,action});
+      if(r){model.snapshot=r;live();}
+    });
     recordingList();permissions();
   }
   const distanceText = meters => meters>=1000?`${(meters/1000).toFixed(3)} km`:`${Number(meters||0).toFixed(1)} m`;

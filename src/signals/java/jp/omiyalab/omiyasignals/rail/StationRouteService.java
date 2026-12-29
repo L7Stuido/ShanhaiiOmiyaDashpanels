@@ -655,6 +655,26 @@ public class StationRouteService {
         return occupancy;
     }
 
+    /** Only a confirmed removal can explain an absent owner. Recheck the full footprint before release. */
+    public static void releaseRetired(DispatchSavedData data, UUID run, List<PhysicalTrainView> physicalTrains) {
+        var traffic=collectTrains(physicalTrains);
+        String source="run:"+run;
+        boolean changed=false;
+        for(var route:List.copyOf(data.activeStationRoutes().values())) {
+            if(!source.equals(route.source()) || ActiveStationRoute.PHASE_DELAY.equals(route.phase())) continue;
+            boolean occupied=traffic.stream().anyMatch(train->train.id().equals(route.occupyingTrainId())
+                    || !Collections.disjoint(train.occupiedEdges(),route.pathEdgeIds())
+                    || !Collections.disjoint(train.occupiedEdges(),route.crossingEdges())
+                    || !Collections.disjoint(train.occupiedGroups(),route.lockedSections())
+                    || !Collections.disjoint(train.occupiedGroups(),route.overlapSections()));
+            if(!occupied) {
+                data.releaseStationRoute(route.id());
+                changed=true;
+            }
+        }
+        if(changed) DispatchManager.rerouteCreateTrains();
+    }
+
     private void updateRouteLifecycle(
         MinecraftServer server,
         DispatchSavedData data,

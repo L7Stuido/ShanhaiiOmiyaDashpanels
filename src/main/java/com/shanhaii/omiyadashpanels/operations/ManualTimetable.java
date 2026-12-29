@@ -18,7 +18,7 @@ public final class ManualTimetable {
     public static boolean occupied(ServerLevel level,TrainControlModule c){
         var cab=PhysicalTraction.cab(c);
         return cab!=null&&level.players().stream().anyMatch(p->p.isAlive()&&!p.isSpectator()
-                &&cab.seat.equals(com.shanhaii.omiyadashpanels.cab.CabBindings.occupiedSeat(p)));
+                &&cab.occupiedBy(p));
     }
     static void observe(ServerLevel level,RailwayOperations ops,RailwayOperations.Run run,TrainControlModule c){
         if(run.paused||Set.of("COMPLETE","CANCELLED","FAULT","EMERGENCY").contains(run.state)){forget(run);return;}

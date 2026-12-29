@@ -5,6 +5,7 @@ import com.shanhaii.dashpanels.reverser.index.ReverserSounds;
 import com.shanhaii.dashpanels.reverser.traction.TractionPackets;
 import com.shanhaii.dashpanels.reverser.traction.TractionAudioModel;
 import com.shanhaii.dashpanels.reverser.traction.TractionAudioEnvelope;
+import com.shanhaii.omiyadashpanels.api.VehicleAudioAccess;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.sublevel.ClientSubLevel;
 import net.minecraft.client.Minecraft;
@@ -26,7 +27,12 @@ public final class TractionClientAudio {
         TractionAudioModel.Frame frame;final List<Motor> motors=new ArrayList<>();
         void end(){motors.forEach(Motor::end);}
         TractionAudioModel.Frame frame(){long tick=body.getLevel().getGameTime();
-            if(frame==null||lastTick!=tick){lastTick=tick;frame=envelope.step(state.profile(),state.speed(),state.load(),state.brake(),state.request(),(System.nanoTime()-stamp)*1e-9,.05);}
+            if (frame == null || lastTick != tick) {
+                lastTick = tick;
+                boolean running = state.profile() != 4 || VehicleAudioAccess.engineRunning(body.getLevel(), state.anchor());
+                frame = envelope.step(state.profile(), state.speed(), state.load(), state.brake(), state.request(),
+                        (System.nanoTime() - stamp) * 1e-9, .05, running);
+            }
             return frame;
         }
     }
@@ -38,7 +44,7 @@ public final class TractionClientAudio {
         // Profile 5 is the server's explicit silent/zero-effort state.  It
         // must retire a voice that was created by the previous nonzero packet,
         // otherwise its loops remain audible until the three-second timeout.
-        if(p.profile()==5 || com.shanhaii.omiyadashpanels.api.VehicleAudioAccess.external(mc.level, p.anchor())){if(v!=null){v.end();VOICES.remove(p.body());}return;}
+        if(p.profile()==5 || VehicleAudioAccess.external(mc.level, p.anchor())){if(v!=null){v.end();VOICES.remove(p.body());}return;}
         var container=SubLevelContainer.getContainer(mc.level);
         var body=container==null?null:container.getSubLevel(p.body());
         if(!(body instanceof ClientSubLevel clientBody)||body.isRemoved()

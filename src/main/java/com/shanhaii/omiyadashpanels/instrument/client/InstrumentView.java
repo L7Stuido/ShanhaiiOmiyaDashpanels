@@ -45,7 +45,10 @@ final class InstrumentView {
             if (on && !active[i]) trigger[i] = tick;
             if (!on && !active[i] && trigger[i] == 0) trigger[i] = Double.POSITIVE_INFINITY;
             active[i] = on;
-            if (c.mode == Instrument.Mode.VALUE && "SPEED".equals(c.source)
+            if (c.mode == Instrument.Mode.VALUE && WiperMotion.channel(c.source)) {
+                // This is already the exact position used to sample the baked sweep, including return travel.
+                values[i]=raw;
+            } else if (c.mode == Instrument.Mode.VALUE && "SPEED".equals(c.source)
                     && c.type == com.shanhaii.omiyadashpanels.telemetry.InstrumentChannelConfig.DataType.SPEED) {
                 if (needles[i] == null) needles[i] = new SpeedNeedle();
                 values[i] = needles[i].sample(tick,raw,c.smooth,dt);

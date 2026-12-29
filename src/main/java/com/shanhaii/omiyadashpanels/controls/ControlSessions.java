@@ -317,7 +317,7 @@ public final class ControlSessions {
                     && (state.cab == null || state.seatIndex == seatIndex(state.player))
                     && (state.cab == null ? SableDashpanelsAccess.isWithinInteractionRange(state.player, state.anchor)
                         : state.cab.seat.equals(state.crew() ? crewAnchor(state.player) : CabBindings.occupiedSeat(state.player))
-                        && CabBindings.get(state.level).at(state.cab.seat) == state.cab
+                        && CabBindings.get(state.level).at(state.cab.seat,state.cab.seatIndex) == state.cab
                         && sameBody(state, state.cab.seat))
                     && SableDashpanelsAccess.findBlockEntity(state.level, state.anchor) instanceof AbstractPanelBlockEntity panel
                     && !panel.isRemoved() && allowsPanel(state, panel)
@@ -487,7 +487,7 @@ public final class ControlSessions {
         if (seat == null) { SUPPRESSED_SEATS.remove(id); return false; }
         if (seat.equals(SUPPRESSED_SEATS.get(id)) || !player.isAlive() || player.isSpectator()) return false;
         SUPPRESSED_SEATS.remove(id);
-        var cab = CabBindings.get(player.serverLevel()).at(seat);
+        var cab = CabBindings.get(player.serverLevel()).at(seat,seatIndex(player));
         if (cab == null || cab.panels.isEmpty()) return false;
         ServerSubLevel body = bodyAt(player.serverLevel(), seat); if (body == null) return false;
 
@@ -508,7 +508,7 @@ public final class ControlSessions {
             if (crewSeat && state.seatIndex == mounts.getInt("ConductorSeat")) {
                 state.end = 2;
                 state.doorSides = mounts.contains("ConductorSides") ? mounts.getInt("ConductorSides") & 3 : 3;
-            } else if (!crewSeat) {
+            } else if (!crewSeat && cab.seatIndex==0) {
                 state.dualSeat = mounts.getInt("RearDriverSeat") > 0 && mounts.getInt("DriverSeat") > 0;
                 state.end = mounts.getInt("RearDriverSeat") == state.seatIndex ? -1 : 1;
             }

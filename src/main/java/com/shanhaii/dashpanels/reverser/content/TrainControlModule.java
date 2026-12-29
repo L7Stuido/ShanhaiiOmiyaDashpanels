@@ -23,6 +23,14 @@ import java.util.function.BiConsumer;
 
 /** Sink-only: the permanent switch input selects RX=0 and TX=1..15. */
 public final class TrainControlModule extends TransformableModule implements IMultiOutput, moth.boxxed.panels.api.module.io.IMultiInput, IModuleLuaObject, IHoverTooltip {
+    private static final String UNATTENDED_KEY = "allow_unattended";
+    private static final String UNATTENDED_CONFIGURED_KEY = "allow_unattended_configured";
+    private final moth.boxxed.panels.api.module.config.ModuleConfigValue.BooleanValue allowUnattendedConfig =
+            new moth.boxxed.panels.api.module.config.ModuleConfigValue.BooleanValue(UNATTENDED_KEY, true);
+    /** Kept for binary compatibility with older integrations that read this public field. */
+    @Deprecated
+    public boolean allowUnattended = true;
+    private boolean lastUnattendedPermission = true;
     private com.shanhaii.dashpanels.reverser.traction.TractionSettings traction = com.shanhaii.dashpanels.reverser.traction.TractionSettings.DEFAULT;
     // Live interlock feedback from the physical drive, recomputed on each server tick.
     public boolean directionInterlocked;
@@ -155,9 +163,31 @@ public final class TrainControlModule extends TransformableModule implements IMu
     public final moth.boxxed.panels.api.module.config.ModuleConfigValue.DoubleValue frontOffset=new moth.boxxed.panels.api.module.config.ModuleConfigValue.DoubleValue("front_offset",0,-Double.MAX_VALUE,Double.MAX_VALUE);
     public final moth.boxxed.panels.api.module.config.ModuleConfigValue.DoubleValue serviceDeceleration=new moth.boxxed.panels.api.module.config.ModuleConfigValue.DoubleValue("service_deceleration",.5,-Double.MAX_VALUE,Double.MAX_VALUE);
     @Override public void createConfig(moth.boxxed.panels.api.module.config.ModuleConfig.Builder builder) {
-        // Wrench configuration deliberately contains only the inherited transform.
-        // Business/vehicle settings are edited by TrainVehicleScreen and stored below.
         super.createConfig(builder);
+        builder.add(allowUnattendedConfig);
+    }
+    public boolean allowUnattended() {
+        boolean configured = allowUnattendedConfig.get();
+        if (configured != lastUnattendedPermission) {
+            lastUnattendedPermission = configured;
+            allowUnattended = configured;
+        } else if (allowUnattended != lastUnattendedPermission) {
+            // Keep legacy field writes coherent with the configurable permission.
+            lastUnattendedPermission = allowUnattended;
+            allowUnattendedConfig.set(lastUnattendedPermission);
+        }
+        return lastUnattendedPermission;
+    }
+    public void allowUnattended(boolean value) {
+        allowUnattendedConfig.set(value);
+        allowUnattended = value;
+        lastUnattendedPermission = value;
+    }
+    public static boolean loadUnattendedPermission(CompoundTag tag) {
+        if (!tag.contains(UNATTENDED_CONFIGURED_KEY)) return true;
+        if (!tag.contains(UNATTENDED_CONFIGURED_KEY, net.minecraft.nbt.Tag.TAG_BYTE)) return false;
+        if (!tag.getBoolean(UNATTENDED_CONFIGURED_KEY)) return true;
+        return tag.contains(UNATTENDED_KEY, net.minecraft.nbt.Tag.TAG_BYTE) && tag.getBoolean(UNATTENDED_KEY);
     }
     public record VehicleParameters(String trainNumber,String trainName,String driverName,String trainColor,
                                     String autoThrottle,String autoBrake,String autoReverser,String atsOutput,
@@ -194,7 +224,6 @@ public final class TrainControlModule extends TransformableModule implements IMu
         }
     }
     public boolean locomotive;
-    public boolean allowUnattended;
     public boolean rearActive;
     public boolean driverReleased;
     public final com.shanhaii.dashpanels.reverser.traction.VehicleAudio audio =
@@ -221,8 +250,7 @@ public final class TrainControlModule extends TransformableModule implements IMu
         var seat = com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.cab(this);
         if (seat == null) return driverName.get();
         for (var player : level.players()) {
-            if (player.isAlive() && !player.isSpectator() && seat.seat.equals(
-                    com.shanhaii.omiyadashpanels.cab.CabBindings.occupiedSeat(player)))
+            if (player.isAlive() && !player.isSpectator() && seat.occupiedBy(player))
                 return player.getGameProfile().getName();
         }
         return "";
@@ -315,7 +343,8 @@ public final class TrainControlModule extends TransformableModule implements IMu
         tag.put("physical_traction",traction.save());tag.putInt("traction_revision",tractionRevision);
         tag.put("vehicle_parameters",vehicleParameters().save());
         tag.putBoolean("locomotive",locomotive);
-        tag.putBoolean("allow_unattended",allowUnattended);
+        tag.putBoolean(UNATTENDED_KEY,allowUnattended());
+        tag.putBoolean(UNATTENDED_CONFIGURED_KEY,true);
         if (Double.isFinite(rearOffset)) tag.putDouble("rear_offset",rearOffset);
         if(separateNumber!=null){
             tag.putString("separate_train_number",separateNumber);
@@ -341,7 +370,7 @@ public final class TrainControlModule extends TransformableModule implements IMu
         traction=com.shanhaii.dashpanels.reverser.traction.TractionSettings.load(tag.getCompound("physical_traction"))
                 .withSteam("STEAM".equals(tag.getString("power_type")));
         locomotive = tag.getBoolean("locomotive");
-        allowUnattended = tag.getBoolean("allow_unattended");
+        allowUnattended(loadUnattendedPermission(tag));
         rearOffset = tag.contains("rear_offset",99) ? tag.getDouble("rear_offset") : Double.NaN;
         if (traction.steam()) steam.load(tag);
         tractionRevision=tag.getInt("traction_revision");

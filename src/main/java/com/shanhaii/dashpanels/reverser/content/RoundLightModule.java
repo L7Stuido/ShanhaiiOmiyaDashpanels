@@ -88,6 +88,7 @@ public final class RoundLightModule extends TransformableModule implements IOutp
 
     public DyeColor lightColor() { return lightColor.get(); }
 
+    public boolean powered() { return signal > 0; }
     public boolean rectangular() { return rectangle.get(); }
     public double lengthMeters() { return length.get(); }
     public double widthMeters() { return width.get(); }

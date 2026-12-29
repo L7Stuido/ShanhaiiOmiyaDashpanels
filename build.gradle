@@ -105,9 +105,10 @@ tasks.withType(JavaCompile).configureEach {
 }
 
 tasks.named('processResources') {
-    inputs.property('mod_version', mod_version)
+    def resolvedModVersion = project.version.toString()
+    inputs.property('mod_version', resolvedModVersion)
     filesMatching('META-INF/neoforge.mods.toml') {
-        expand(mod_version: mod_version)
+        expand([mod_version: resolvedModVersion])
     }
 }
 

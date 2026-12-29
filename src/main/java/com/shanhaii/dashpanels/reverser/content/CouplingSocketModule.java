@@ -67,6 +67,8 @@ public class CouplingSocketModule extends TransformableModule implements IModule
     private final java.util.UUID[] holders = new java.util.UUID[2];
     private final SocketColorValue coverColor = new SocketColorValue();
     private boolean coverOpen;
+    private long lastUseTick = Long.MIN_VALUE;
+    private java.util.UUID lastUser;
     private java.util.UUID socketId = java.util.UUID.randomUUID();
     private float renderAngle;
     private float lastRenderAngle;
@@ -99,21 +101,39 @@ public class CouplingSocketModule extends TransformableModule implements IModule
                 return InteractionResult.FAIL;
             CouplingPort port = pickPort(player);
             if (port == null) return InteractionResult.FAIL;
+            if (lastUseTick==level.getGameTime() && player.getUUID().equals(lastUser))
+                return InteractionResult.SUCCESS;
+            lastUser=player.getUUID();
+            lastUseTick=level.getGameTime();
             if (CouplingPlugItem.hasHeldPlug(player)) return CouplingPlugItem.insert(port, player)
                     ? InteractionResult.SUCCESS : InteractionResult.FAIL;
+            if (!player.getMainHandItem().isEmpty()) return InteractionResult.PASS;
             if (port.linkedEndpoint() != null) return CouplingPlugItem.take(port, player)
                     ? InteractionResult.SUCCESS : InteractionResult.FAIL;
-            if (port.holder() != null || dual) {
-                player.displayClientMessage(net.minecraft.network.chat.Component.literal(
-                        port.holder() != null ? "插头已被拿起" : "空插座 · 手持重联线右键接线"), true);
+            // Both interfaces share one cover. Check the other port and the authoritative
+            // reservations as well as the clicked face, even during a partial chunk reload.
+            if (coverOpen && inUse((net.minecraft.server.level.ServerLevel)level)) {
+                player.displayClientMessage(Component.literal("重联线已连接或插头被拿起，请先解除连接"), true);
                 return InteractionResult.SUCCESS;
             }
+            if (dual) jumperInitialized=true;
             coverOpen = !coverOpen;
             markChanged();
             level.playSound(null, getParentPos(), SoundEvents.TRIPWIRE_CLICK_ON, SoundSource.BLOCKS,
                     0.25F, coverOpen ? 1.15F : 0.85F);
         }
         return InteractionResult.SUCCESS;
+    }
+
+    private boolean inUse(net.minecraft.server.level.ServerLevel level) {
+        var links=CouplingNetworkSavedData.links(level);
+        for(var port:ports()) {
+            if(port.holder()!=null || port.linkedEndpoint()!=null) return true;
+            var endpoint=port.reference();
+            if(CouplingPlugItem.isReserved(level,endpoint) || links.stream().anyMatch(link->link.contains(endpoint)))
+                return true;
+        }
+        return false;
     }
 
     @Override
@@ -136,7 +156,7 @@ public class CouplingSocketModule extends TransformableModule implements IModule
         if (dual && !jumperInitialized && CouplingPanels.root(this) instanceof net.minecraft.server.level.ServerLevel server) {
             CouplingPanels.observe(parentBlockEntity);
             jumperInitialized = true;
-            if (linkedEndpoint == null && secondLink == null && holders[0] == null && holders[1] == null)
+            if (coverOpen && linkedEndpoint == null && secondLink == null && holders[0] == null && holders[1] == null)
                 CouplingNetworkSavedData.connect(server, port(0).reference(), port(1).reference());
             markChanged();
         }
@@ -187,7 +207,9 @@ public class CouplingSocketModule extends TransformableModule implements IModule
         if (tag.hasUUID("socket_b_id")) secondId = tag.getUUID("socket_b_id");
         secondLink = tag.contains("coupling_link_b") ? CouplingEndpointReference.load(tag.getCompound("coupling_link_b")) : null;
         for (int i = 0; i < portCount(); i++) holders[i] = tag.hasUUID("plug_holder_" + i) ? tag.getUUID("plug_holder_" + i) : null;
-        coverOpen = dual || tag.getBoolean("cover_open");
+        coverOpen = tag.contains("cover_open") ? tag.getBoolean("cover_open") : dual;
+        if (tag.contains("coupling_link") || secondLink!=null || holders[0]!=null || holders[1]!=null)
+            coverOpen=true;
         renderAngle = tag.contains("render_angle") ? tag.getFloat("render_angle") : coverOpen ? OPEN_ANGLE : 0.0F;
         lastRenderAngle = tag.contains("last_render_angle") ? tag.getFloat("last_render_angle") : renderAngle;
         linkedEndpoint = tag.contains("coupling_link")

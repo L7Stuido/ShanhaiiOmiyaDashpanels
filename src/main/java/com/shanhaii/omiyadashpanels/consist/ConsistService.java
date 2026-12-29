@@ -2,6 +2,7 @@ package com.shanhaii.omiyadashpanels.consist;
 
 import com.google.gson.*;
 import com.mojang.logging.LogUtils;
+import com.shanhaii.omiyadashpanels.audio.AudioServer;
 import com.shanhaii.dashpanels.reverser.ReverserAddon;
 import com.shanhaii.omiyadashpanels.operations.RailwayOperations;
 import dev.rew1nd.sableschematicapi.blueprint.SableBlueprintPlacer;
@@ -56,6 +57,26 @@ public final class ConsistService {
         return get(server).library.preview(id);
     }
 
+    /** Only an automatic server placement verified against its original car order can inherit a legacy cab. */
+    public static boolean permitsDesk(ServerLevel level, RailwayOperations.Run run, UUID body,
+                                      com.shanhaii.dashpanels.reverser.content.TrainControlModule desk) {
+        if (desk.allowUnattended()) return true;
+        return unattendedDenial(level,run,body,desk)==null;
+    }
+
+    public static String unattendedDenial(ServerLevel level, RailwayOperations.Run run, UUID body,
+                                          com.shanhaii.dashpanels.reverser.content.TrainControlModule desk) {
+        if(desk.allowUnattended())return null;
+        var plan = run.placement;
+        if (plan == null || !plan.generates() || !"auto".equals(plan.mode()) || run.instance == null
+                || run.placementBodies == null || body == null || !level.dimension().location().toString().equals(run.dimension))
+            return "无法核验本务总控来源。请从本服已发布车辆蓝图库放车，或安排司机入座";
+        int index=run.placementBodies.indexOf(body);
+        var library=get(level.getServer()).library;
+        if(library.permitsDesk(plan.catalogId(), run.placementBodies.size(),index, desk.getName()))return null;
+        return library.deskDenial(plan.catalogId(),run.placementBodies.size(),index,desk.getName());
+    }
+
     public static JsonArray points(MinecraftServer server) {
         return get(server).library.list("points");
     }
@@ -71,6 +92,7 @@ public final class ConsistService {
     public static void recordSingle(ServerPlayer player, String name, byte[] compressedNbt) {
         try {
             get(player.server).library.record(name, player.getGameProfile().getName(), compressedNbt);
+            AudioServer.register(player, compressedNbt);
         } catch (IOException | RuntimeException ex) {
             LOG.warn("Could not index placed blueprint {}", name, ex);
         }
@@ -125,6 +147,7 @@ public final class ConsistService {
                             throw new IllegalArgumentException("当前放车作业正在使用此版本");
                     }
                     String message=service.library.delete(id,request.get("version").getAsInt());
+                    AudioServer.deleted(player.server, id);
                     var reply=result("ready",message);
                     reply.add("catalog",catalog(player.server));
                     yield reply;
@@ -132,6 +155,7 @@ public final class ConsistService {
                 case "upload" -> {
                     if (!player.hasPermissions(2)) yield result("failed", "写入服务器车辆库需要 OP2 权限");
                     var item = service.library.upload(player.getGameProfile().getName(), request, files);
+                    AudioServer.committed(player.server, item);
                     var reply = result("ready", "已入库 · " + item.get("name").getAsString()
                             + " · v" + item.get("version").getAsInt());
                     reply.addProperty("catalogId", item.get("id").getAsString());
@@ -160,6 +184,37 @@ public final class ConsistService {
 
     public static JsonObject dispatch(ServerLevel level, String job, JsonObject request) {
         return dispatch(level, job, request, () -> false);
+    }
+
+    /** Follow only confirmed rollbacks. A ready or interrupted placement still owns its day. */
+    public static String retryJob(MinecraftServer server,String original,boolean resume) {
+        var service=get(server);
+        String job=original;
+        try {
+            for (int i=0;i<1024;i++) {
+                if (service.active.containsKey(job)) {
+                    if(resume)return job;
+                    throw new IllegalStateException("上次放车仍在收尾，请等回滚完成");
+                }
+                var old=service.library.job(job);
+                if(old==null) return job;
+                String state=old.get("state").getAsString();
+                if ("failed".equals(state)) {
+                    boolean clean=old.has("rolledBack")?old.get("rolledBack").getAsBoolean()
+                            : ConsistControls.string(old,"message","").endsWith(" · 已回滚")
+                            || old.has("placed") && old.getAsJsonArray("placed").isEmpty();
+                    if(!clean) throw new IllegalStateException("上次放车现场未确认清空，请核对作业 "+job);
+                    job=original+":retry:"+(i+1);
+                    continue;
+                }
+                if(resume && "ready".equals(state))return job;
+                throw new IllegalStateException("placing".equals(state) ? "上次落轨中断，请核对现场 "+job :
+                        "该运营日已有落轨记录，请核对留车、接续或终到记录");
+            }
+            throw new IllegalStateException("放车重试记录异常");
+        } catch(IOException ex) {
+            throw new IllegalStateException("无法核对放车记录",ex);
+        }
     }
 
     public static JsonObject dispatch(ServerLevel level, String job, JsonObject request, BooleanSupplier cancelled) {
@@ -262,11 +317,26 @@ public final class ConsistService {
 
     private static final String OSP = "jp.omiyalab.osp.api.ConsistHooks";
 
-    private static void release(ServerLevel level, List<UUID> bodies, JsonObject spec) throws Exception {
+    static void release(ServerLevel level, List<UUID> bodies, JsonObject spec) throws Exception {
         if (bodies.isEmpty()) return;
         ConsistControls.release(level, bodies, spec);
         Class.forName(OSP).getMethod("release", ServerLevel.class, List.class, String.class)
                 .invoke(null, level, bodies, spec.toString());
+    }
+
+    /** Called only from the server's completed-run queue. */
+    public static String retire(MinecraftServer server, RailwayOperations.Run run) {
+        if (!server.isSameThread()) return "需要服务端主线程";
+        for (var level : server.getAllLevels()) {
+            if (!level.dimension().location().toString().equals(run.dimension)) continue;
+            try {
+                return TerminalRemoval.retire(level,get(server).library,run);
+            } catch (Exception | LinkageError ex) {
+                LOG.warn("Terminal removal blocked for {}",run.id,ex);
+                return "移除受阻 · " + reason(ex);
+            }
+        }
+        return "等待原放车维度加载";
     }
 
     private JsonObject undo(ServerPlayer player) throws Exception {
@@ -355,6 +425,7 @@ public final class ConsistService {
             library.saveJob(id, status);
             guard.commit();
             finished = true;
+            AudioServer.committed(level.getServer(), draft.spec());
             if (owner != null) lastManual.put(owner, id);
             notifyOwner();
         }
@@ -420,6 +491,7 @@ public final class ConsistService {
                 LOG.error("Reservation cleanup {}", id, ex);
             }
             status.addProperty("state", "failed");
+            status.addProperty("rolledBack",cleaned);
             status.addProperty("message", message + (cleaned ? " · 已回滚" : " · 现场待核对 " + id));
             try {
                 library.saveJob(id, status);

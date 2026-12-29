@@ -8,6 +8,9 @@ import java.util.List;
 
 /** One visible face, excluding the fixed frame. The same painter is usable in a headless preview. */
 public final class SignPainter {
+    private static final String STATION_BOLD = "Source Han Sans CN Bold";
+    private static final int FONT_SIZE = 96;
+
     private record Fonts(Method screen, Method layout, Method choices) {
         static Fonts find() {
             try {
@@ -50,20 +53,36 @@ public final class SignPainter {
         return List.of("MS Gothic","BIZ UDPGothic","Dialog");
     }
 
-    private static TextLayout shape(Graphics2D g, String text, String fontName) {
+    private static TextLayout shape(Graphics2D g, String text, String fontName, boolean destination) {
         if (FONTS != null) {
             try {
-                Font font = (Font) FONTS.screen.invoke(null,fontName,96);
+                // ROP defaults to a Japanese screen font. Pick one face covering the entire
+                // destination before layout can substitute individual simplified Han glyphs.
+                Font font = (Font) FONTS.screen.invoke(null, destination ? STATION_BOLD : fontName, FONT_SIZE);
+                if (destination && (!STATION_BOLD.equalsIgnoreCase(font.getFontName(java.util.Locale.ENGLISH))
+                        || font.canDisplayUpTo(text) >= 0)) {
+                    return boldFallback(g, text);
+                }
                 var layout = (TextLayout) FONTS.layout.invoke(null,text,font);
                 if (layout != null) return layout;
             } catch (ReflectiveOperationException | LinkageError ignored) {}
         }
+        if (destination) return boldFallback(g, text);
         for (String family : List.of(fontName,"MS Gothic","BIZ UDPGothic","Microsoft YaHei","Dialog")) {
-            Font f = new Font(family,Font.PLAIN,96);
+            Font f = new Font(family,Font.PLAIN,FONT_SIZE);
             if (f.canDisplayUpTo(text)<0 && (family.equals("Dialog") || !f.getFamily().equals("Dialog")))
                 return new TextLayout(text,f,g.getFontRenderContext());
         }
-        return new TextLayout(text,new Font(Font.DIALOG,Font.PLAIN,96),g.getFontRenderContext());
+        return new TextLayout(text,new Font(Font.DIALOG,Font.PLAIN,FONT_SIZE),g.getFontRenderContext());
+    }
+
+    private static TextLayout boldFallback(Graphics2D g, String text) {
+        for (String family : List.of("Source Han Sans CN", "Microsoft YaHei", "Noto Sans CJK SC", "Yu Gothic")) {
+            Font font = new Font(family, Font.BOLD, FONT_SIZE);
+            if (!Font.DIALOG.equals(font.getFamily(java.util.Locale.ROOT)) && font.canDisplayUpTo(text) < 0)
+                return new TextLayout(text, font, g.getFontRenderContext());
+        }
+        return new TextLayout(text, new Font(Font.SANS_SERIF, Font.BOLD, FONT_SIZE), g.getFontRenderContext());
     }
 
     public static BufferedImage paint(SignLayout layout, SignStrip.Face face, int width, int height) {
@@ -83,10 +102,7 @@ public final class SignPainter {
                 int w = Math.max(1,(int)Math.round(width*r.width())), h = Math.max(1,(int)Math.round(height*r.height()));
                 Graphics2D box = (Graphics2D)g.create(x,y,w,h);
                 try {
-                    // Keep mixed Han/kana place names in one station-board fallback run.
-                    boolean stationFont = layout.role() == SignLayout.Role.DESTINATION && !field.latin()
-                            && value.codePoints().anyMatch(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.HAN);
-                    var text = shape(box,value,stationFont ? "" : field.font());
+                    var text = shape(box, value, field.font(), layout.role() == SignLayout.Role.DESTINATION);
                     var bounds = text.getBounds();
                     if (bounds.isEmpty()) continue;
                     double scale = Math.min(w/bounds.getWidth(), h/bounds.getHeight());

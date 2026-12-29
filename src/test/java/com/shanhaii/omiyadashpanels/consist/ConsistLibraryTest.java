@@ -16,6 +16,26 @@ import javax.imageio.ImageIO;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ConsistLibraryTest {
+    @Test void legacyDeskMayInheritConsentButExplicitDenialAndAmbiguityWin(){
+        var panel=new net.minecraft.nbt.CompoundTag();
+        var modules=new net.minecraft.nbt.ListTag();
+        panel.put("modules",modules);
+        for (String name : java.util.List.of("旧台","旧默认关","允许","禁止","重复","重复")) {
+            var desk=new net.minecraft.nbt.CompoundTag();
+            desk.putString("name",name);
+            desk.putString("type","reverser_addon:train_control");
+            if (name.equals("旧默认关")) desk.putBoolean("allow_unattended",false);
+            if (name.equals("允许") || name.equals("禁止")) {
+                desk.putBoolean("allow_unattended",name.equals("允许"));
+                desk.putBoolean("allow_unattended_configured",true);
+            }
+            modules.add(desk);
+        }
+        var result=ConsistLibrary.deskPermissions(java.util.List.of(panel));
+        assertEquals(java.util.Set.of("旧台","旧默认关","允许"),result.allowed());
+        assertEquals(java.util.Set.of("禁止"),result.denied());
+        assertEquals(java.util.Set.of("重复"),result.ambiguous());
+    }
     @Test void sideIsBoundToPublishedHashAndDirection(@TempDir Path dir) throws IOException {
         ConsistLibrary library = new ConsistLibrary(dir);
         byte[] bytes = {1, 2, 3};

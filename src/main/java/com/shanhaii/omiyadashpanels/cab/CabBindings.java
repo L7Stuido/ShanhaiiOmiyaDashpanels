@@ -33,6 +33,11 @@ public final class CabBindings extends SavedData {
     public static final class Cab {
         public final UUID id;
         public final BlockPos seat;
+        public int seatIndex;
+        public BlockPos master;
+        public boolean occupiedBy(ServerPlayer player) {
+            return seat.equals(occupiedSeat(player)) && (seatIndex==0 || seatIndex==occupiedIndex(player));
+        }
         public UUID body;
         public Direction forward;
         private Direction normal;
@@ -67,7 +72,12 @@ public final class CabBindings extends SavedData {
         public boolean canEditShared(ServerPlayer player) { return player.hasPermissions(2)||editors.contains(player.getUUID()); }
         public Cab(UUID id, BlockPos seat) { this.id = id; this.seat = seat.immutable(); }
     }
-    private final Map<BlockPos, Cab> cabs = new LinkedHashMap<>();
+    private record Seat(BlockPos pos,int index) {}
+    private final Map<Seat, Cab> cabs = new LinkedHashMap<>();
+    public static int occupiedIndex(ServerPlayer player) {
+        var seat=player.getVehicle();
+        return seat==null?0:seat.getPersistentData().getInt("OmiyaSeatIndex");
+    }
     private ServerLevel owner;
     private boolean reconciled;
     public static CabBindings get(ServerLevel level) {
@@ -112,7 +122,13 @@ public final class CabBindings extends SavedData {
         }
         return positions;
     }
-    public Cab at(BlockPos seat) { refreshBodies(); var cab = cabs.get(seat); return cab != null && matchesBody(cab) ? cab : null; }
+    public Cab at(BlockPos seat) { return at(seat,0); }
+    public Cab at(BlockPos seat,int index) {
+        refreshBodies();
+        var cab=cabs.get(new Seat(seat,index));
+        if(cab==null && index!=0) cab=cabs.get(new Seat(seat,0));
+        return cab!=null && matchesBody(cab)?cab:null;
+    }
     public void restore(Cab cab) {
         if (cab == null) return;
         if (owner != null) {
@@ -122,10 +138,10 @@ public final class CabBindings extends SavedData {
             if (body != null) cab.body = body;
         }
         Set<BlockPos> claimed = new HashSet<>();
-        cabs.values().stream().filter(other -> other != cab && !other.seat.equals(cab.seat) && sameStoredBody(cab, other))
+        cabs.values().stream().filter(other -> other != cab && (!other.seat.equals(cab.seat) || other.seatIndex!=cab.seatIndex) && sameStoredBody(cab, other))
                 .flatMap(other -> other.panels.stream()).map(Panel::pos).forEach(claimed::add);
         sanitize(cab, claimed);
-        cabs.put(cab.seat, cab); reconciled = true; setDirty();
+        cabs.put(new Seat(cab.seat,cab.seatIndex), cab); reconciled = true; setDirty();
     }
     /** Remove duplicate or cross-cab panel entries after a blueprint/world load. */
     private void reconcile() {
@@ -184,6 +200,7 @@ public final class CabBindings extends SavedData {
         if (SableCompanion.INSTANCE.getContaining(level, seat) != SableCompanion.INSTANCE.getContaining(level, panel)) return false;
         if (seat.distSqr(panel) > 64 * 64) return false;
         Cab cab = at(seat);
+        if (cab==null && cabs.keySet().stream().anyMatch(k->k.pos.equals(seat))) return false;
         if (cab == null) { cab = new Cab(UUID.randomUUID(), seat); restore(cab); }
         if (cab.panels.stream().anyMatch(p -> p.pos.equals(panel))) return true;
         // A panel belongs to one driving end. Allowing the same panel to be
@@ -203,7 +220,7 @@ public final class CabBindings extends SavedData {
         return changed;
     }
     public void remove(BlockPos pos) {
-        boolean changed = cabs.remove(pos) != null;
+        boolean changed = cabs.keySet().removeIf(key->key.pos.equals(pos));
         for (Cab cab : cabs.values()) changed |= cab.panels.removeIf(p -> p.pos.equals(pos));
         if (changed) setDirty();
     }
@@ -217,6 +234,8 @@ public final class CabBindings extends SavedData {
             boolean seatMoved = positions.contains(cab.seat);
             if (!seatMoved && cab.panels.stream().noneMatch(p -> positions.contains(p.pos))) continue;
             Cab next = new Cab(cab.id, seatMoved ? transform.apply(cab.seat) : cab.seat);
+            next.seatIndex=cab.seatIndex;
+            if(cab.master!=null) next.master=seatMoved?transform.apply(cab.master):cab.master;
             next.body = seatMoved ? bodyId(transform.getLevel(), next.seat) : cab.body;
             next.forward=cab.forward;
             if(seatMoved&&cab.forward!=null){var delta=transform.apply(cab.seat.relative(cab.forward)).subtract(transform.apply(cab.seat));
@@ -236,7 +255,7 @@ public final class CabBindings extends SavedData {
         }
         // Remove every old key before inserting any new one: target coordinates
         // can overlap another moved seat's old position in a translation/rotation.
-        for (Remap remap : remaps) source.cabs.remove(remap.original.seat);
+        for (Remap remap : remaps) source.cabs.remove(new Seat(remap.original.seat,remap.original.seatIndex));
         if (!remaps.isEmpty()) source.setDirty();
         for (Remap remap : remaps) remap.target.restore(remap.next);
     }
@@ -244,6 +263,8 @@ public final class CabBindings extends SavedData {
         ListTag list = new ListTag();
         for (Cab cab : cabs.values()) {
             CompoundTag n = new CompoundTag(); n.putUUID("id", cab.id); n.putLong("seat", cab.seat.asLong());
+            if(cab.seatIndex>0)n.putInt("seatIndex",cab.seatIndex);
+            if(cab.master!=null)n.putLong("master",cab.master.asLong());
             if (cab.body != null) n.putUUID("body", cab.body);
             if(cab.forward!=null)n.putString("forward",cab.savedDirection().getName());
             ListTag panels = new ListTag(); for (Panel p : cab.panels) {
@@ -277,6 +298,8 @@ public final class CabBindings extends SavedData {
         for (Tag value : tag.getList("cabs", Tag.TAG_COMPOUND)) {
             CompoundTag n = (CompoundTag) value; if (!n.hasUUID("id")) continue;
             Cab cab = new Cab(n.getUUID("id"), BlockPos.of(n.getLong("seat")));
+            cab.seatIndex=n.getInt("seatIndex");
+            if(n.contains("master",Tag.TAG_LONG))cab.master=BlockPos.of(n.getLong("master"));
             if (n.hasUUID("body")) cab.body = n.getUUID("body");
             cab.forward=Direction.byName(n.getString("forward"));
             for (Tag v : n.getList("panels", Tag.TAG_COMPOUND)) {
@@ -287,7 +310,7 @@ public final class CabBindings extends SavedData {
             var personal=n.getCompound("personal");for(String id:personal.getAllKeys())try{cab.personalLayouts.put(UUID.fromString(id),loadLayout(personal.getCompound(id)));}catch(IllegalArgumentException ignored){}
             var dismissed=n.getCompound("dismissed");for(String id:dismissed.getAllKeys())try{var keys=new HashSet<String>();for(Tag k:dismissed.getList(id,Tag.TAG_STRING))if(k.getAsString().length()<=180&&keys.size()<MAX_WIDGETS)keys.add(k.getAsString());cab.dismissedWidgets.put(UUID.fromString(id),keys);}catch(IllegalArgumentException ignored){}
             for(Tag id:n.getList("editors",Tag.TAG_STRING))try{cab.editors.add(UUID.fromString(id.getAsString()));}catch(IllegalArgumentException ignored){}
-            cab.layoutRevision=n.getLong("layout_revision");result.cabs.put(cab.seat, cab);
+            cab.layoutRevision=n.getLong("layout_revision");result.cabs.put(new Seat(cab.seat,cab.seatIndex), cab);
         }
         return result;
     }

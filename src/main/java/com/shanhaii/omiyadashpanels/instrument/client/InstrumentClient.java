@@ -2,6 +2,7 @@ package com.shanhaii.omiyadashpanels.instrument.client;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.shanhaii.omiyadashpanels.instrument.*;
+import com.shanhaii.omiyadashpanels.api.VehicleWiperAccess;
 import com.shanhaii.omiyadashpanels.controls.ControlPackets;
 import dev.ryanhcode.sable.Sable;
 import com.shanhaii.omiyadashpanels.instrument.WorkshopNetwork.*;
@@ -82,11 +83,17 @@ public final class InstrumentClient {
     }
 
     public static void register(IEventBus bus) {
+        NeoForge.EVENT_BUS.addListener((RenderFrameEvent.Pre e) -> {
+            var mc=Minecraft.getInstance();
+            VehicleWiperAccess.beginFrame(mc.level,mc.getTimer().getGameTimeDeltaPartialTick(false),
+                    System.nanoTime(),mc.isPaused());
+        });
         ControlPackets.clientResourcesHandler = InstrumentClient::prepareCab;
         bus.addListener(InstrumentMaterials::register);
         bus.addListener((RegisterClientReloadListenersEvent e) -> e.registerReloadListener(
                 (net.minecraft.server.packs.resources.ResourceManagerReloadListener) manager -> Minecraft.getInstance().execute(InstrumentClient::clearModels)));
         NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut e) -> {
+            VehicleWiperAccess.beginFrame(null,0,0,true);
             clearModels();
             cab = null;
             server.clear();
@@ -230,7 +237,16 @@ public final class InstrumentClient {
                 }
             }
         }
-        view.sample(state.definition, model(state.hash), time, i -> state.value(module, i), brightness);
+        view.sample(state.definition, model(state.hash), time, i -> {
+            var channel=state.definition.channels.get(i);
+            if (state.definition.template.receiver() && WiperMotion.channel(channel.source)
+                    && module.parentBlockEntity!=null) {
+                boolean rear=VehicleWiperAccess.reverse(module.parentBlockEntity,channel.source);
+                var motor=VehicleWiperAccess.sample(module.parentBlockEntity,rear,partial);
+                if (motor!=null) return motor[1];
+            }
+            return state.value(module,i);
+        }, brightness);
         return view;
     }
     public static void hud(net.minecraft.client.gui.GuiGraphics graphics,

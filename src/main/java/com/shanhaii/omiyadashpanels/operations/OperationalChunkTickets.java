@@ -130,6 +130,7 @@ public final class OperationalChunkTickets {
         ACTIVE.clear();ACTIVE.putAll(desired);
     }
     public static boolean shouldRetain(RailwayOperations.Run run){
+        if ("PENDING".equals(run.removalState) && !run.loadingChunks.isEmpty()) return true;
         if(run.controller==null||run.loadingChunks.isEmpty())return false;
         boolean stopped=run.lastObserved>=0&&run.lastSpeed<.05;
         boolean endsSafe=run.operationStage.isEmpty()||run.endsSecured;

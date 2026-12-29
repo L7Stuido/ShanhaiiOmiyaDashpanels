@@ -20,6 +20,7 @@ final class ConsistLibrary {
     private final Path root;
     private JsonObject index;
     private final Map<String, JsonObject> legacyGeometry = new HashMap<>();
+    private final Map<String, DeskPermissions> unattendedDesks = new HashMap<>();
     private static final int MAX_CARS = 64;
     private static final int MAX_SIDE = 128 * 1024;
     private static final List<String> CONNECTIONS = List.of("mu", "bp", "inside", "outside");
@@ -112,6 +113,63 @@ final class ConsistLibrary {
         return Files.readAllBytes(file);
     }
 
+    // Old modules always wrote allow_unattended=false because the field defaulted to false.
+    // A configured marker distinguishes a new explicit denial from that legacy default.
+    record DeskPermissions(Set<String> allowed, Set<String> denied, Set<String> ambiguous) {}
+    static DeskPermissions deskPermissions(Iterable<net.minecraft.nbt.CompoundTag> panels) {
+        var desks = new HashMap<String,List<net.minecraft.nbt.CompoundTag>>();
+        for (var panel : panels) {
+            var modules = panel.getList("modules", net.minecraft.nbt.Tag.TAG_COMPOUND);
+            for (int i = 0; i < modules.size(); i++) {
+                var desk = modules.getCompound(i);
+                if (!"reverser_addon:train_control".equals(desk.getString("type"))) continue;
+                String name = desk.getString("name");
+                if (!name.isBlank()) desks.computeIfAbsent(name,key->new ArrayList<>()).add(desk);
+            }
+        }
+        var allowed=new HashSet<String>();
+        var denied=new HashSet<String>();
+        var ambiguous=new HashSet<String>();
+        desks.forEach((name,entries)->{
+            if(entries.size()!=1){ambiguous.add(name);return;}
+            var desk=entries.getFirst();
+            if(com.shanhaii.dashpanels.reverser.content.TrainControlModule.loadUnattendedPermission(desk))allowed.add(name);
+            else denied.add(name);
+        });
+        return new DeskPermissions(Set.copyOf(allowed),Set.copyOf(denied),Set.copyOf(ambiguous));
+    }
+
+    private static DeskPermissions deskPermissions(SableBlueprint blueprint) {
+        return deskPermissions(blueprint.subLevels().stream().flatMap(body -> body.blockEntities().stream()).toList());
+    }
+
+    private DeskPermissions permissions(String id, int count, int indexInTrain) {
+        var stock = index.getAsJsonObject("entries").getAsJsonObject(id);
+        if (stock == null || indexInTrain < 0 || indexInTrain >= count) return new DeskPermissions(Set.of(),Set.of(),Set.of());
+        var cars = stock.getAsJsonArray("cars");
+        if (cars == null || cars.size() != count) return new DeskPermissions(Set.of(),Set.of(),Set.of());
+        String hash = text(cars.get(indexInTrain).getAsJsonObject(), "id", "");
+        return unattendedDesks.computeIfAbsent(hash, key -> {
+            try {
+                return deskPermissions(decode(read(key)));
+            } catch (IOException | RuntimeException e) {
+                com.mojang.logging.LogUtils.getLogger().warn("Cannot verify cab permission for {}", key, e);
+                return new DeskPermissions(Set.of(),Set.of(),Set.of());
+            }
+        });
+    }
+
+    boolean permitsDesk(String id, int count, int indexInTrain, String name) {
+        return permissions(id,count,indexInTrain).allowed().contains(name);
+    }
+
+    String deskDenial(String id,int count,int indexInTrain,String name) {
+        var permissions=permissions(id,count,indexInTrain);
+        if(permissions.denied().contains(name))return "原蓝图明确关闭了无人值守许可。请用扳手打开本务总控模块设置中的“允许无人值守自动驾驶”，重新发布蓝图版本，或安排司机入座";
+        if(permissions.ambiguous().contains(name))return "原蓝图中本务总控名称重复，无法安全核验无人值守许可。请在列车控制器配置页为本务总控设置唯一名称后重新发布蓝图版本";
+        return "无法在服务器蓝图库原始蓝图中唯一核验该总控许可。请重新导入并发布包含本务总控的正确蓝图版本，或安排司机入座";
+    }
+
     JsonObject preview(String id) throws IOException {
         var entries = index.getAsJsonObject("entries");
         if (!entries.has(id)) throw new IllegalArgumentException("请选择服务器车辆库中的版本");
@@ -172,6 +230,7 @@ final class ConsistLibrary {
         String message="已删除 "+item.get("name").getAsString()+" · v"+version;
         if (single) {
             legacyGeometry.remove(id);
+            unattendedDesks.remove(id);
             try {
                 Files.deleteIfExists(objectPath(id));
                 for (String suffix:List.of("-a.png","-b.png")) Files.deleteIfExists(root.resolve("sides").resolve(id+suffix));
@@ -356,7 +415,10 @@ final class ConsistLibrary {
                 if (bytesUsed > VehiclePack.MAX_TOTAL) throw new IOException("编组资源过大");
                 bp = decode(bytes);
                 decoded.put(hash, bp);
-                if (scheduled) verified.put(hash, bytes);
+                if (scheduled) {
+                    verified.put(hash, bytes);
+                    unattendedDesks.put(hash, deskPermissions(bp));
+                }
                 if (!exists(hash)) files.put(hash, bytes);
             }
             JsonObject meta = entries.getAsJsonObject(hash);

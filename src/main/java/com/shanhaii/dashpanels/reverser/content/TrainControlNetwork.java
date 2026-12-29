@@ -796,6 +796,8 @@ public final class TrainControlNetwork {
         Map<String, List<Module>> result = new LinkedHashMap<>();
         for (Module module : modules) {
             if (excluded.contains(module) || !CouplingControls.supported(module)) continue;
+            if (module instanceof Instruments.Control control
+                    && com.shanhaii.omiyadashpanels.instrument.WiperMotion.selected(control.instrument())>=0) continue;
             for (String key : matchKeys(module)) result.computeIfAbsent(key, ignored -> new ArrayList<>()).add(module);
         }
         return result;

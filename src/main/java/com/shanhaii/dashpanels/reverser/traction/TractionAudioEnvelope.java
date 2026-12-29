@@ -6,6 +6,10 @@ public final class TractionAudioEnvelope {
     private double filteredLoad;
     public static double freshness(double ageSeconds){return Math.clamp((2-ageSeconds)/1.25,0,1);}
     public TractionAudioModel.Frame step(int profile,double speed,double load,double brake,double request,double ageSeconds,double dt){
+        return step(profile, speed, load, brake, request, ageSeconds, dt, true);
+    }
+    public TractionAudioModel.Frame step(int profile, double speed, double load, double brake, double request,
+                                         double ageSeconds, double dt, boolean engineRunning) {
         double demand=request>0&&Double.isFinite(load)?Math.clamp(load,0,1):0;
         // A released throttle is an explicit power cut.  Clear the inverter
         // envelope immediately so a stale high-load packet cannot leave motor
@@ -18,8 +22,10 @@ public final class TractionAudioEnvelope {
             var layer=target.layer(i);boolean power=i==1||i==2;
             pitches[i]=follow(pitches[i],layer.pitch(),i==1?.1:.25,dt);
             // Suppress fast regulator/load chatter, but release promptly on an intentional power cut.
-            double tau=power?(request>0?.35:.12):.4;
-            gains[i]=follow(gains[i],layer.gain()*fresh,tau,dt);
+            boolean diesel = profile == 4 && i == 1;
+            double tau=diesel ? .35 : power?(request>0?.35:.12):.4;
+            double gain = diesel && !engineRunning ? 0 : layer.gain() * fresh;
+            gains[i]=follow(gains[i],gain,tau,dt);
         }
         return new TractionAudioModel.Frame(layer(0),layer(1),layer(2),layer(3));
     }

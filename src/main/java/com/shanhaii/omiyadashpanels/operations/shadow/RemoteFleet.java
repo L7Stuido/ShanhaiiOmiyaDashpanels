@@ -6,6 +6,7 @@ import com.shanhaii.dashpanels.reverser.traction.SimurailTractionBackend;
 import jp.omiyalab.omiyasignals.compat.PhysicalSignalSample;
 import com.shanhaii.dashpanels.reverser.traction.TrainDynamicsSampler;
 import com.shanhaii.omiyadashpanels.consist.PlacementGuard;
+import com.shanhaii.omiyadashpanels.consist.ConsistService;
 import com.shanhaii.omiyadashpanels.consist.PlacementWorld;
 import com.shanhaii.omiyadashpanels.crew.CrewService;
 import com.shanhaii.omiyadashpanels.operations.RailPosition;
@@ -202,7 +203,8 @@ public final class RemoteFleet extends SavedData {
             try {
                 var container = SubLevelContainer.getContainer(level);
                 if (!(container.getSubLevel(position.vehicle()) instanceof ServerSubLevel lead)
-                        || !desk.automatic() || !desk.allowUnattended || desk.emergency()) return;
+                        || !desk.automatic() || desk.emergency() || run.placement != null && !run.placement.unattended()
+                        || !ConsistService.permitsDesk(level,run,position.vehicle(),desk)) return;
                 var power = SimurailTractionBackend.remotePower(level, desk, lead);
                 if (power == null) return;
                 fleet.enter(level, run, position, train, waypoints, limit, power.start(), power.powerPerTonne(), brake);

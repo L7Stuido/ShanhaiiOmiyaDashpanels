@@ -2,6 +2,7 @@ package com.shanhaii.dashpanels.reverser.traction;
 
 import com.shanhaii.dashpanels.reverser.ReverserAddon;
 import com.shanhaii.dashpanels.reverser.content.*;
+import com.shanhaii.omiyadashpanels.api.VehicleAudioAccess;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -15,8 +16,9 @@ public final class TractionPackets {
     public static Consumer<Data> clientSettings=p->{};
     public static Consumer<Sound> clientSound=p->{};
     public static void register(RegisterPayloadHandlersEvent e){var r=e.registrar("traction_13");
-        r.playToClient(com.shanhaii.omiyadashpanels.api.VehicleAudioAccess.State.TYPE,
-                com.shanhaii.omiyadashpanels.api.VehicleAudioAccess.State.CODEC,
+        r.playToClient(VehicleAudioAccess.State.TYPE, VehicleAudioAccess.State.CODEC,
+                (p,c)->c.enqueueWork(()->p.accept(c.player().level())));
+        e.registrar("vehicle_audio_air_1").optional().playToClient(VehicleAudioAccess.AirState.TYPE, VehicleAudioAccess.AirState.CODEC,
                 (p,c)->c.enqueueWork(()->p.accept(c.player().level())));
         r.playToClient(com.shanhaii.omiyadashpanels.api.DriveSnapshot.TYPE,
                 com.shanhaii.omiyadashpanels.api.DriveSnapshot.CODEC,

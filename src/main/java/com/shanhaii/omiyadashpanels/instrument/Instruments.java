@@ -171,6 +171,11 @@ public final class Instruments {
             if (d.spring || d.template == Template.BUTTON) data.pulse = d.pulseTicks;
             if (parentBlockEntity == null) return;
             var level = parentBlockEntity.getLevel();
+            int mode=WiperMotion.selected(data);
+            if (mode>=0 && level!=null && !level.isClientSide) {
+                data.wiper=data.wiper.select(mode,level.getGameTime());
+                com.shanhaii.omiyadashpanels.api.VehicleWiperAccess.observe(this);
+            }
             if (level != null && !d.sound.isBlank())
                 BuiltInRegistries.SOUND_EVENT.getOptional(ResourceLocation.parse(d.sound)).ifPresent(sound ->
                         level.playSound(null, getParentPos(), sound, SoundSource.BLOCKS, .5f, 1));
@@ -189,6 +194,26 @@ public final class Instruments {
             if (parentBlockEntity != null) publish();
         }
         @Override public void tick(Level level, BlockPos pos, BlockState state) {
+            int mode=WiperMotion.selected(data);
+            if (mode>=0) {
+                if (level.isClientSide) {
+                    com.shanhaii.omiyadashpanels.api.VehicleWiperAccess.observe(this);
+                    return;
+                }
+                long now=level.getGameTime();
+                if (mode!=data.wiper.mode() || data.wiper.anchor()>now) {
+                    if (data.wiper.anchor()>now) data.wiper=WiperMotion.PARKED;
+                    data.wiper=data.wiper.select(mode,now);
+                    publish();
+                }
+                if (data.wiper.finished(now)) {
+                    data.values[0]=0;
+                    data.wiper=WiperMotion.PARKED;
+                    publish();
+                }
+                com.shanhaii.omiyadashpanels.api.VehicleWiperAccess.observe(this);
+                return;
+            }
             if (level.isClientSide || data.pulse == 0) return;
             if (data.pulse == 1) releasePulse();
             else data.pulse--;

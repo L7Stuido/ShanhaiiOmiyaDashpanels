@@ -189,6 +189,8 @@ public final class PanelBlueprintCompat implements SableBlueprintEvent, SableBlu
             var seat = session.blockRef(cab.seat).orElse(null);
             if (seat == null || !selected.contains(seat)) continue;
             CompoundTag n = new CompoundTag(); n.put("seat", writeRef(seat)); n.putUUID("id", cab.id);
+            if(cab.seatIndex>0)n.putInt("seatIndex",cab.seatIndex);
+            if(cab.master!=null)session.blockRef(cab.master).filter(selected::contains).ifPresent(ref->n.put("master",writeRef(ref)));
             if(cab.forward!=null)n.putString("forward",cab.forward.getName());
             ListTag targets = new ListTag();
             for (var panel : cab.panels) {
@@ -270,6 +272,8 @@ public final class PanelBlueprintCompat implements SableBlueprintEvent, SableBlu
                 failed++; continue;
             }
             var cab = new CabBindings.Cab(session.allocateMappedUuid(n.getUUID("id")), seat);
+            cab.seatIndex=n.getInt("seatIndex");
+            if(n.contains("master",Tag.TAG_COMPOUND))cab.master=session.mapBlock(readRef(n.getCompound("master")));
             cab.forward=net.minecraft.core.Direction.byName(n.getString("forward"));
             Map<String, String> widgetPrefixes = new HashMap<>();
             Map<String, AbstractPanelBlockEntity> widgetPanels = new HashMap<>();

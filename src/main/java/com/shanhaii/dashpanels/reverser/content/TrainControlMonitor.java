@@ -55,7 +55,7 @@ public final class TrainControlMonitor {
             else if(packet.calibrate()){
                 applied=com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.calibrate(player,c);
                 result=applied?"已将当前朝向设为驾驶座位前方":"校准失败：请先唯一绑定座椅，并平视车头方向";
-                if(applied)com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.saveSharedConfiguration(c,canonical.traction(),canonical.vehicleParameters());
+                if(applied)com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.saveSharedConfiguration(c,canonical.traction(),c.vehicleParameters());
             }else if(packet.parameters().moduleName().isBlank())result="总控元件名称不能为空";
             else if(!packet.parameters().moduleName().equals(c.getName())&&c.parentBlockEntity.getModule(packet.parameters().moduleName())!=null)result="本面板已有同名元件";
             else{
@@ -74,7 +74,7 @@ public final class TrainControlMonitor {
         String match=active!=null ? (active.controller==null?"已匹配，待接管":"已接管")+" · "+active.trainNumber+" · "+active.route.name()+(active.route.untimed()?" · 无时刻":active.pathOnly?" · 通达测试":"")
                 : vehicle!=null && schedule.hasScheduledMatch(identity.number(),vehicle.getUniqueId())?"已匹配待发班次 · "+identity.number()
                 : identity.number().isBlank()?"未匹配 · 尚未识别车次":"未匹配 · "+identity.number()+" 没有唯一可接管的班次";
-        var responseParameters=canonical.vehicleParameters().withModuleName(c.getName());
+        var responseParameters=c.vehicleParameters();
         PacketDistributor.sendToPlayer(player,new com.shanhaii.dashpanels.reverser.traction.TractionPackets.Data(session.token,canonical.tractionRevision(),editable,applied,canonical.traction(),responseParameters,com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.status(c),result,com.shanhaii.dashpanels.reverser.traction.PhysicalTraction.handles(c),pressure==null?"尚未组装为 Sable 物理体":pressure.summary(),pressure==null?java.util.List.of():pressure.devices(),cab==null?"":c.currentDriver().isBlank()?"—":c.currentDriver(),limit(identity.number(),128),limit(identity.name(),128),limit(identity.color(),128),limit(match,256)));
     }
     public static void clear() { SESSIONS.clear(); }
@@ -145,8 +145,8 @@ public final class TrainControlMonitor {
                 forward, tick));
     }
     public static void sendCabDynamics(ServerPlayer player, CabBindings.Cab cab, ServerLevel level) {
-        if (cab == null || cab.body == null || CabBindings.get(level).at(cab.seat) != cab
-                || !cab.seat.equals(CabBindings.occupiedSeat(player))) return;
+        if (cab == null || cab.body == null || CabBindings.get(level).at(cab.seat,cab.seatIndex) != cab
+                || !cab.occupiedBy(player)) return;
         PacketDistributor.sendToPlayer(player, com.shanhaii.dashpanels.reverser.traction.TrainDynamicsSampler.sample(
                 cab.id, level, cab.body, cab.seat, cab.forward, level.getGameTime()));
     }

@@ -83,6 +83,9 @@ public final class RailwayOperations extends SavedData {
         public String placementJob;
         /** Body identities in original placement order, independent of the active cab and MU topology. */
         public List<UUID> placementBodies;
+        public List<UUID> placementParts;
+        public String removalState, removalMessage;
+        transient int removalChecks;
         public boolean departureAirPending;
         public UUID instance, previousRun, successor, completedController;
         public Set<Long> berthChunks;
@@ -170,8 +173,11 @@ public final class RailwayOperations extends SavedData {
     private final Map<UUID, Service> services = new LinkedHashMap<>();
     private final Map<UUID, Run> runs = new LinkedHashMap<>();
     private final Map<UUID, Long> dispatched = new HashMap<>();
+    private transient MinecraftServer runtime;
     public static RailwayOperations get(MinecraftServer server) {
-        return server.overworld().getDataStorage().computeIfAbsent(new Factory<>(RailwayOperations::new, RailwayOperations::load), "reverser_addon_operations");
+        var ops=server.overworld().getDataStorage().computeIfAbsent(new Factory<>(RailwayOperations::new, RailwayOperations::load), "reverser_addon_operations");
+        ops.runtime=server;
+        return ops;
     }
     /** Existing module UUIDs survive assembly; blueprint copies receive new UUIDs and cannot claim these runs. */
     public static void remapAssembly(dev.ryanhcode.sable.api.SubLevelAssemblyHelper.AssemblyTransform transform,Iterable<net.minecraft.core.BlockPos> moved){
@@ -255,6 +261,8 @@ public final class RailwayOperations extends SavedData {
         if (tick != lastPlacementTick) {
             lastPlacementTick = tick;
             advancePlacements(run -> TimetablePlacement.dispatch(world.getServer(), run));
+            if (tick % 5 == 0) advanceRemovals(run ->
+                    com.shanhaii.omiyadashpanels.consist.ConsistService.retire(world.getServer(),run));
         }
     }
 
@@ -524,6 +532,11 @@ public final class RailwayOperations extends SavedData {
                         if (bind(run, UUID.fromString(reply.get("instance").getAsString()),vehicle,
                                 UUID.fromString(reply.get("controller").getAsString()),run.placement.dimension())) {
                             run.placementBodies=bodies;
+                            if (run.placement.removeOnComplete() && reply.has("placed")) {
+                                run.placementParts=new ArrayList<>();
+                                for (var part:reply.getAsJsonArray("placed"))
+                                    run.placementParts.add(UUID.fromString(part.getAsString()));
+                            }
                             run.departureAirPending="auto".equals(run.placement.mode());
                         }
                     }
@@ -568,12 +581,17 @@ public final class RailwayOperations extends SavedData {
             run.reason="等待上班终到交车";
             return;
         }
+        if ("REMOVED".equals(previous.removalState)) {
+            failPlacement(run,"上一班列车已进入移除流程，无法接续");
+            return;
+        }
         if (previous.successor!=null || previous.vehicle==null || previous.completedController==null) {
             failPlacement(run, "上一班已交车或缺少本务身份，请核对运行记录");
             return;
         }
         if (bind(run, previous.instance, previous.vehicle, previous.completedController, previous.dimension)) {
             previous.successor=run.id;
+            if (previous.removalState!=null) removal(previous,"TRANSFERRED","已接续至下一班，保留列车");
             run.previousRun=previous.id;
             run.placementBodies=previous.placementBodies;
             if(previous.berthChunks!=null){
@@ -671,15 +689,73 @@ public final class RailwayOperations extends SavedData {
         if("COMPLETE".equals(run.state)){
             run.ignoreMissingSignal=false;
             run.completedController=run.controller;
+            if (eligible(run)) removal(run,"PENDING","等待全列停稳并核验放车清单");
             if (!run.loadingChunks.isEmpty() && services.values().stream().anyMatch(s ->
                     s.placement!=null && run.service.equals(s.placement.previousService())))
                 run.berthChunks=Set.copyOf(run.loadingChunks);
             run.controller=null;
-            run.loadingChunks.clear();
+            if (!"PENDING".equals(run.removalState)) run.loadingChunks.clear();
             run.automaticDirection=0;
         }
         setDirty();return true;
     }
+    static boolean eligible(Run run) {
+        if (run.placement==null || !run.placement.generates() || !run.placement.removeOnComplete()
+                || !"COMPLETE".equals(run.state) || run.paused || run.placementFailed || run.pendingPlacement
+                || run.step!=run.route.steps.size()-1 || run.actual.isEmpty()) return false;
+        var action=run.route.steps.get(run.step).action;
+        return (action==Action.TERMINATE || action==Action.LOOP && run.maxCycles>0 && run.cycle+1>=run.maxCycles)
+                && run.actual.getLast().id.equals(run.actionId());
+    }
+
+    private void removal(Run run,String status,String message) {
+        run.removalState=status;
+        run.removalMessage=message;
+        if (!"PENDING".equals(status)) {
+            if ("BLOCKED".equals(status) && !run.loadingChunks.isEmpty()) run.berthChunks=Set.copyOf(run.loadingChunks);
+            run.loadingChunks.clear();
+        }
+        if ("REMOVED".equals(status)) run.berthChunks=null;
+        setDirty();
+    }
+
+    private boolean taken(Run run) {
+        if (run.successor!=null) return true;
+        if (run.placementBodies==null) return false;
+        for (var other:runs.values()) {
+            if(other==run) continue;
+            if (run.instance!=null && run.instance.equals(other.instance) || run.id.equals(other.previousRun)) return true;
+            if ("CANCELLED".equals(other.state) || "COMPLETE".equals(other.state)) continue;
+            for (UUID id:run.placementBodies)
+                if (id.equals(other.vehicle) || id.equals(other.requiredVehicle) || id.equals(other.numberVehicle)
+                        || other.placementBodies!=null && other.placementBodies.contains(id)) return true;
+        }
+        return false;
+    }
+
+    void advanceRemovals(java.util.function.Function<Run,String> remove) {
+        for (Run run:runs.values()) {
+            if (!"PENDING".equals(run.removalState) || !eligible(run)) continue;
+            if (taken(run)) {
+                removal(run,"TRANSFERRED","车辆已由其他运行接管，保留列车");
+                continue;
+            }
+            if (services.values().stream().anyMatch(s -> s.placement!=null && run.service.equals(s.placement.previousService()))
+                    || runs.values().stream().anyMatch(r -> r.pendingPlacement && !"CANCELLED".equals(r.state)
+                    && r.placement!=null && run.service.equals(r.placement.previousService()))) {
+                removal(run,"BLOCKED","存在接续排班，优先留车交接");
+                continue;
+            }
+            // Give chunk tickets time to load and the train time to settle after the timetable stop.
+            if (++run.removalChecks<3) continue;
+            String problem=remove.apply(run);
+            if (problem==null) removal(run,"REMOVED","本班列车已移除，保留库模板和运行记录");
+            else if (!problem.startsWith("等待") || run.removalChecks>=40)
+                removal(run,"BLOCKED",problem);
+            else run.removalMessage=problem;
+        }
+    }
+
     public Run departNow(UUID serviceId) {
         var service=services.get(serviceId);
         if(service==null)throw new IllegalArgumentException("班次不存在");
@@ -699,9 +775,17 @@ public final class RailwayOperations extends SavedData {
         long day=(long)seconds/86400;
         boolean scheduled=service.departureSecond>=0 && day>=service.effectiveDay && day<=service.finalDay
                 && (service.daily || day==service.effectiveDay) && (service.operatingDays & (1<<Math.floorMod(day,7)))!=0;
-        if(scheduled && !service.existing() && dispatched.getOrDefault(service.id,-1L)>=day)
-            throw new IllegalArgumentException("该运营日已执行过本班次，请核对留车或接续班次");
         prepare(run,service,scheduled?day+":0":day+":"+run.id);
+        if (scheduled && !service.existing()) {
+            for (var prior:runs.values()) {
+                if(!service.id.equals(prior.service) || Math.floorDiv(prior.departure,86400)!=day)continue;
+                if(prior.instance!=null || prior.vehicle!=null || prior.previousRun!=null || prior.successor!=null
+                        || !prior.actual.isEmpty() || "COMPLETE".equals(prior.state))
+                    throw new IllegalArgumentException("该运营日已落车、接续或完成，请查看运行记录");
+            }
+            if(runtime!=null && service.placement.generates())
+                run.placementJob=com.shanhaii.omiyadashpanels.consist.ConsistService.retryJob(runtime,run.placementJob,false);
+        }
         if(day>=service.effectiveDay && day<=service.finalDay && (service.daily || day==service.effectiveDay)
                 && (service.operatingDays & (1<<Math.floorMod(day,7)))!=0)
             dispatched.merge(service.id,day,Math::max);
@@ -714,11 +798,41 @@ public final class RailwayOperations extends SavedData {
                 && jp.omiyalab.omiyasignals.SignalRuntimeAccess.provider().diagnose(sample).missingSignalBypassAvailable())return true;
         run.ignoreMissingSignal=false;run.bypassEdge="";setDirty();return false;
     }
+    private void retryPreparation(Run r) {
+        if (runtime!=null && r.placement.generates()) {
+            String key=r.placementJob.split(":retry:",2)[0];
+            r.placementJob=com.shanhaii.omiyadashpanels.consist.ConsistService.retryJob(runtime,key,true);
+        }
+        r.placementFailed=false;
+        r.preparationTicks=0;
+        r.nextPoll=0;
+        r.state="WAITING_PLACEMENT";
+        r.reason="正在重试原班次放车";
+    }
+
     public void controlRun(UUID id,String action) {
         Run r=runs.get(id);if(r==null)throw new IllegalArgumentException("运行实例不存在");
         switch(action){
+            case "retry-removal" -> {
+                if (!eligible(r) || !"BLOCKED".equals(r.removalState) || r.successor!=null)
+                    throw new IllegalArgumentException("仅能重试本班受阻的终到移除");
+                r.removalChecks=0;
+                if(r.berthChunks!=null) r.loadingChunks.addAll(r.berthChunks);
+                removal(r,"PENDING","正在重新核验本班列车");
+                return;
+            }
+            case "authorize-unattended" -> {
+                if (!"WAITING_DRIVER".equals(r.state) || r.paused || r.pendingPlacement || r.placement == null
+                        || !r.placement.generates() || !"auto".equals(r.placement.mode()) || r.placement.unattended()
+                        || r.vehicle == null || r.controller == null || r.instance == null || r.lastObserved < 0
+                        || !stopped(r.lastSpeed) || r.issue == null || !"无人值守".equals(r.issue.group()))
+                    throw new IllegalStateException("仅能对已停稳、正在等待无人值守授权的自动班次操作");
+                r.placement = r.placement.withUnattended();
+                r.state = "WAITING_ADAPTER";
+            }
             case "depart-now" -> {
                 if(Set.of("COMPLETE","CANCELLED").contains(r.state))throw new IllegalArgumentException("该实例已结束，请从班次排班发起新的通达测试");
+                if (r.placementFailed) retryPreparation(r);
                 r.pathOnly=true;
                 if(r.state.equals("WAITING_TIME"))r.state="WAITING_ADAPTER";
             }
@@ -726,7 +840,7 @@ public final class RailwayOperations extends SavedData {
             case "resume" -> {
                 if(Set.of("COMPLETE","CANCELLED").contains(r.state))throw new IllegalArgumentException("已结束的运行不能恢复");
                 r.paused=false;
-                if(r.placementFailed){r.placementFailed=false;r.preparationTicks=0;r.nextPoll=0;}
+                if(r.placementFailed)retryPreparation(r);
                 r.state=r.pendingPlacement?"WAITING_PLACEMENT":"WAITING_ADAPTER";
             }
             case "ignore-missing-signal" -> {
@@ -805,6 +919,10 @@ public final class RailwayOperations extends SavedData {
         if(r.revision!=expectedRevision)throw new RevisionConflict();
         Route published=new Route(r.id,r.name,r.revision+1,r.steps,true,r.untimed);
         for(var service:services.values())if(service.route.equals(id))OperationalResourcePlanner.validate(service,services.values(),key->key.equals(id)?published:scheduledRoute(key));
+        var old=scheduledRoute(id);
+        services.replaceAll((key,s)-> !s.route.equals(id) || s.placement==null ? s :
+                new Service(s.id,s.route,s.trainNumber,s.departureSecond,s.daily,s.effectiveDay,s.operatingDays,s.finalDay,
+                        s.maxCycles,s.minimumCycleInterval,s.requiredVehicle,s.placement.rebind(old,published)));
         previousPublications.remove(id);
         routes.put(id,published);
         for (Run run : runs.values()) {
@@ -817,6 +935,7 @@ public final class RailwayOperations extends SavedData {
                     || !Objects.equals(before.trackId,after.trackId) || !Objects.equals(before.edgeId,after.edgeId)
                     || !Objects.equals(before.fromNodeId,after.fromNodeId) || before.position!=after.position
                     || before.doorSide!=after.doorSide)) continue;
+            if(run.placement!=null) run.placement=run.placement.rebind(run.route,published);
             run.route=published;
             run.entryPath=null;
             run.distanceKnown=false;
@@ -833,6 +952,7 @@ public final class RailwayOperations extends SavedData {
         for(var run:runs.values())if(referenced.contains(run.service))
             last.merge(run.service,run,(a,b)->a.departure>b.departure?a:b);
         var completed=runs.values().stream().filter(r->r.state.equals("COMPLETE")||r.state.equals("CANCELLED"))
+                .filter(r->!"PENDING".equals(r.removalState) && !"BLOCKED".equals(r.removalState))
                 .filter(r->last.get(r.service)!=r || r.successor!=null)
                 .filter(r->r.operationStage.isEmpty()&&(r.controller==null||r.lastObserved>=0&&stopped(r.lastSpeed))).sorted(Comparator.comparingLong(r->r.departure)).toList();
         int count=Math.max(0,completed.size()-keep);for(int i=0;i<count;i++)runs.remove(completed.get(i).id);if(count>0)setDirty();return count;
@@ -912,7 +1032,7 @@ public final class RailwayOperations extends SavedData {
     }
     @Override public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
         if (hasRealDayLength()) tag.putInt("realSecondsPerDay", realSecondsPerDay);
-        tag.putInt("schema", migrateClock?4:5); tag.putDouble("seconds", seconds);
+        tag.putInt("schema", migrateClock?4:6); tag.putDouble("seconds", seconds);
         ListTag routeTags = new ListTag(); routes.values().forEach(r -> routeTags.add(StringTag.valueOf(GSON.toJson(r)))); tag.put("routes", routeTags);
         ListTag publications = new ListTag(); previousPublications.values().forEach(r -> publications.add(StringTag.valueOf(GSON.toJson(r)))); tag.put("previousPublications", publications);
         ListTag serviceTags = new ListTag(); services.values().forEach(s -> serviceTags.add(StringTag.valueOf(GSON.toJson(s)))); tag.put("services", serviceTags);
@@ -926,8 +1046,17 @@ public final class RailwayOperations extends SavedData {
         data.migrateClock=tag.getInt("schema")<5;
         for (Tag n : tag.getList("routes", Tag.TAG_STRING)) { Route r = GSON.fromJson(n.getAsString(), Route.class); data.routes.put(r.id, r); }
         for (Tag n : tag.getList("previousPublications", Tag.TAG_STRING)) { Route r = GSON.fromJson(n.getAsString(), Route.class); data.previousPublications.put(r.id, r); }
-        for (Tag n : tag.getList("services", Tag.TAG_STRING)) { Service s = GSON.fromJson(n.getAsString(), Service.class); if(tag.getInt("schema")<4)s=new Service(s.id,s.route,s.trainNumber,s.departureSecond,s.daily,s.effectiveDay); data.services.put(s.id, s); }
-        for (Tag n : tag.getList("runs", Tag.TAG_STRING)) { Run run = GSON.fromJson(n.getAsString(), Run.class);
+        for (Tag n : tag.getList("services", Tag.TAG_STRING)) {
+            JsonObject value=GSON.fromJson(n.getAsString(),JsonObject.class);
+            if(tag.getInt("schema")<6)defaultUnattended(value,"placement");
+            Service s = GSON.fromJson(value, Service.class);
+            if(tag.getInt("schema")<4)s=new Service(s.id,s.route,s.trainNumber,s.departureSecond,s.daily,s.effectiveDay);
+            data.services.put(s.id, s);
+        }
+        for (Tag n : tag.getList("runs", Tag.TAG_STRING)) {
+            JsonObject value=GSON.fromJson(n.getAsString(),JsonObject.class);
+            if(tag.getInt("schema")<6)defaultUnattended(value,"placement");
+            Run run = GSON.fromJson(value, Run.class);
             if(run.actual==null)run.actual=new ArrayList<>();if(run.reason==null)run.reason="";if(run.dimension==null)run.dimension="";
             if(tag.getInt("schema")<3)run.arrived=-1;
             if(run.operationStage==null)run.operationStage="";if(run.loadingChunks==null)run.loadingChunks=new HashSet<>();
@@ -936,5 +1065,11 @@ public final class RailwayOperations extends SavedData {
             data.runs.put(run.id, run); }
         var cursors = tag.getCompound("dispatched"); for (String key : cursors.getAllKeys()) data.dispatched.put(UUID.fromString(key), cursors.getLong(key));
         return data;
+    }
+    private static void defaultUnattended(JsonObject owner,String field) {
+        if(owner==null || !owner.has(field) || !owner.get(field).isJsonObject())return;
+        JsonObject plan=owner.getAsJsonObject(field);
+        if("auto".equals(plan.has("mode")?plan.get("mode").getAsString():"")
+                && !plan.has("unattended"))plan.addProperty("unattended",true);
     }
 }

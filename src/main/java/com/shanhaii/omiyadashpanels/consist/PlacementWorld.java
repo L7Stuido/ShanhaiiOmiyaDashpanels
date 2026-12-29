@@ -72,18 +72,23 @@ public final class PlacementWorld {
     public static AABB box(dev.ryanhcode.sable.companion.math.BoundingBox3dc b){return new AABB(b.minX(),b.minY(),b.minZ(),b.maxX(),b.maxY(),b.maxZ());}
 
     public static void check(ServerLevel level,List<AABB> boxes,Set<UUID> own,ServerPlayer player) {
+        check(level,boxes,own,player,player!=null);
+    }
+
+    // A scheduled placement has no player. Like a manual placement it runs through
+    // PlacementGuard, including post-place player clearance. Fleet restores do not.
+    static void check(ServerLevel level,List<AABB> boxes,Set<UUID> own,ServerPlayer player,
+                      boolean directPlacement) {
         var container=SubLevelContainer.getContainer(level);
         if(container==null)throw new IllegalStateException("Sable 刚体容器尚未就绪");
         for(var bounds:boxes) {
             if(bounds.minY<level.getMinBuildHeight()||bounds.maxY>level.getMaxBuildHeight()
                     ||!level.getWorldBorder().isWithinBounds(bounds))throw new IllegalStateException("放车超出世界边界或建造高度");
-            // Manual placements allow all players. Unattended spawns and fleet restores
-            // also check projected player positions for seats in Sable plots.
             for (var entity : level.getEntities((Entity) null, bounds, e -> e.isAlive()
-                    && !(player != null && e instanceof Player) && !ownEntity(level, e, own))) {
+                    && !(directPlacement && e instanceof Player) && !ownEntity(level, e, own))) {
                 throw new IllegalStateException("放车包络内有实体：" + entity.getName().getString());
             }
-            if (player == null) {
+            if (!directPlacement) {
                 for (var p : level.players()) {
                     if (bounds.intersects(projectEntity(level, p)))
                         throw new IllegalStateException("放车包络内有玩家：" + p.getGameProfile().getName());
@@ -105,13 +110,11 @@ public final class PlacementWorld {
             for(var pos:BlockPos.betweenClosed(BlockPos.containing(bounds.minX,bounds.minY,bounds.minZ),BlockPos.containing(bounds.maxX,bounds.maxY,bounds.maxZ))) {
                 if(++count>MAX_CELLS)throw new IllegalStateException("世界扫描超出预算");
                 if(!level.hasChunkAt(pos))throw new IllegalStateException("放车区块尚未就绪，请稍后重试");
-                if (player != null) {
-                    if (!level.mayInteract(player, pos))
-                        throw new IllegalStateException("放车区域受到服务器保护：" + pos.toShortString());
-                    // A manual placement's bounding box can overlap platforms and overhead fixtures.
-                    // Only unattended placements and fleet restores require block clearance.
-                    continue;
-                }
+                if (player != null && !level.mayInteract(player, pos))
+                    throw new IllegalStateException("放车区域受到服务器保护：" + pos.toShortString());
+                // The model AABB can include platform edges and overhead fixtures.
+                // Only fleet restoration reserves the entire static block volume.
+                if (directPlacement) continue;
                 var state=level.getBlockState(pos);
                 if(state.getBlock() instanceof ITrackBlock||state.getBlock() instanceof BaseRailBlock)continue;
                 for(var b:state.getCollisionShape(level,pos).toAabbs())if(b.move(pos).intersects(bounds))

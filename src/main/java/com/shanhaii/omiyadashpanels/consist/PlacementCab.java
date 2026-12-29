@@ -31,6 +31,13 @@ final class PlacementCab {
         }
         String requested=string(cab,"controller","");
         if (!requested.isEmpty()) desks=desks.stream().filter(m -> requested.equals(m.getName()) || requested.equals(moduleId(m).toString())).toList();
+        if (desks.size()>1 && cars.size()==1 && requested.isEmpty()) {
+            var outward=car.reverse?net.minecraft.core.Direction.SOUTH:net.minecraft.core.Direction.NORTH;
+            desks=desks.stream().filter(d->{
+                var seat=PhysicalTraction.cab(d);
+                return seat!=null && seat.seatIndex>0 && seat.savedDirection()==outward;
+            }).toList();
+        }
         if (desks.size()>1 && cars.size()>1) {
             var neighbour=cars.get(lead==0?1:lead-1);
             var away=new org.joml.Vector3d(car.body.logicalPose().position()).sub(neighbour.body.logicalPose().position());
@@ -56,7 +63,13 @@ final class PlacementCab {
             if (sinks.stream().noneMatch(s -> s.isModule() && s.position()==desk.getParentPos().asLong() && name.equals(s.sinkChannel()))) return;
             var matches=car.modules.stream().filter(m -> m.getParentPos().asLong()==pos
                     && (output.equals(m.getName()) || output.startsWith(m.getName()+" - "))).toList();
-            if (matches.size()!=1) missing[0]=true; else found.add(matches.getFirst());
+            if (matches.size()!=1) missing[0]=true;
+            else {
+                var source=matches.getFirst();
+                var seat=PhysicalTraction.cab(desk);
+                if (seat!=null && seat.seatIndex>0 && PhysicalTraction.cabForModule(source)!=seat) missing[0]=true;
+                else found.add(source);
+            }
         }));
         require(!missing[0] && found.size()<=1,car.label+" · "+channel+" 源不在本车或不唯一");
         return found.stream().findFirst().orElse(null);
@@ -156,7 +169,8 @@ final class PlacementCab {
                 || m instanceof ReverserControllerModule,selected.autoReverser.get());
         if (reverser instanceof ReverserControllerModule) toggle(lead,reverser,true,job);
         for (var m:scope) {
-            if (Set.of("风泵开关","空压机开关","压缩机开关","风泵","空压机","压缩机").contains(Objects.toString(m.getName(),""))
+            if (Set.of("风泵开关","空压机开关","压缩机开关","风泵","空压机","压缩机").stream()
+                    .anyMatch(Objects.toString(m.getName(),"")::endsWith)
                     && CouplingControls.read(m) instanceof Boolean) toggle(lead,m,true,job);
         }
         // In full simulation the vacated driving desk holds the physical brakes while the real BP charges.
@@ -173,19 +187,18 @@ final class PlacementCab {
         var leader=cars.get(lead);
         var old=new CompoundTag(); old.putUUID("id",moduleId(selected)); old.putString("number",selected.trainNumber.get());
         old.putBoolean("noNumber",selected.noTrainNumber()); old.putBoolean("released",selected.driverReleased);
-        old.putBoolean("rear",selected.rearActive); old.putBoolean("unattended",selected.allowUnattended);
+        old.putBoolean("rear",selected.rearActive); old.putBoolean("unattended",selected.allowUnattended());
         job.put("leadBefore",old);
         if(cab.has("trainNumber")) {
             String number=string(cab,"trainNumber","").strip();
             require(number.length()<=128,"车次超长");
             selected.setTrainNumber(number,number.isEmpty() || number.equals("无车次"));
         }
-        // The blueprint supplies the cab's own permission. A timetable may narrow it.
-        if(cab.has("unattended")) selected.allowUnattended &= flag(cab,"unattended",false);
+        // Timetable consent belongs to the run. Never overwrite the cab's permission on placement.
         selected.driverReleased=true;
         var seat=PhysicalTraction.cab(selected);
         boolean rear=false;
-        if (selected.dualCab()) {
+        if (selected.dualCab() && seat.seatIndex==0) {
             if (cars.size()==1) rear=leader.reverse;
             else {
                 var neighbor=cars.get(lead==0?1:lead-1);
@@ -214,7 +227,8 @@ final class PlacementCab {
                 return car.label+" · 主发越过未接重联的接头，请检查其他接线";
             for(var c:car.desks()) if(c!=selected) {
                 if(c.isTransmitter() || c.status()==TrainControlModule.CONFLICT) return car.label+" · 非本务台仍主发";
-                if(mu && car!=cars.get(lead) && c.status()!=TrainControlModule.RECEIVING && c.status()!=TrainControlModule.ISOLATED)
+                if(mu && car!=cars.get(lead) && car.desks().stream().noneMatch(d ->
+                        d.status()==TrainControlModule.RECEIVING || d.status()==TrainControlModule.ISOLATED))
                     return car.label+" · 等待总控接收";
             }
         }
@@ -260,7 +274,7 @@ final class PlacementCab {
             lines.add("门锁"+(selected.doors!=null && selected.doors.closed()?"已确认":"未确认")+
                     (selected.doors==null?"":"（左"+selected.doors.label(true)+"、右"+selected.doors.label(false)+"）"));
             lines.add("ATS "+(selected.atsEnabled()?"开":"关")+(selected.emergency()?" · 紧急制动有效":""));
-            if(flag(cab,"unattended",false) && !selected.allowUnattended) lines.add("本务台未许可无人值守");
+            if(flag(cab,"unattended",false) && !selected.allowUnattended()) lines.add("原蓝图总控权限将在运行时按蓝图库版本核验");
         }
         return String.join("；",lines);
     }
@@ -282,7 +296,7 @@ final class PlacementCab {
         var old=job.getCompound("leadBefore");
         if(old.hasUUID("id") && modules.get(old.getUUID("id")) instanceof TrainControlModule desk) {
             desk.setTrainNumber(old.getString("number"),old.getBoolean("noNumber"));
-            desk.allowUnattended=old.getBoolean("unattended"); desk.driverReleased=old.getBoolean("released");
+            desk.allowUnattended(old.getBoolean("unattended")); desk.driverReleased=old.getBoolean("released");
             desk.rearActive=old.getBoolean("rear");
             var seat=PhysicalTraction.cab(desk);
             if(seat!=null) { seat.drivingEnd(desk.rearActive); CabBindings.get(level).setDirty(); }

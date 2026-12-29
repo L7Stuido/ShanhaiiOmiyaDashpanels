@@ -22,7 +22,13 @@ public final class SimurailTractionBackend {
     public static final long COMMAND_LEASE_NANOS = 2_000_000_000L;
     public record Command(ServerSubLevel body,TractionSettings settings,double request,int direction,
             double forwardX,double forwardY,double forwardZ,double bc,boolean pressureValid,int axles,int poweredAxles,
-            double weather,boolean plus,double maxDeceleration,double brakeDemand,boolean direct,long stamp,double prototypeForce){}
+            double weather,boolean plus,double maxDeceleration,double brakeDemand,boolean direct,long stamp,double prototypeForce){
+        // Match the brake application in PhysicalBogeyTractionMixin before the adhesion limit.
+        double airBrake() {
+            double application = direct ? brakeDemand : pressureValid ? bc / 400 : 0;
+            return Double.isFinite(application) ? Math.clamp(application, 0, 1) : 0;
+        }
+    }
     public record Reading(double traction,double brake,double speed,double grade,
                           double resistance,boolean resistanceEstimated){
         public Reading(double traction,double brake,double speed,double grade){
@@ -105,6 +111,7 @@ public final class SimurailTractionBackend {
                 .filter(m->m instanceof TrainControlModule).map(m->(TrainControlModule)m).toList();
         checkReceivers(level,controllers);
         var profiles = ManualConsist.profiles(level);
+        var passive = new HashSet<>(profiles.keySet());
         for(var c:controllers){
             c.directionInterlocked=false;
             if(!(CouplingPanels.body(c) instanceof ServerSubLevel body)){
@@ -144,8 +151,16 @@ public final class SimurailTractionBackend {
                     .sorted(PhysicalTraction.CONTROLLER_ORDER).toList();
             c.audio.configure(bogeys, c.traction().steam());
             if (!c.isTransmitter() || c.driverReleased) c.audio.reset();
+            var view=TrainControlNetwork.view(level,c);
+            boolean receivingCommand=view!=null&&view.transmitter()!=null&&view.transmitter()!=c;
+            var inputController=receivingCommand?view.transmitter():c;
+            boolean supplied = inputController.isTransmitter();
             if(!c.traction().enabled()){
-                if (bodyControllers.isEmpty()) VehicleAudio.publish(body, bogeys, c, true, true, whistle, 0);
+                if (bodyControllers.isEmpty()) {
+                    passive.remove(body);
+                    VehicleAudio.publish(body, bogeys, inputController, !receivingCommand, supplied, whistle, 0,
+                            pressure.valid() ? pressure.bc() / 400 : 0);
+                }
                 var forward=cab==null?null:cab.forward;
                 double grade=forward==null?0:body.logicalPose().transformNormal(new Vector3d(forward.getStepX(),forward.getStepY(),forward.getStepZ())).y*1000;
                 PhysicalTraction.status(c,new PhysicalTraction.Status(body.getMassTracker().getMass()/1000,Sable.HELPER.getVelocity(level,body,c.getParentPos().getCenter()).length()*3.6,grade,pressure.bc(),pressure.ibc(),pressure.bp(),0,0,bogeys.size(),powered,"无模拟 · 原生应力 / 红石制动",forward==null?"未校准":forward.getName()));continue;
@@ -157,6 +172,8 @@ public final class SimurailTractionBackend {
             // Exactly one writer and one audio publisher per body, including idle/conflict braking.
             var writer=authority!=null?authority:bodyControllers.getFirst();
             boolean owner=writer==c;
+            boolean audioPowered = supplied && authority == c && !conflict;
+            double airBrake = 0;
             if(c.traction().mode()==TractionSettings.Mode.HALF){
                 // Braking does not need a seat, throttle, reverser, key or powered axle.
                 // Native kinetic RPM, stress and direction remain authoritative.
@@ -168,6 +185,7 @@ public final class SimurailTractionBackend {
                     var localBrake=PhysicalTraction.brakeAt(brakeUnits,b.getBlockPos(),pressure.bc(),pressure.valid());
                     boolean trip=c.protection.tripped();
                     var cmd=new Command(body,c.traction(),0,0,0,0,0,localBrake.bc(),trip||localBrake.valid(),bogeys.size()*2,powered*2,weather,plus,maxDeceleration,trip?1:0,trip,System.nanoTime(),-1);
+                    airBrake += cmd.airBrake();
                     live.add(b);COMMANDS.put(b,cmd);
                 }for(boolean front:new boolean[]{true,false}){
                     var r=READINGS.get(b.getAxle(front));if(r!=null){traction+=r.traction();brake+=r.brake();}
@@ -179,17 +197,19 @@ public final class SimurailTractionBackend {
                 var status=new PhysicalTraction.Status(body.getMassTracker().getMass()/1000,Sable.HELPER.getVelocity(level,body,c.getParentPos().getCenter()).length()*3.6,
                         grade,pressure.bc(),pressure.ibc(),pressure.bp(),traction/1000,brake/1000,bogeys.size(),powered,message,forward==null?"原生转向架":forward.getName());
                 PhysicalTraction.status(c,status);
-            if (owner) com.shanhaii.omiyadashpanels.api.DriveSnapshot.publish(level,c,status);
-                double nativeRequest=bogeys.stream().anyMatch(b->!b.isUnpowered()&&Math.abs(b.getSpeed())>.001)?1:0;
-                if (owner) VehicleAudio.publish(body, bogeys, c, true, authority == c, whistle, nativeRequest);
-                if(owner&&level.getGameTime()%4==0)TractionPackets.broadcast(level,c,status,TractionAudioModel.effort(c.traction(),status,
-                        dev.ryanhcode.sable.physics.config.dimension_physics.DimensionPhysicsData.getGravity(level).length(),weather,nativeRequest),nativeRequest);
+                if (owner) {
+                    com.shanhaii.omiyadashpanels.api.DriveSnapshot.publish(level,c,status);
+                    double nativeRequest=bogeys.stream().anyMatch(b->!b.isUnpowered()&&Math.abs(b.getSpeed())>.001)?1:0;
+                    double effort = TractionAudioModel.effort(c.traction(),status,
+                            dev.ryanhcode.sable.physics.config.dimension_physics.DimensionPhysicsData.getGravity(level).length(),weather,nativeRequest);
+                    passive.remove(body);
+                    VehicleAudio.publish(body, bogeys, inputController, !receivingCommand, audioPowered,
+                            whistle, effort, airBrake / Math.max(1, bogeys.size()));
+                    if (level.getGameTime()%4==0) TractionPackets.broadcast(level,c,status,effort,nativeRequest);
+                }
                 continue;
             }
-            var view=TrainControlNetwork.view(level,c);
             List<moth.boxxed.panels.api.module.Module> local=view==null?List.of():view.controllable().stream().toList();
-            boolean receivingCommand=view!=null&&view.transmitter()!=null&&view.transmitter()!=c;
-            var inputController=receivingCommand?view.transmitter():c;
             var direct=AutomaticDriving.directCommand(inputController);
             boolean directMode=inputController.automatic()&&c.traction().full()&&direct!=null;
             List<moth.boxxed.panels.api.module.Module> inputModules=receivingCommand?view.source():local;
@@ -280,19 +300,14 @@ public final class SimurailTractionBackend {
             double maxDeceleration=inputController.vehicleParameters().serviceDeceleration();
             if (consist != null) {
                 var status = driveConsist(c,consist,request,direction,measured,inputCab,weather,plus,pressure,
-                        brakeDemand,directMode,emergency,grade,error,live);
+                        brakeDemand,directMode,emergency,grade,error,live,body,whistle,audioPowered);
+                for (var car : consist.cars) passive.remove(car.body());
                 PhysicalTraction.status(c,status);
             if (owner) com.shanhaii.omiyadashpanels.api.DriveSnapshot.publish(level,c,status);
                 c.meters.publish(level,c,status,!conflict,compressor,request);
                 double effort = TractionAudioModel.effort(c.traction(), status,
                         dev.ryanhcode.sable.physics.config.dimension_physics.DimensionPhysicsData.getGravity(level).length(),
                         weather, request);
-                for (var car : consist.cars) {
-                    boolean localCar = car.body() == body;
-                    boolean connected = !receiverBrake(car.body()) && (localCar || car.motors() > 0);
-                    VehicleAudio.publish(car.body(), car.bogeys(), c, localCar, connected, localCar && whistle,
-                            car.motors() > 0 ? effort : 0);
-                }
                 if (level.getGameTime()%4 == 0) TractionPackets.broadcast(level,c,status,
                         effort, request);
                 continue;
@@ -305,6 +320,7 @@ public final class SimurailTractionBackend {
                 var localBrake=PhysicalTraction.brakeAt(brakeUnits,b.getBlockPos(),pressure.bc(),pressure.valid());
                 double force=steam&&!directMode ? c.steam.effort()*1000 : -1;
                 var cmd=new Command(body,c.traction(),ManualConsist.motor(b,c.traction())?request:0,direction,f.x,f.y,f.z,localBrake.bc(),localBrake.valid(),bogeys.size()*2,powered*2,weather,plus,maxDeceleration,brakeDemand,directMode,System.nanoTime(),force);
+                airBrake += cmd.airBrake();
                 live.add(b);COMMANDS.put(b,cmd);
             }for(boolean front:new boolean[]{true,false}){
                 var r=READINGS.get(b.getAxle(front));if(r!=null){traction+=r.traction();brake+=r.brake();}}}
@@ -318,10 +334,14 @@ public final class SimurailTractionBackend {
                 double effort = TractionAudioModel.effort(c.traction(), status,
                         dev.ryanhcode.sable.physics.config.dimension_physics.DimensionPhysicsData.getGravity(level).length(),
                         weather, request);
+                passive.remove(body);
                 VehicleAudio.publish(body, bogeys, inputController, !receivingCommand,
-                        authority == c && !separated, whistle, effort);
+                        audioPowered && !separated, whistle, effort, airBrake / Math.max(1, bogeys.size()));
                 if (level.getGameTime() % 4 == 0) TractionPackets.broadcast(level, c, status, effort, request);
             }
+        }
+        for (var body : passive) {
+            if ((level.getGameTime() & 3) == (body.getUniqueId().hashCode() & 3)) VehicleAudio.publishPassive(body);
         }
         COMMANDS.entrySet().removeIf(e->e.getValue().body.getLevel()==level&&!live.contains(e.getKey()));prune();
     }
@@ -330,7 +350,8 @@ public final class SimurailTractionBackend {
             double request, int direction, double speed, com.shanhaii.omiyadashpanels.cab.CabBindings.Cab cab,
             double weather, boolean plus, PhysicalTraction.Pressure pressure, double brakeDemand, boolean direct,
             boolean emergency,
-            double grade, String error, Set<PhysicsBogeyBlockEntity> live) {
+            double grade, String error, Set<PhysicsBogeyBlockEntity> live, ServerSubLevel lead,
+            boolean whistle, boolean authorized) {
         var settings = desk.traction();
         double acceleration = direct
                 ? automaticAcceleration(train, settings, request, speed * direction)
@@ -350,6 +371,7 @@ public final class SimurailTractionBackend {
         int bogeyCount = 0;
         long stamp = System.nanoTime();
         double service = desk.vehicleParameters().serviceDeceleration();
+        double gravity = dev.ryanhcode.sable.physics.config.dimension_physics.DimensionPhysicsData.getGravity(lead.getLevel()).length();
         var steamCommand = settings.steam() && desk.automatic() ? AutomaticDriving.directCommand(desk) : null;
         // While charging on a grade the BP-only trailers release before the engine can pull.
         // Keep their parking brake on the bogeys, independent of the measured BP and BC.
@@ -379,6 +401,7 @@ public final class SimurailTractionBackend {
                 }
             }
             bogeyCount += car.bogeys().size();
+            double carTraction = 0, airBrake = 0;
             for (var bogey : car.bogeys()) {
                 var local = PhysicalTraction.brakeAt(units,bogey.getBlockPos(),0,false);
                 boolean motor = !separated && car.motors() > 0 && ManualConsist.motor(bogey, settings);
@@ -388,13 +411,27 @@ public final class SimurailTractionBackend {
                         motor ? force * ManualConsist.INERTIA : 0);
                 live.add(bogey);
                 COMMANDS.put(bogey,cmd);
+                airBrake += cmd.airBrake();
                 for (int axle = 0; axle < 2; axle++) {
                     var reading = READINGS.get(bogey.getAxle(axle == 0));
                     if (reading == null) continue;
                     delivered += reading.traction();
+                    if (motor) carTraction += reading.traction();
                     brake += reading.brake() * car.profile().tonnes() / (car.mass() * ManualConsist.INERTIA);
                 }
             }
+            boolean local = body == lead;
+            boolean running = authorized && !separated && (local || car.motors() > 0);
+            // Compare each powered car's own axle readings with its rating in the same Sable units.
+            double effort = 0;
+            if (running && request > 0 && force > 0) {
+                double available = Math.min(car.profile().forceKN(), car.profile().powerKW() / Math.max(1, Math.abs(speed)));
+                double rated = available * train.mass * ManualConsist.INERTIA / train.tonnes;
+                double adhesion = car.mass() * gravity * weather * settings.adhesion() * car.motors() / car.bogeys().size();
+                effort = TractionAudioModel.relativeEffort(carTraction, Math.min(adhesion, rated));
+            }
+            VehicleAudio.publish(body, car.bogeys(), desk, local, running, local && whistle, effort,
+                    airBrake / Math.max(1, car.bogeys().size()));
         }
         double traction = train.mass > 0 ? delivered * train.tonnes / (train.mass * ManualConsist.INERTIA) : 0;
         return new PhysicalTraction.Status(train.tonnes,speed*3.6,grade,pressure.bc(),pressure.ibc(),pressure.bp(),

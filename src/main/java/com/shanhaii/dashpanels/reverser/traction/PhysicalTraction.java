@@ -51,6 +51,7 @@ public final class PhysicalTraction {
         if(!(CouplingPanels.root(controller) instanceof ServerLevel level))return null;
         var body=CouplingPanels.body(controller);if(body==null)return null;
         var candidates=CabBindings.get(level).all().stream().filter(c->body.getUniqueId().equals(c.body)
+                && (c.master==null || c.master.equals(controller.getParentPos()))
                 &&CabBindings.isSeat(level,c.seat)&&c.panels.stream().anyMatch(p->p.pos().equals(controller.getParentPos()))).toList();
         return candidates.size()==1?candidates.getFirst():null;
     }
@@ -114,27 +115,66 @@ public final class PhysicalTraction {
         return !controller.traction().equals(TractionSettings.DEFAULT)
                 || !controller.vehicleParameters().withModuleName("").equals(TrainControlModule.VehicleParameters.DEFAULT);
     }
+    private static TrainControlModule.VehicleParameters shared(TrainControlModule source,
+            TrainControlModule.VehicleParameters p,TrainControlModule peer) {
+        if (source==peer) return p.withModuleName(peer.getName());
+        var own=peer.vehicleParameters();
+        return new TrainControlModule.VehicleParameters(p.trainNumber(),p.trainName(),p.driverName(),p.trainColor(),
+                own.autoThrottle(),own.autoBrake(),own.autoReverser(),own.atsOutput(),own.frontOffset(),
+                p.serviceDeceleration(),peer.getName(),own.inputs(),own.internalAts(),p.noTrainNumber());
+    }
     /** Keep every total controller on one physical body on the same vehicle/audio profile. */
     public static void synchronizeControllers(Collection<TrainControlModule> controllers){
         Map<String,List<TrainControlModule>> groups=new LinkedHashMap<>();
         for(var controller:controllers)groups.computeIfAbsent(CouplingPanels.vehicle(controller),ignored->new ArrayList<>()).add(controller);
         for(var group:groups.values()){
             if(group.size()<2)continue;
+            if(group.size()==2) {
+                repairCopiedHandles(group.getFirst(),group.getLast());
+                repairCopiedHandles(group.getLast(),group.getFirst());
+            }
             var canonical=canonical(group);
             var settings=canonical.traction();var parameters=canonical.vehicleParameters();int revision=canonical.tractionRevision();
             if(group.stream().anyMatch(peer->!peer.traction().equals(settings)
-                    ||!peer.vehicleParameters().equals(parameters.withModuleName(peer.getName()))))revision++;
+                    ||!peer.vehicleParameters().equals(shared(canonical,parameters,peer))))revision++;
             for(var peer:group)if(!peer.traction().equals(settings)
-                    ||!peer.vehicleParameters().equals(parameters.withModuleName(peer.getName()))
+                    ||!peer.vehicleParameters().equals(shared(canonical,parameters,peer))
                     ||peer.tractionRevision()!=revision)
-                peer.sharedConfiguration(settings,parameters.withModuleName(peer.getName()),revision);
+                peer.sharedConfiguration(settings,shared(canonical,parameters,peer),revision);
         }
+    }
+    // Early dual-desk builds copied all three handles from the opposite end. Only repair
+    // that exact signature, and only when both indexed seats resolve to unique handles.
+    private static void repairCopiedHandles(TrainControlModule desk,TrainControlModule other) {
+        if (desk.autoThrottle.get().isBlank() || desk.autoBrake.get().isBlank() || desk.autoReverser.get().isBlank()
+                || !desk.autoThrottle.get().equals(other.autoThrottle.get())
+                || !desk.autoBrake.get().equals(other.autoBrake.get())
+                || !desk.autoReverser.get().equals(other.autoReverser.get())) return;
+        var seat=cab(desk);
+        var peer=cab(other);
+        if(seat==null || peer==null || seat.seatIndex<=0 || peer.seatIndex<=0 || seat.seatIndex==peer.seatIndex
+                || !seat.seat.equals(peer.seat) || seat.master==null || peer.master==null) return;
+        var local=cabModules(desk);
+        var remote=cabModules(other);
+        java.util.function.Predicate<Module> direction=m->m instanceof KeyedReverserModule || m instanceof ReverserControllerModule;
+        var power=unique(local,PhysicalTraction::throttle,"");
+        var brake=unique(local,PhysicalTraction::automaticBrake,"");
+        var lever=unique(local,direction,"");
+        if (power==null || brake==null || lever==null || power.getName().equals(desk.autoThrottle.get())
+                || brake.getName().equals(desk.autoBrake.get()) || lever.getName().equals(desk.autoReverser.get())
+                || unique(remote,PhysicalTraction::throttle,other.autoThrottle.get())==null
+                || unique(remote,PhysicalTraction::automaticBrake,other.autoBrake.get())==null
+                || unique(remote,direction,other.autoReverser.get())==null) return;
+        desk.autoThrottle.set(power.getName());
+        desk.autoBrake.set(brake.getName());
+        desk.autoReverser.set(lever.getName());
+        CouplingPanels.sync(desk);
     }
     public static void saveSharedConfiguration(TrainControlModule source,TractionSettings settings,TrainControlModule.VehicleParameters parameters){
         boolean changedNumber=!source.trainNumber.get().equals(parameters.trainNumber()) || source.noTrainNumber()!=parameters.noTrainNumber();
         var peers=controllersOnBody(source);
         int revision=peers.stream().mapToInt(TrainControlModule::tractionRevision).max().orElse(0)+1;
-        for(var peer:peers)peer.sharedConfiguration(settings,parameters.withModuleName(peer.getName()),revision);
+        for(var peer:peers)peer.sharedConfiguration(settings,shared(source,parameters,peer),revision);
         if(changedNumber)TrainControlNetwork.assignTrainNumber(source,parameters.trainNumber(),parameters.noTrainNumber());
     }
     public static Integer reverserSign(TrainControlModule source, List<Module> modules) {

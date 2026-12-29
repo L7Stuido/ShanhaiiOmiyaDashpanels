@@ -17,6 +17,7 @@ public final class InstrumentState {
     public int[] steps=definition.steps();
     public final double[] values=new double[16];
     public int pulse;
+    public WiperMotion wiper=WiperMotion.PARKED;
     private String spec="";
     private int notch;
 
@@ -42,6 +43,7 @@ public final class InstrumentState {
         tag.putString(ID,definition.id);
         tag.putString("instrument_spec",spec);
         tag.putInt("instrument_pulse",pulse);
+        if (WiperMotion.selected(this)>=0) wiper.save(tag);
         if (definition.combined != null) tag.putInt("combined_notch", notch);
         for(int i=0;i<definition.channels.size();i++)tag.putDouble("iw_"+i,values[i]);
     }
@@ -66,6 +68,7 @@ public final class InstrumentState {
                 double v=tag.getDouble("iw_"+i);
                 values[i]=Double.isFinite(v)?Math.clamp(v,0,1):0;
             }
+            wiper=WiperMotion.load(tag,WiperMotion.selected(this));
         }catch(RuntimeException ignored){ /* a broken item keeps its placeholder */ }
     }
     public static CompoundTag data(ItemStack stack) {

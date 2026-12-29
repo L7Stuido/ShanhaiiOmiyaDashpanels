@@ -3,6 +3,7 @@ package com.shanhaii.omiyadashpanels.operations;
 import com.shanhaii.dashpanels.reverser.content.*;
 import com.shanhaii.omiyadashpanels.cab.CabTelemetry;
 import com.shanhaii.omiyadashpanels.consist.CabTurnback;
+import com.shanhaii.omiyadashpanels.consist.ConsistService;
 import com.shanhaii.dashpanels.reverser.traction.PhysicalTraction;
 import com.shanhaii.dashpanels.reverser.traction.TrainDynamicsSampler;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
@@ -221,13 +222,26 @@ public final class AutomaticDriving {
                     && !Set.of("COMPLETE","CANCELLED","FAULT","EMERGENCY").contains(run.state)) {
                 String mode=run.placement.mode();
                 String waiting="";
-                if (run.awaitingCab && "manual".equals(mode) && controller.automatic()) waiting="本班为手动驾驶，请关闭自动驾驶并入座";
-                else if (run.awaitingCab && "auto".equals(mode) && !controller.automatic()) waiting="等待本务开启自动驾驶";
-                else if ((!controller.automatic() || !mode.equals("cab") && (!run.placement.unattended() || !controller.allowUnattended))
-                        && !ManualTimetable.occupied(level,controller)) waiting="等待司机入座接管本班";
-                if (!waiting.isEmpty()) {
+                RailwayOperations.Issue issue=null;
+                boolean wrongMode=run.awaitingCab && ("manual".equals(mode) && controller.automatic()
+                        || "auto".equals(mode) && !controller.automatic());
+                if (wrongMode) waiting=controller.automatic()?"本班为手动驾驶，请关闭自动驾驶并入座":"等待本务开启自动驾驶";
+                else if (!controller.automatic() || "manual".equals(mode)) waiting="等待司机入座接管本班";
+                else if ("auto".equals(mode)) {
+                    if (!ConsistService.permitsDesk(level,run,currentBody.getUniqueId(),controller))
+                        waiting=Objects.requireNonNullElse(ConsistService.unattendedDenial(level,run,currentBody.getUniqueId(),controller),
+                                "本务驾驶台未许可无人值守，请司机入座");
+                    else if (!run.placement.unattended()) {
+                        waiting="本班未允许无人值守，请司机入座";
+                        if (run.placement.generates()) {
+                            waiting+="或由调度授权本次运行";
+                            issue=RailwayOperations.Issue.track("无人值守","");
+                        }
+                    }
+                }
+                if (!waiting.isEmpty() && (wrongMode || !ManualTimetable.occupied(level,controller))) {
                     if (controller.automatic()) halt(controller,throttle,brake);
-                    state(ops,run,"WAITING_DRIVER",waiting);
+                    state(ops,run,"WAITING_DRIVER",waiting,issue);
                     continue;
                 }
                 if (run.awaitingCab) {
@@ -536,6 +550,18 @@ public final class AutomaticDriving {
 
     private static void execute(ServerLevel level,RailwayOperations ops,RailwayOperations.Run run,TrainControlModule controller,List<Module> modules,
                                 RailPosition position,Module throttle,Module brake,Module reverser) {
+        if (controller.automatic() && controller.traction().full() && RailwayOperations.stopped(position.speed())
+                && position.vehicle().equals(run.vehicle)) {
+            int resume=TurnbackPath.resume(run,position);
+            if (resume>run.step) {
+                run.step=resume;
+                run.entryPath=null;
+                run.distanceKnown=false;
+                failedEntries.remove(run);
+                BRAKES.remove(run);
+                ops.setDirty();
+            }
+        }
         var step=run.route.steps().get(run.step);long now=(long)ops.seconds();var signals=DispatchSavedData.get(level.getServer());
         boolean directMode=controller.automatic()&&controller.traction().full();
         if (run.placementJob!=null && !run.departureAirPending && run.step==0 && run.cycle==0 && run.doorsOpenedAt==null && directMode) {
@@ -801,8 +827,9 @@ public final class AutomaticDriving {
             }
         }
         if (com.shanhaii.omiyadashpanels.operations.shadow.RemoteFleet.ENABLED
-                && directMode && controller.allowUnattended && controller.atsEnabled() && !controller.emergency()
+                && directMode && controller.atsEnabled() && !controller.emergency()
                 && (run.placement == null || run.placement.unattended()) && !run.ignoreMissingSignal
+                && ConsistService.permitsDesk(level,run,position.vehicle(),controller)
                 && run.returnDirection == 0 && run.reversalTarget == null && run.arrived < 0
                 && (berthAction(run.nextOperation().action()) || run.nextOperation().action() == RailwayOperations.Action.REVERSE)
                 && authority != null && signal != null && signal.permitsMovement()

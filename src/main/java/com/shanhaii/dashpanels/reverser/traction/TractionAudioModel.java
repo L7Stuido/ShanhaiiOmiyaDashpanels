@@ -14,8 +14,11 @@ public final class TractionAudioModel {
         double axleLimit=TractionMath.product(s.massT(),gravity*weather*(double)s.powered()/s.bogeys());
         axleLimit=TractionMath.product(axleLimit,p.adhesion());
         double reference=Math.min(axleLimit,Math.min(p.forceKN(),p.powerKW()/Math.max(1,Math.abs(s.speedKmh())/3.6)));
-        if(!(reference>0)||!Double.isFinite(reference))return 0;
-        return Math.sqrt(clamp(s.tractionKN()/reference,0,1));
+        return relativeEffort(s.tractionKN(),reference);
+    }
+    static double relativeEffort(double delivered,double reference){
+        if(!(reference>0)||!Double.isFinite(reference)||!Double.isFinite(delivered))return 0;
+        return Math.sqrt(clamp(delivered/reference,0,1));
     }
     /** Air brakes leave wheel/gear sound, but never invent regenerative inverter load. */
     public static Frame frame(int profile,double speedKmh,double load,double brake){
